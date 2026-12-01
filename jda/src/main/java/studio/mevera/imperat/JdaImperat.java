@@ -181,6 +181,12 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
 
         JdaTextInvocation.Resolved resolved = JdaTextInvocation.resolve(
                 (Command<JdaCommandSource>) (Command) root, names, typed.remainder());
+        if (text.replyTargets()) {
+            net.dv8tion.jda.api.entities.Message replied = event.getMessage().getReferencedMessage();
+            if (replied != null && replied.getAuthor().getIdLong() != event.getJDA().getSelfUser().getIdLong()) {
+                resolved = JdaTextInvocation.withReplyTarget(resolved, replied.getAuthor().getIdLong());
+            }
+        }
         S source = wrapSender(JdaCommandSource.ofMessage(event, typed.trigger(), resolved.commandPath(), text.privateReplier()));
         // Permissions are checked while executing; a refusal goes to the PermissionDeniedException handler.
         if (text.typing()) {

@@ -39,6 +39,7 @@ public final class JdaTextCommands {
     private final Predicate<MessageReceivedEvent> filter;
     private final boolean ignoreBots;
     private final boolean typing;
+    private final boolean replyTargets;
 
     private JdaTextCommands(Builder builder) {
         this.prefixes = builder.prefixes;
@@ -49,6 +50,11 @@ public final class JdaTextCommands {
         this.filter = builder.filter;
         this.ignoreBots = builder.ignoreBots;
         this.typing = builder.typing;
+        this.replyTargets = builder.replyTargets;
+    }
+
+    boolean replyTargets() {
+        return replyTargets;
     }
 
     public static @NotNull Builder builder() {
@@ -95,6 +101,7 @@ public final class JdaTextCommands {
         private Predicate<MessageReceivedEvent> filter = event -> true;
         private boolean ignoreBots = true;
         private boolean typing = true;
+        private boolean replyTargets = false;
 
         private Builder() {
         }
@@ -157,6 +164,16 @@ public final class JdaTextCommands {
         /** Whether the bot shows "typing…" while a text command runs, as slash commands show "thinking…". Default on. */
         public Builder typing(boolean typing) {
             this.typing = typing;
+            return this;
+        }
+
+        /**
+         * Whether a command sent as a reply takes the replied-to message's author as its first user argument when
+         * the member didn't type one: {@code !warn spamming} in reply to someone warns them. Replies to the bot's
+         * own messages are left alone. Default off.
+         */
+        public Builder replyTargets(boolean replyTargets) {
+            this.replyTargets = replyTargets;
             return this;
         }
 

@@ -83,7 +83,7 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void registerArgumentTypes() {
-        config.registerArgType(Member.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new RoleArgument());
+        config.registerArgType(net.dv8tion.jda.api.entities.Role.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new RoleArgument());
         config.registerArgType(User.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new UserArgument(jda));
         config.registerArgType(Member.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new MemberArgument());
     }

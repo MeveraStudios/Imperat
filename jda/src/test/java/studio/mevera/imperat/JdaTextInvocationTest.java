@@ -9,6 +9,9 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 
+import net.dv8tion.jda.api.entities.User;
+import studio.mevera.imperat.type.UserArgument;
+
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,5 +136,63 @@ final class JdaTextInvocationTest {
                                                  .build();
 
         assertThat(JdaTextInvocation.resolve(root, List.of("a"), "b c d").commandPath()).isEqualTo("a b c-d");
+    }
+    private Command<JdaCommandSource> ban() {
+        return Command.create(imperat, "ban")
+                .pathway(CommandPathway.<JdaCommandSource>builder()
+                        .arguments(Argument.<JdaCommandSource, User>required("user", new UserArgument(Mockito.mock(JDA.class))),
+                                Argument.requiredText("duration"), Argument.optionalText("reason"))
+                        .execute((source, ctx) -> {
+                        }))
+                .build();
+    }
+
+    @Test
+    void aReplyFillsTheUserArgument() {
+        var resolved = JdaTextInvocation.resolve(ban(), List.of("ban"), "1d  spam");
+
+        assertThat(JdaTextInvocation.withReplyTarget(resolved, 77).input()).isEqualTo("<@77> 1d  spam");
+        assertThat(JdaTextInvocation.withReplyTarget(JdaTextInvocation.resolve(ban(), List.of("ban"), ""), 77).input())
+                .isEqualTo("<@77>");
+    }
+
+    @Test
+    void aTypedUserIsKept() {
+        var resolved = JdaTextInvocation.resolve(ban(), List.of("ban"), "<@5> 1d");
+
+        assertThat(JdaTextInvocation.withReplyTarget(resolved, 77).input()).isEqualTo("<@5> 1d");
+        var byId = JdaTextInvocation.resolve(ban(), List.of("ban"), "123456789012345678 1d");
+        assertThat(JdaTextInvocation.withReplyTarget(byId, 77).input()).isEqualTo("123456789012345678 1d");
+    }
+
+    @Test
+    void theUserGoesInItsOwnPlaceAfterSubcommands() {
+        Command<JdaCommandSource> staff = Command.create(imperat, "staff")
+                .subCommand(Command.create(imperat, "add")
+                        .pathway(CommandPathway.<JdaCommandSource>builder()
+                                .arguments(Argument.requiredText("note"),
+                                        Argument.<JdaCommandSource, User>required("user", new UserArgument(Mockito.mock(JDA.class))))
+                                .execute((source, ctx) -> {
+                                }))
+                        .build())
+                .build();
+
+        var resolved = JdaTextInvocation.resolve(staff, List.of("staff"), "add hello");
+
+        assertThat(JdaTextInvocation.withReplyTarget(resolved, 9).input()).isEqualTo("add hello <@9>");
+    }
+
+    @Test
+    void commandsWithoutAUserAreLeftAlone() {
+        Command<JdaCommandSource> say = Command.create(imperat, "say")
+                .pathway(CommandPathway.<JdaCommandSource>builder()
+                        .arguments(Argument.requiredText("text"))
+                        .execute((source, ctx) -> {
+                        }))
+                .build();
+
+        var resolved = JdaTextInvocation.resolve(say, List.of("say"), "hi");
+
+        assertThat(JdaTextInvocation.withReplyTarget(resolved, 9).input()).isEqualTo("hi");
     }
 }
