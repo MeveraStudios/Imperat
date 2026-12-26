@@ -2,10 +2,12 @@ package studio.mevera.imperat.command.tree;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.command.arguments.type.CommandArgument;
 import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.command.flags.FlagExtractor;
@@ -35,6 +37,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      * The required argument this node is based on
      */
     final Argument<S> main;
+    private final @Nullable Command<?> literal;
 
     /**
      * List of optional arguments within this node
@@ -54,12 +57,23 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         this.parent = parent;
         this.originalPathway = originalPathway;
         this.main = main;
+        this.literal = main instanceof Command<?> command
+                && main.type() instanceof CommandArgument<?> ? command : null;
         this.optionals = optionals;
         this.flags = originalPathway.getFlagExtractor();
     }
 
     Node(@Nullable Node<S> parent, @NotNull CommandPathway<S> originalPathway, Argument<S> main) {
         this(parent, originalPathway, main, new ArrayList<>());
+    }
+
+    Node(Node<S> delegate) {
+        this.parent = delegate.parent;
+        this.originalPathway = delegate.originalPathway;
+        this.main = delegate.main;
+        this.literal = delegate.literal;
+        this.optionals = delegate.optionals;
+        this.flags = delegate.flags;
     }
 
     public @Nullable Node<S> getParent() {
@@ -106,6 +120,15 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      */
     @Nullable
     public ParsedNode<S> parseArgument(RawInputStream<S> inputStream) throws CommandException {
+        // A leading flag can change which token the literal consumes. Leave those
+        // paths (and custom command types) to the full parser.
+        if (literal != null && inputStream.hasNext()) {
+            String token = inputStream.next();
+            inputStream.backward();
+            if (!token.startsWith("-") && !literal.hasName(token)) {
+                return null;
+            }
+        }
         Map<String, ParseResult<S>> parseResultMap = new HashMap<>();
 
         // Drain registered flags appearing BEFORE the main positional so

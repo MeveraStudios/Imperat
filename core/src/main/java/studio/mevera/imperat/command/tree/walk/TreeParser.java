@@ -34,11 +34,8 @@ import java.util.Set;
  *
  * <h3>Failure surfacing</h3>
  *
- * <p>The walk treats every node-or-subtree it explores as an
- * {@link ExploreResult}: either it produced at least one viable
- * {@link Candidate}, or it failed entirely with a captured
- * {@link CommandException}. The decision rule mirrors the user's mental
- * model:</p>
+ * <p>Traversal accumulates candidates and returns only a real parse error
+ * when no candidate rescued a branch. Structural misses carry no exception.</p>
  *
  * <ul>
  *   <li>If a parse fails and there is no other branch the walker can try,
@@ -78,38 +75,6 @@ public final class TreeParser<S extends CommandSource> {
         return new CommandException(message, t);
     }
 
-    /**
-     * Factory for a {@link Failed} carrying a real parse-time error — i.e.
-     * something raised or captured by an {@code ArgumentType.parse} call,
-     * either thrown directly or stored on a {@link ParseResult}. These are
-     * the only failures {@link #execute(ExecutionContext, ArgumentInput) execute}
-     * surfaces directly: the user's exception handlers (response registry,
-     * error dispatcher) route them by type. Marked {@code synthetic=false}.
-     */
-    private Failed<S> parseFailed(CommandException error, int depth, Priority priority, int siblingIndex) {
-        return new Failed<>(error, depth, priority, siblingIndex, false);
-    }
-
-    /**
-     * Factory for a {@link Failed} carrying a structural / bookkeeping
-     * failure produced inside the walker — "subcommand literal did not
-     * match", "branch consumed input but produced no candidate", "no
-     * children to try", etc. These do NOT represent user-facing parse
-     * errors, so {@link #execute(ExecutionContext, ArgumentInput) execute}
-     * MUST NOT throw them. The walker returns an empty
-     * {@link CommandTreeMatch} and lets the dispatcher
-     * ({@code BaseImperat}/{@code ImperatExecutor}) synthesise the proper
-     * {@link studio.mevera.imperat.exception.InvalidSyntaxException} from
-     * the surrounding context (actual user input + closest pathway).
-     * Marked {@code synthetic=true} so the throw gate skips it and so
-     * {@link #pickWinner(List) pickWinner} prefers any parse-derived
-     * failure over it during tiebreak.
-     */
-    private Failed<S> syntheticFailed(String reason, int depth, Priority priority, int siblingIndex, Object... args) {
-        String message = args.length == 0 ? reason : String.format(reason, args);
-        return new Failed<>(new CommandException(message), depth, priority, siblingIndex, true);
-    }
-
     public @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input)
             throws CommandException {
         RawInputStream<S> stream = RawInputStream.newStream(context, input);
@@ -117,17 +82,9 @@ public final class TreeParser<S extends CommandSource> {
 
         List<Candidate<S>> candidates = new ArrayList<>();
         List<ParsedNode<S>> path = new ArrayList<>();
-        ExploreResult<S> outcome = traverse(root, stream, path, candidates, 0);
-
-        // Surface the captured failure ONLY if it came from a real parse —
-        // i.e. raised or stored by an {@code ArgumentType.parse} call.
-        // Synthetic walker bookkeeping (subcommand literal mismatches,
-        // "no candidate emerged" structural failures) MUST fall through
-        // to the empty match path so the dispatcher synthesises the
-        // standard {@link studio.mevera.imperat.exception.InvalidSyntaxException}
-        // with the correct invalid-usage string and closest-pathway hint.
-        if (outcome instanceof Failed<S> failed && candidates.isEmpty() && !failed.synthetic()) {
-            throw failed.error();
+        Failed failure = traverseRoot(root, stream, path, candidates);
+        if (failure != null && candidates.isEmpty()) {
+            throw failure.error();
         }
 
         if (candidates.isEmpty()) {
@@ -151,30 +108,8 @@ public final class TreeParser<S extends CommandSource> {
         );
     }
 
-    /**
-     * Picks the most-informative failure from a list of sibling
-     * outcomes. Ordering: deepest-consumed first, then highest priority
-     * (matching the natural-descending order in
-     * {@code Priority.compareTo}), then lowest registration index.
-     */
-    private Failed<S> pickWinner(List<Failed<S>> failures) {
-        Failed<S> winner = failures.get(0);
-        for (int i = 1; i < failures.size(); i++) {
-            Failed<S> candidate = failures.get(i);
-            if (isBetterFailure(candidate, winner)) {
-                winner = candidate;
-            }
-        }
-        return winner;
-    }
-
-    private boolean isBetterFailure(Failed<S> a, Failed<S> b) {
-        // Parse-derived failures always beat synthetic walker bookkeeping
-        // — a real parse rejection carries user-meaningful information,
-        // a synthetic "branch did not match" is just structural noise.
-        if (a.synthetic() != b.synthetic()) {
-            return !a.synthetic();
-        }
+    private boolean isBetterFailure(Failed a, @Nullable Failed b) {
+        if (b == null) return true;
         if (a.consumedDepth() != b.consumedDepth()) {
             return a.consumedDepth() > b.consumedDepth();
         }
@@ -187,17 +122,13 @@ public final class TreeParser<S extends CommandSource> {
         return a.registrationIndex() < b.registrationIndex();
     }
 
-    private ExploreResult<S> traverse(
+    private @Nullable Failed traverse(
             Node<S> node,
             RawInputStream<S> stream,
             List<ParsedNode<S>> path,
             List<Candidate<S>> candidates,
             int siblingIndex
     ) throws CommandException {
-
-        if (node.isRoot()) {
-            return traverseRoot(node, stream, path, candidates);
-        }
 
         int saved = stream.getRawIndex();
         ParsedNode<S> parsed;
@@ -215,7 +146,7 @@ public final class TreeParser<S extends CommandSource> {
             // rescues.
             int depth = stream.getRawIndex() - saved;
             stream.setRawIndex(saved);
-            return parseFailed(ce, depth, priorityOf(node), siblingIndex);
+            return new Failed(ce, depth, priorityOf(node), siblingIndex);
         } catch (Throwable t) {
             // Unmarked exception (NumberFormatException, IllegalArgumentException,
             // plugin-defined). Parse-derived — the underlying type chose
@@ -223,18 +154,11 @@ public final class TreeParser<S extends CommandSource> {
             // through the same path as typed failures.
             int depth = stream.getRawIndex() - saved;
             stream.setRawIndex(saved);
-            return parseFailed(wrapAsCommandException(t), depth, priorityOf(node), siblingIndex);
+            return new Failed(wrapAsCommandException(t), depth, priorityOf(node), siblingIndex);
         }
         if (parsed == null) {
-            // Subcommand-literal mismatch (unacceptable parse). Pure walker
-            // bookkeeping — no real parse error happened, just "this branch
-            // doesn't apply". Synthetic so {@code execute} skips throwing
-            // it; the dispatcher's own {@code InvalidSyntaxException}
-            // fallback handles the user-facing message.
-            int depth = stream.getRawIndex() - saved;
             stream.setRawIndex(saved);
-            return syntheticFailed("Subcommand '%s' did not match", depth, priorityOf(node), siblingIndex,
-                    node.getMainArgument().format());
+            return null;
         }
 
         // Main parse stored a failure inside the ParsedNode without
@@ -245,7 +169,7 @@ public final class TreeParser<S extends CommandSource> {
         if (mainResult != null && mainResult.isFailureScore() && mainResult.getError() != null) {
             int depth = stream.getRawIndex() - saved;
             stream.setRawIndex(saved);
-            return parseFailed(
+            return new Failed(
                     wrapAsCommandException(mainResult.getError()),
                     depth, priorityOf(node), siblingIndex
             );
@@ -253,75 +177,31 @@ public final class TreeParser<S extends CommandSource> {
 
         path.add(parsed);
         int afterParse = stream.getRawIndex();
-        int candidateCountBefore = candidates.size();
-
-        ExploreResult<S> result;
-        if (node.isLeaf()) {
-            addExecutionCandidates(node, stream, path, candidates, afterParse, allowsLeafPartialCandidate(node));
-            result = candidates.size() > candidateCountBefore
-                             ? new Produced<>()
-                             : syntheticFailed(
-                    "Branch parsed but rejected by trailing-input filter",
-                    afterParse - saved, priorityOf(node), siblingIndex
-            );
-        } else if (!stream.hasNext()) {
-            addExecutionCandidates(node, stream, path, candidates, afterParse, true);
-            result = candidates.size() > candidateCountBefore
-                             ? new Produced<>()
-                             : syntheticFailed(
-                    "Branch reached end-of-input but admitted no pathway",
-                    afterParse - saved, priorityOf(node), siblingIndex
-            );
+        Failed failure = null;
+        if (node.isLeaf() || !stream.hasNext()) {
+            addExecutionCandidates(node, stream, path, candidates, afterParse,
+                    !node.isLeaf() || allowsLeafPartialCandidate(node));
         } else {
-            result = exploreChildren(node, stream, path, candidates, candidateCountBefore, afterParse - saved, siblingIndex);
+            failure = exploreChildren(node, stream, path, candidates, null);
         }
-
         path.remove(path.size() - 1);
         stream.setRawIndex(saved);
-        return result;
+        return failure;
     }
 
-    /**
-     * Iterates a node's children, collects per-sibling outcomes, and
-     * applies the "all siblings failed" rule. If at least one child
-     * produced candidates the walk succeeds. Otherwise the most-
-     * informative child failure is bubbled up.
-     */
-    private ExploreResult<S> exploreChildren(
-            Node<S> node,
-            RawInputStream<S> stream,
-            List<ParsedNode<S>> path,
-            List<Candidate<S>> candidates,
-            int candidateCountBefore,
-            int parentDepth,
-            int parentSiblingIndex
+    // Keep registration order for ties. A successful sibling rescues any
+    // failures, but other viable branches still participate in scoring.
+    private @Nullable Failed exploreChildren(
+            Node<S> node, RawInputStream<S> stream, List<ParsedNode<S>> path,
+            List<Candidate<S>> candidates, @Nullable Failed best
     ) throws CommandException {
-        List<Failed<S>> childFailures = new ArrayList<>();
-        int childIdx = 0;
+        int before = candidates.size();
+        int index = 0;
         for (Node<S> child : node.getChildren()) {
-            int childSaved = stream.getRawIndex();
-            ExploreResult<S> childOutcome = traverse(child, stream, path, candidates, childIdx);
-            stream.setRawIndex(childSaved);
-            if (childOutcome instanceof Failed<S> failed) {
-                childFailures.add(failed);
-            }
-            childIdx++;
+            Failed failure = traverse(child, stream, path, candidates, index++);
+            if (failure != null && isBetterFailure(failure, best)) best = failure;
         }
-        if (candidates.size() > candidateCountBefore) {
-            // At least one child rescued the branch — sibling failures are
-            // discarded as expected.
-            return new Produced<>();
-        }
-        if (childFailures.isEmpty()) {
-            // No children, no candidates. Surface a structural failure so
-            // the parent has something to bubble. Synthetic — the dispatcher
-            // owns the user-facing message in this case.
-            return syntheticFailed(
-                    "No child branches were tried",
-                    parentDepth, priorityOf(node), parentSiblingIndex
-            );
-        }
-        return pickWinner(childFailures);
+        return candidates.size() == before ? best : null;
     }
 
     /**
@@ -332,31 +212,21 @@ public final class TreeParser<S extends CommandSource> {
      * iterate the same children for subcommand dispatch; failures are
      * aggregated across the whole exploration before deciding.
      */
-    private ExploreResult<S> traverseRoot(
+    private @Nullable Failed traverseRoot(
             Node<S> node,
             RawInputStream<S> stream,
             List<ParsedNode<S>> path,
             List<Candidate<S>> candidates
     ) throws CommandException {
         int rootSaved = stream.getRawIndex();
-        int candidateCountBefore = candidates.size();
-        List<Failed<S>> failures = new ArrayList<>();
+        Failed best = null;
 
         // Shape 1: bare-root candidate + subcommand exploration.
         ParsedNode<S> rootParsed = ParsedNode.of(node, new HashMap<>());
         path.add(rootParsed);
         addExecutionCandidates(node, stream, path, candidates, rootSaved, false);
         if (!node.isLeaf() && stream.hasNext()) {
-            int childIdx = 0;
-            for (Node<S> child : node.getChildren()) {
-                int saved = stream.getRawIndex();
-                ExploreResult<S> childOutcome = traverse(child, stream, path, candidates, childIdx);
-                stream.setRawIndex(saved);
-                if (childOutcome instanceof Failed<S> failed) {
-                    failures.add(failed);
-                }
-                childIdx++;
-            }
+            best = exploreChildren(node, stream, path, candidates, best);
         }
         path.remove(path.size() - 1);
 
@@ -372,8 +242,8 @@ public final class TreeParser<S extends CommandSource> {
             // Root-level parse threw — parse-derived, surface candidate.
             int depth = stream.getRawIndex() - rootSaved;
             stream.setRawIndex(rootSaved);
-            failures.add(parseFailed(ce, depth, priorityOf(node), 0));
-            return decideRootOutcome(candidates, candidateCountBefore, failures, node);
+            Failed failure = new Failed(ce, depth, priorityOf(node), 0);
+            return isBetterFailure(failure, best) ? failure : best;
         }
         int afterRootParse = stream.getRawIndex();
         if (!rootResults.isEmpty() || afterRootParse != rootSaved) {
@@ -383,42 +253,12 @@ public final class TreeParser<S extends CommandSource> {
                 addExecutionCandidates(node, stream, path, candidates, afterRootParse, node.isLeaf());
             }
             if (!node.isLeaf() && stream.hasNext()) {
-                int childIdx = 0;
-                for (Node<S> child : node.getChildren()) {
-                    int saved = stream.getRawIndex();
-                    ExploreResult<S> childOutcome = traverse(child, stream, path, candidates, childIdx);
-                    stream.setRawIndex(saved);
-                    if (childOutcome instanceof Failed<S> failed) {
-                        failures.add(failed);
-                    }
-                    childIdx++;
-                }
+                best = exploreChildren(node, stream, path, candidates, best);
             }
             path.remove(path.size() - 1);
         }
         stream.setRawIndex(rootSaved);
-        return decideRootOutcome(candidates, candidateCountBefore, failures, node);
-    }
-
-    private ExploreResult<S> decideRootOutcome(
-            List<Candidate<S>> candidates,
-            int candidateCountBefore,
-            List<Failed<S>> failures,
-            Node<S> rootNode
-    ) {
-        if (candidates.size() > candidateCountBefore) {
-            return new Produced<>();
-        }
-        if (failures.isEmpty()) {
-            // No candidates, no captured parse error. Pure walker
-            // bookkeeping — the dispatcher's InvalidSyntax fallback
-            // synthesises the proper user message.
-            return syntheticFailed(
-                    "Root produced no candidates and no children were tried",
-                    0, priorityOf(rootNode), 0
-            );
-        }
-        return pickWinner(failures);
+        return best;
     }
 
     private Priority priorityOf(Node<S> node) {
@@ -426,62 +266,7 @@ public final class TreeParser<S extends CommandSource> {
         return main == null ? Priority.NORMAL : main.type().getPriority();
     }
 
-    /**
-     * Outcome of exploring a single node-rooted subtree. Sealed so
-     * exhaustive switches stay future-proof and the type carries the
-     * structural distinction between "we got somewhere" and "we hit a
-     * wall and here's why".
-     */
-    private sealed interface ExploreResult<S extends CommandSource> permits Produced, Failed {
-
-    }
-
-    /**
-     * The subtree contributed at least one viable {@link Candidate} to the
-     * shared candidate list. The walker keeps going; any failures captured
-     * within the subtree are harmless ambient noise (a sibling rescued).
-     */
-    private record Produced<S extends CommandSource>() implements ExploreResult<S> {
-
-    }
-
-    /**
-     * The subtree produced zero candidates and exits with a captured
-     * failure to bubble up. Carries the metadata needed by
-     * {@link #pickWinner(List)} to break ties when several sibling
-     * subtrees all failed.
-     *
-     * @param error              the exception to surface if no other
-     *                           branch rescues at this level
-     * @param consumedDepth      how many input tokens were absorbed
-     *                           before the failure — primary tiebreak,
-     *                           higher wins ("you almost had it")
-     * @param priority           argument-type {@link Priority} at the
-     *                           failing node — secondary tiebreak,
-     *                           higher wins (specific types beat
-     *                           catch-all)
-     * @param registrationIndex  sibling index at the parent's children
-     *                           ordering — final tiebreak, lower wins
-     *                           (deterministic, first-registered)
-     * @param synthetic          {@code true} when the captured error was
-     *                           manufactured by the walker (subcommand
-     *                           mismatch, "no candidate emerged" etc.)
-     *                           rather than raised by an
-     *                           {@code ArgumentType.parse} call.
-     *                           Synthetic failures must NOT be thrown by
-     *                           {@link #execute(ExecutionContext, ArgumentInput) execute}
-     *                           and lose to parse-derived failures during
-     *                           {@link #pickWinner(List) winner selection}.
-     */
-    private record Failed<S extends CommandSource>(
-            CommandException error,
-            int consumedDepth,
-            Priority priority,
-            int registrationIndex,
-            boolean synthetic
-    ) implements ExploreResult<S> {
-
-    }
+    private record Failed(CommandException error, int consumedDepth, Priority priority, int registrationIndex) {}
 
     private boolean allowsLeafPartialCandidate(Node<S> node) {
         if (node.isGreedy() || !node.getOptionalArguments().isEmpty()) {

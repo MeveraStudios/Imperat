@@ -40,6 +40,21 @@ public class BranchFailureSurfacingTest extends EnhancedBaseImperatTest {
     // ===== Single-pathway: no siblings, surface the captured error =================
 
     @Test
+    void laterSiblingAliasStillMatchesIgnoringCase() {
+        var result = execute(studio.mevera.imperat.tests.commands.SubcommandAliasSuggestionCommand.class,
+                cfg -> {}, "aliascmd PROF");
+        Assertions.assertThat(result.hasFailed()).isFalse();
+    }
+
+    @Test
+    void unrelatedLiteralsDoNotHideNestedRejection() {
+        var result = execute(Checks.class,
+                cfg -> cfg.registerArgType(StrictValue.class, new StrictValueArgumentType()),
+                "checks check bad");
+        Assertions.assertThat(result.getError()).isInstanceOf(ResponseException.class);
+    }
+
+    @Test
     @DisplayName("Single pathway: parse failure surfaces as the actual exception, not InvalidSyntax")
     void testSinglePathwayParseFailureSurfaced() {
         ExecutionResult<TestCommandSource> result = execute(StrictRequiredCommand.class, cfg -> {
@@ -223,6 +238,19 @@ public class BranchFailureSurfacingTest extends EnhancedBaseImperatTest {
         @Execute
         public void execute(TestCommandSource source) {
             source.reply("ran");
+        }
+    }
+
+    @RootCommand("checks")
+    public static final class Checks {
+        @studio.mevera.imperat.annotations.types.SubCommand("other")
+        public void other(TestCommandSource source) {
+            source.reply("other");
+        }
+
+        @studio.mevera.imperat.annotations.types.SubCommand("check")
+        public void check(TestCommandSource source, StrictValue value) {
+            source.reply(value.raw());
         }
     }
 

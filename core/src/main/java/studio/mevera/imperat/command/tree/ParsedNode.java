@@ -17,7 +17,7 @@ public final class ParsedNode<S extends CommandSource> extends Node<S> {
     private final Map<String, ParseResult<S>> parseResults;
 
     ParsedNode(@NotNull Node<S> delegate, Map<String, ParseResult<S>> parseResults) {
-        super(delegate.parent, delegate.originalPathway, delegate.main, delegate.optionals);
+        super(delegate);
         this.delegate = delegate;
         this.parseResults = parseResults;
     }
