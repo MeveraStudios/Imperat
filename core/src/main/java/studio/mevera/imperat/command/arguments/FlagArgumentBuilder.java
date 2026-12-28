@@ -70,7 +70,9 @@ public final class FlagArgumentBuilder<S extends CommandSource, T> extends Argum
         if (inputType == null) {
             defaultValueSupplier = DefaultValueProvider.of("false");
         }
-        return new FlagArgumentImpl<>(flag, permission, description, defaultValueSupplier, suggestionProvider);
+        FlagArgumentImpl<S> argument = new FlagArgumentImpl<>(flag, permission, description, defaultValueSupplier, suggestionProvider);
+        validators.forEach(argument::addValidator);
+        return argument;
     }
 
 }
