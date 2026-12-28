@@ -35,6 +35,25 @@ public interface CooldownHandler<S extends CommandSource> {
     void registerExecutionMoment(S source);
 
     /**
+     * Starts the cooldown for the source unless one is already running.
+     *
+     * <p>The built-in handler does this atomically, so of several concurrent calls exactly one
+     * succeeds. This default composes {@link #hasCooldown} and {@link #registerExecutionMoment}
+     * and is <b>not</b> atomic: handlers shared between threads should override it.</p>
+     *
+     * @param source the command sender/source
+     * @return empty if the cooldown was started for this call, otherwise the moment of the
+     *         execution whose cooldown is still running
+     */
+    default Optional<Instant> tryAcquire(S source) {
+        if (hasCooldown(source)) {
+            return getLastTimeExecuted(source);
+        }
+        registerExecutionMoment(source);
+        return Optional.empty();
+    }
+
+    /**
      * The required of a usage
      *
      * @return the container of usage's cooldown, the container may be empty

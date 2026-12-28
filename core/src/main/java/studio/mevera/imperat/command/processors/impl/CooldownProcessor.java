@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.processors.impl;
 
+import studio.mevera.imperat.command.cooldown.CooldownRecord;
 import studio.mevera.imperat.command.processors.CommandPostProcessor;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
@@ -31,26 +32,33 @@ public final class CooldownProcessor<S extends CommandSource> implements Command
         var handler = pathway.getCooldownHandler();
         var cooldown = handler.getUsageCooldown().orElse(null);
 
-        if (handler.hasCooldown(source)) {
-            assert cooldown != null;
-            if (cooldown.permission() == null
-                        || cooldown.permission().isEmpty()
-                        || !context.imperatConfig().getPermissionChecker().hasPermission(source, cooldown.permission())) {
-
-                var cooldownDuration = cooldown.toDuration();
-                var lastTimeExecuted = handler.getLastTimeExecuted(source).orElseThrow();
-                var elapsed = Duration.between(lastTimeExecuted, Instant.now());
-                var remaining = cooldownDuration.minus(elapsed);
-                var remainingDuration = remaining.isNegative() ? Duration.ZERO : remaining;
-
-                throw ResponseException.of(ResponseKey.COOLDOWN)
-                              .withPlaceholder("seconds", String.valueOf(remainingDuration.toSeconds()))
-                              .withPlaceholder("remaining_duration", remainingDuration.toString())
-                              .withPlaceholder("cooldown_duration", cooldownDuration.toString())
-                              .withPlaceholder("last_executed", lastTimeExecuted.toString());
-            }
+        // Sources that bypass the cooldown still have their last execution recorded.
+        if (cooldown == null || canBypass(context, cooldown)) {
+            handler.registerExecutionMoment(source);
+            return;
         }
-        handler.registerExecutionMoment(source);
+
+        var blocking = handler.tryAcquire(source);
+        if (blocking.isEmpty()) {
+            return;
+        }
+        var lastTimeExecuted = blocking.get();
+        var cooldownDuration = cooldown.toDuration();
+        var remaining = cooldownDuration.minus(Duration.between(lastTimeExecuted, Instant.now()));
+        var remainingDuration = remaining.isNegative() ? Duration.ZERO : remaining;
+
+        throw ResponseException.of(ResponseKey.COOLDOWN)
+                      .withPlaceholder("seconds", String.valueOf(remainingDuration.toSeconds()))
+                      .withPlaceholder("remaining_duration", remainingDuration.toString())
+                      .withPlaceholder("cooldown_duration", cooldownDuration.toString())
+                      .withPlaceholder("last_executed", lastTimeExecuted.toString());
+    }
+
+    private boolean canBypass(ExecutionContext<S> context, CooldownRecord cooldown) {
+        String permission = cooldown.permission();
+        return permission != null
+                       && !permission.isEmpty()
+                       && context.imperatConfig().getPermissionChecker().hasPermission(context.source(), permission);
     }
 
 }

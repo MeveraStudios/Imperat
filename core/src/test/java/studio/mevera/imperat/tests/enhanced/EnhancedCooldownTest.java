@@ -13,6 +13,7 @@ import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperat;
 import studio.mevera.imperat.tests.TestImperatConfig;
 
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -151,6 +152,11 @@ class EnhancedCooldownTest extends EnhancedBaseImperatTest {
                 @Override
                 public String name() {
                     return "PLAYER2";
+                }
+
+                @Override
+                public UUID uuid() {
+                    return UUID.fromString("00000000-0000-0000-0000-000000000002");
                 }
             };
 
