@@ -826,6 +826,10 @@ public final class TreeSuggester<S extends CommandSource> {
             SuggestionContext<S> context,
             FlagArgument<S> flag
     ) {
+        // Gate before any provider runs: a provider may expose data or be expensive.
+        if (!isSuggestionVisible(context, flag, null)) {
+            return Collections.emptyList();
+        }
         SuggestionProvider<S> provider = flag.inputSuggestionResolver();
         if (provider != null) {
             List<String> result = provider.provide(context, flag);
