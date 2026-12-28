@@ -10,6 +10,7 @@ import studio.mevera.imperat.util.Preconditions;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -25,16 +26,16 @@ import java.util.Map;
  * Labels are compared case-insensitively ({@link Locale#ROOT}); a
  * {@code namespace:} prefix is ignored on lookup and removal.</p>
  *
- * <p>Not thread-safe; the legacy implementation also assumed single-threaded
- * registration and this preserves that contract. Embedders that need
- * concurrent registration should supply their own registry.</p>
+ * <p>Thread-safe: writers are serialised and publish a new immutable snapshot, so
+ * readers never lock and never observe a half-applied registration.</p>
  */
 final class MapCommandRegistry<S extends CommandSource> implements CommandRegistry<S> {
 
-    private final Map<String, Registration<S>> labels = new LinkedHashMap<>();
+    /** Immutable snapshot; replaced, never modified, by the synchronized writers. */
+    private volatile Map<String, Registration<S>> labels = Map.of();
 
     @Override
-    public void register(@NotNull Command<S> command) {
+    public synchronized void register(@NotNull Command<S> command) {
         Map<String, Registration<S>> claimed = new LinkedHashMap<>();
         claimed.put(normalize(command.getName()), new Registration<>(command, command));
         for (var alias : command.aliases()) {
@@ -52,22 +53,23 @@ final class MapCommandRegistry<S extends CommandSource> implements CommandRegist
             }
         });
 
-        release(command);
-        labels.putAll(claimed);
+        Map<String, Registration<S>> next = without(command);
+        next.putAll(claimed);
+        publish(next);
     }
 
     @Override
-    public void unregister(@NotNull String name) {
+    public synchronized void unregister(@NotNull String name) {
         Preconditions.notNull(name, "commandToRemove");
         Registration<S> registration = find(name);
         if (registration != null) {
-            release(registration.owner());
+            publish(without(registration.owner()));
         }
     }
 
     @Override
-    public void clear() {
-        labels.clear();
+    public synchronized void clear() {
+        labels = Map.of();
     }
 
     @Override
@@ -100,8 +102,14 @@ final class MapCommandRegistry<S extends CommandSource> implements CommandRegist
         return null;
     }
 
-    private void release(Command<S> owner) {
-        labels.values().removeIf(registration -> registration.owner() == owner);
+    private Map<String, Registration<S>> without(Command<S> owner) {
+        Map<String, Registration<S>> copy = new LinkedHashMap<>(labels);
+        copy.values().removeIf(registration -> registration.owner() == owner);
+        return copy;
+    }
+
+    private void publish(Map<String, Registration<S>> next) {
+        labels = Collections.unmodifiableMap(next);
     }
 
     private static String normalize(String label) {
