@@ -19,6 +19,7 @@ import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.Patterns;
 
+import java.util.concurrent.CompletionStage;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -330,11 +331,16 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
 
     @Override
     public void execute(Imperat<S> imperat, S source, ExecutionContext<S> context) throws CommandException {
-        CommandCoordinator<S> coordinator = commandCoordinator;
-        if (coordinator == null) {
-            coordinator = imperat.config().getGlobalCommandCoordinator();
-        }
-        coordinator.coordinate(context, this.execution);
+        effectiveCoordinator(imperat).coordinate(context, this.execution);
+    }
+
+    @Override
+    public CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context) {
+        return effectiveCoordinator(imperat).coordinateAsync(context, this.execution);
+    }
+
+    private CommandCoordinator<S> effectiveCoordinator(Imperat<S> imperat) {
+        return commandCoordinator != null ? commandCoordinator : imperat.config().getGlobalCommandCoordinator();
     }
 
     @Override
