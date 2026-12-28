@@ -29,16 +29,16 @@ import java.util.List;
  *
  * <h2>Timing model</h2>
  * Paper's command registrar is only valid during the {@code COMMANDS}
- * lifecycle event. {@link #initialize} hooks the event and queues every
- * {@link #registerCommand} call until the event fires; once it fires,
- * the queue drains and the registrar is captured for any subsequent
- * late registrations within the same handler scope.
+ * lifecycle event, and Paper fires that event again with an empty dispatcher on
+ * every data reload. {@link #initialize} hooks the event, and every event
+ * registers all the commands that are currently registered. The registrar is also
+ * captured for late registrations within the same handler scope.
  *
  * @since 4.0.0
  */
 public final class ModernPaperRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
-    private final List<Command<S>> pending = new ArrayList<>();
+    private final List<Command<S>> commands = new ArrayList<>();
     private BukkitImperat<S> owner;
     private Plugin plugin;
     private AdventureProvider<CommandSender> adventureProvider;
@@ -68,14 +68,13 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
             LifecycleEventManager<Plugin> manager = plugin.getLifecycleManager();
             manager.registerEventHandler(LifecycleEvents.COMMANDS, event -> {
                 this.registrar = event.registrar();
-                for (Command<S> cmd : pending) {
+                for (Command<S> cmd : commands) {
                     brigadierManager.register(registrar, cmd);
                 }
-                pending.clear();
             });
         } catch (Throwable ignored) {
             // Defensive: MockBukkit / non-conforming Paper variants may not
-            // implement the lifecycle manager. The pending queue stays
+            // implement the lifecycle manager. The command list stays
             // populated but Imperat's internal command tree remains usable
             // for direct execute()/autoComplete() calls — only the native
             // Brigadier registrar path is dark in that environment.
@@ -84,17 +83,17 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void registerCommand(@NotNull Command<S> command) {
+        // Remembered first, so that the next event registers it whatever happens now.
+        commands.add(command);
         if (registrar != null) {
             // Lifecycle event already fired — register immediately.
             brigadierManager.register(registrar, command);
-        } else {
-            pending.add(command);
         }
     }
 
     @Override
     public void unregisterCommand(@NotNull Command<S> command) {
-        pending.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
+        commands.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
     }
 
     @Override
