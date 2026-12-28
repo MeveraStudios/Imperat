@@ -256,6 +256,12 @@ public class CommandPermissionCondition {
         return Optional.empty();
     }
 
+    /** Whether {@code other} is this condition or one of the conditions it is a conjunction of. */
+    public boolean requires(CommandPermissionCondition other) {
+        return toString().equals(other.toString())
+                       || operator == Operator.AND && children.stream().anyMatch(child -> child.requires(other));
+    }
+
     // --- Evaluate ---
     public <S extends CommandSource> boolean has(S source, PermissionChecker<S> checker) {
         return check(source, checker).right();

@@ -10,6 +10,7 @@ import studio.mevera.imperat.command.tree.help.HelpEntry;
 import studio.mevera.imperat.command.tree.help.HelpQuery;
 import studio.mevera.imperat.command.tree.help.HelpResult;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.permissions.PermissionsData;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -124,9 +125,21 @@ public final class TreeHelpQuery<S extends CommandSource> {
                        .coordinator(pathway.getCoordinator())
                        .cooldownHandler(pathway.getCooldownHandler())
                        .build(rootCommand);
-        // The source permissions already include those of the arguments; copy instead of re-adding them.
-        helpPathway.setPermissionData(pathway.getPermissionsData().copy());
+        helpPathway.setPermissionData(requiredPermissions(ownerCommand, pathway));
         return helpPathway;
+    }
+
+    /** Running a pathway takes its own permissions and those of every command above it. */
+    private PermissionsData requiredPermissions(Command<S> ownerCommand, CommandPathway<S> pathway) {
+        // The pathway's permissions already include those of the arguments; copy instead of re-adding them.
+        PermissionsData required = pathway.getPermissionsData().copy();
+        for (Command<S> command = ownerCommand; command != null; command = command.getParent()) {
+            PermissionsData ofCommand = command.getPermissionsData();
+            if (!ofCommand.isEmpty() && !required.getCondition().requires(ofCommand.getCondition())) {
+                required.append(ofCommand);
+            }
+        }
+        return required;
     }
 
     private void addOwnerCommandPrefix(
