@@ -48,7 +48,7 @@ class CooldownResponseTest {
                 error -> assertThat(error.getResponseKey()).isEqualTo(ResponseKey.COOLDOWN));
         assertThat(messages).hasSize(2);
         assertThat(messages.get(0)).isEqualTo("ran");
-        assertThat(messages.get(1)).containsIgnoringCase("cooldown").doesNotContain("%");
+        assertThat(messages.get(1)).startsWith("Please wait").doesNotContain("%");
     }
 
     @Test
