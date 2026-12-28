@@ -135,7 +135,7 @@ final class ParameterParser<S extends CommandSource> {
         // validation. Use a custom ArgumentType for that if needed.
         if (TypeUtility.isNumericType(TypeWrap.of(param.getType())) && !argument.isFlag()) {
             Range rangeAnn = param.getAnnotation(Range.class);
-            NumericRange numericRange = rangeAnn != null ? NumericRange.of(rangeAnn.min(), rangeAnn.max()) : NumericRange.empty();
+            NumericRange numericRange = rangeAnn != null ? toNumericRange(rangeAnn) : NumericRange.empty();
             return NumericArgumentDecorator.decorate(
                     argument, numericRange
             );
@@ -164,6 +164,19 @@ final class ParameterParser<S extends CommandSource> {
         }
 
         return type;
+    }
+
+    /** Keeps an omitted bound omitted, so it is neither enforced nor reported. */
+    private static NumericRange toNumericRange(Range range) {
+        boolean hasMin = range.min() != -Double.MAX_VALUE;
+        boolean hasMax = range.max() != Double.MAX_VALUE;
+        if (hasMin && hasMax) {
+            return NumericRange.of(range.min(), range.max());
+        }
+        if (hasMin) {
+            return NumericRange.min(range.min());
+        }
+        return hasMax ? NumericRange.max(range.max()) : NumericRange.empty();
     }
 
     // ==================== Parameter Parsing Helpers ====================

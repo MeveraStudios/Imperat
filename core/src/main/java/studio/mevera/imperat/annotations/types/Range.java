@@ -13,7 +13,8 @@ import java.lang.annotation.Target;
 @Target({ElementType.TYPE, ElementType.PARAMETER})
 public @interface Range {
 
-    double min() default Double.MIN_VALUE;
+    /** Lower bound, inclusive. {@code -Double.MAX_VALUE} (the default) means no lower bound. */
+    double min() default -Double.MAX_VALUE;
 
     double max() default Double.MAX_VALUE;
 

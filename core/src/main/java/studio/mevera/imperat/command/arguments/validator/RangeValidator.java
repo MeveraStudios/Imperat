@@ -27,11 +27,11 @@ public final class RangeValidator<S extends CommandSource> implements ArgValidat
             if (!range.matches(doubleValue)) {
                 // Build range description
                 final StringBuilder rangeBuilder = new StringBuilder();
-                if (range.getMin() != Double.MIN_VALUE && range.getMax() != Double.MAX_VALUE) {
+                if (range.hasMin() && range.hasMax()) {
                     rangeBuilder.append("within ").append(range.getMin()).append('-').append(range.getMax());
-                } else if (range.getMin() != Double.MIN_VALUE) {
+                } else if (range.hasMin()) {
                     rangeBuilder.append("at least '").append(range.getMin()).append("'");
-                } else if (range.getMax() != Double.MAX_VALUE) {
+                } else if (range.hasMax()) {
                     rangeBuilder.append("at most '").append(range.getMax()).append("'");
                 } else {
                     rangeBuilder.append("(Open range)");
