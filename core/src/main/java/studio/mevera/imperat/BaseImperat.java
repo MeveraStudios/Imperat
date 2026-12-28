@@ -23,6 +23,7 @@ import studio.mevera.imperat.util.priority.Priority;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
+import java.util.concurrent.CompletionStage;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -270,6 +271,35 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
     @Override
     public @NotNull ExecutionResult<S> execute(@NotNull S sender, @NotNull String line) {
         return executor.execute(sender, line);
+    }
+
+    @Override
+    public @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull CommandContext<S> context) {
+        return executor.executeAsync(context);
+    }
+
+    @Override
+    public @NotNull CompletionStage<ExecutionResult<S>> executeAsync(
+            @NotNull S source, @NotNull Command<S> command, @NotNull String commandName, String[] rawInput
+    ) {
+        return executor.executeAsync(source, command, commandName, rawInput);
+    }
+
+    @Override
+    public @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String commandName, String[] rawInput) {
+        return executor.executeAsync(sender, commandName, rawInput);
+    }
+
+    @Override
+    public @NotNull CompletionStage<ExecutionResult<S>> executeAsync(
+            @NotNull S sender, @NotNull String commandName, @NotNull String rawArgsOneLine
+    ) {
+        return executor.executeAsync(sender, commandName, rawArgsOneLine);
+    }
+
+    @Override
+    public @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String commandLine) {
+        return executor.executeAsync(sender, commandLine);
     }
 
     @Override

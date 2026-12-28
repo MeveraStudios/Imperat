@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 
+import java.util.concurrent.CompletionStage;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
@@ -93,6 +94,32 @@ public non-sealed interface Imperat<S extends CommandSource> extends AnnotationI
      * @return the usage match setResult
      */
     @NotNull ExecutionResult<S> execute(@NotNull S sender, @NotNull String commandLine);
+
+    /*
+     * Asynchronous counterparts of execute(...). The stage completes once the handler has
+     * finished, with the same result and error handling as the synchronous method. An unknown
+     * command completes the stage exceptionally. Cancelling the stage does not stop a handler.
+     */
+
+    default @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull CommandContext<S> context) {
+        throw new UnsupportedOperationException("Asynchronous execution is not supported by " + getClass().getName());
+    }
+
+    default @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S source, @NotNull Command<S> command, @NotNull String commandName, String[] rawInput) {
+        throw new UnsupportedOperationException("Asynchronous execution is not supported by " + getClass().getName());
+    }
+
+    default @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String commandName, @NotNull String[] rawInput) {
+        throw new UnsupportedOperationException("Asynchronous execution is not supported by " + getClass().getName());
+    }
+
+    default @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String commandName, @NotNull String rawArgsOneLine) {
+        throw new UnsupportedOperationException("Asynchronous execution is not supported by " + getClass().getName());
+    }
+
+    default @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String commandLine) {
+        throw new UnsupportedOperationException("Asynchronous execution is not supported by " + getClass().getName());
+    }
 
     /**
      * @param sender          the sender writing the command

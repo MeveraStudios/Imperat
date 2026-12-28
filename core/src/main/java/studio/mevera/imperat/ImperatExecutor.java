@@ -22,8 +22,13 @@ import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.Pair;
 import studio.mevera.imperat.util.UsageFormatting;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
 
 final class ImperatExecutor<S extends CommandSource> {
 
@@ -43,11 +48,88 @@ final class ImperatExecutor<S extends CommandSource> {
     @NotNull ExecutionResult<S> execute(@NotNull CommandContext<S> context) {
         try {
             context.command().visualizeTree();
-            return handleExecution(context);
+            return switch (prepare(context)) {
+                case Aborted<S> aborted -> aborted.result();
+                case Ready<S> ready -> {
+                    ready.pathway().execute(imperat, context.source(), ready.executionContext());
+                    yield ExecutionResult.of(ready.executionContext(), context);
+                }
+            };
         } catch (Throwable ex) {
-            config.handleExecutionError(ex, context, BaseImperat.class, "execute(CommandContext<S> context)");
-            return ExecutionResult.failure(ex, context);
+            return failed(ex, context);
         }
+    }
+
+    @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull CommandContext<S> context) {
+        try {
+            context.command().visualizeTree();
+            return switch (prepare(context)) {
+                case Aborted<S> aborted -> CompletableFuture.completedFuture(aborted.result());
+                case Ready<S> ready -> ready.pathway()
+                                               .executeAsync(imperat, context.source(), ready.executionContext())
+                                               .handle((ignored, error) -> error == null
+                                                                                   ? ExecutionResult.of(ready.executionContext(), context)
+                                                                                   : failed(unwrap(error), context));
+            };
+        } catch (Throwable ex) {
+            return CompletableFuture.completedFuture(failed(ex, context));
+        }
+    }
+
+    private ExecutionResult<S> failed(Throwable error, CommandContext<S> context) {
+        config.handleExecutionError(error, context, BaseImperat.class, "execute(CommandContext<S> context)");
+        return ExecutionResult.failure(error, context);
+    }
+
+    private static Throwable unwrap(Throwable error) {
+        return error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+    }
+
+    @NotNull CompletionStage<ExecutionResult<S>> executeAsync(
+            @NotNull S source,
+            @NotNull Command<S> command,
+            @NotNull String commandName,
+            String[] rawInput
+    ) {
+        return staged(() -> executeAsync(createContext(source, command, commandName, rawInput)));
+    }
+
+    @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S source, @NotNull String commandName, String[] rawInput) {
+        return staged(() -> executeAsync(source, requireCommand(commandName), commandName, rawInput));
+    }
+
+    @NotNull CompletionStage<ExecutionResult<S>> executeAsync(
+            @NotNull S sender, @NotNull String commandName, @NotNull String rawArgsOneLine
+    ) {
+        return executeAsync(sender, commandName, rawArgsOneLine.split(" "));
+    }
+
+    @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull S sender, @NotNull String line) {
+        return staged(() -> {
+            CommandLine parsed = CommandLine.parse(line);
+            return executeAsync(sender, parsed.commandName(), parsed.arguments());
+        });
+    }
+
+    private <T> CompletionStage<T> staged(Supplier<CompletionStage<T>> invocation) {
+        try {
+            return invocation.get();
+        } catch (RuntimeException ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
+    }
+
+    private Command<S> requireCommand(String commandName) {
+        Command<S> command = imperat.getCommand(commandName);
+        if (command == null) {
+            throw new UnknownCommandException(commandName);
+        }
+        return command;
+    }
+
+    private CommandContext<S> createContext(S source, Command<S> command, String commandName, String[] rawInput) {
+        return config.getContextFactory()
+                       .createContext(imperat, source, command, commandName, ArgumentInput.parse(rawInput));
     }
 
     @NotNull ExecutionResult<S> execute(
@@ -56,19 +138,11 @@ final class ImperatExecutor<S extends CommandSource> {
             @NotNull String commandName,
             String[] rawInput
     ) {
-        ArgumentInput rawArguments = ArgumentInput.parse(rawInput);
-        CommandContext<S> plainContext = config.getContextFactory()
-                                                 .createContext(imperat, source, command, commandName, rawArguments);
-
-        return execute(plainContext);
+        return execute(createContext(source, command, commandName, rawInput));
     }
 
     @NotNull ExecutionResult<S> execute(@NotNull S source, @NotNull String commandName, String[] rawInput) {
-        Command<S> command = imperat.getCommand(commandName);
-        if (command == null) {
-            throw new UnknownCommandException(commandName);
-        }
-        return execute(source, command, commandName, rawInput);
+        return execute(source, requireCommand(commandName), commandName, rawInput);
     }
 
     @NotNull ExecutionResult<S> execute(@NotNull S sender, @NotNull String commandName, @NotNull String rawArgsOneLine) {
@@ -76,16 +150,12 @@ final class ImperatExecutor<S extends CommandSource> {
     }
 
     @NotNull ExecutionResult<S> execute(@NotNull S sender, @NotNull String line) {
-        if (line.isBlank()) {
-            throw new UnknownCommandException(line);
-        }
-        String[] lineArgs = line.split(" ");
-        String[] argumentsOnly = new String[lineArgs.length - 1];
-        System.arraycopy(lineArgs, 1, argumentsOnly, 0, lineArgs.length - 1);
-        return execute(sender, lineArgs[0], argumentsOnly);
+        CommandLine parsed = CommandLine.parse(line);
+        return execute(sender, parsed.commandName(), parsed.arguments());
     }
 
-    private ExecutionResult<S> handleExecution(CommandContext<S> context) throws Throwable {
+    /** Runs every stage that precedes the handler. */
+    private Preparation<S> prepare(CommandContext<S> context) throws Throwable {
         Command<S> command = context.command();
         S source = context.source();
 
@@ -105,7 +175,7 @@ final class ImperatExecutor<S extends CommandSource> {
         imperat.publishEvent(preProcessEvent);
         if (preProcessEvent.isCancelled()) {
             ImperatDebugger.debug("Execution of command '%s' was cancelled by a CommandPreProcessEvent.", command.getName());
-            return ExecutionResult.failure(context);
+            return new Aborted<>(ExecutionResult.failure(context));
         }
 
         ExecutionContext<S> executionContext = config.getContextFactory().createExecutionContext(
@@ -156,10 +226,30 @@ final class ImperatExecutor<S extends CommandSource> {
             // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
             cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
-            detectedPathway.execute(imperat, source, executionContext);
-            return ExecutionResult.of(executionContext, context);
+            return new Ready<>(detectedPathway, executionContext);
         }
         ImperatDebugger.debug("Execution of command '%s' was cancelled by a CommandPostProcessEvent.", command.getName());
-        return ExecutionResult.failure(executionContext);
+        return new Aborted<>(ExecutionResult.failure(executionContext));
+    }
+
+    private sealed interface Preparation<S extends CommandSource> {
+    }
+
+    private record Ready<S extends CommandSource>(CommandPathway<S> pathway, ExecutionContext<S> executionContext)
+            implements Preparation<S> {
+    }
+
+    private record Aborted<S extends CommandSource>(ExecutionResult<S> result) implements Preparation<S> {
+    }
+
+    private record CommandLine(String commandName, String[] arguments) {
+
+        static CommandLine parse(String line) {
+            if (line.isBlank()) {
+                throw new UnknownCommandException(line);
+            }
+            String[] parts = line.split(" ");
+            return new CommandLine(parts[0], Arrays.copyOfRange(parts, 1, parts.length));
+        }
     }
 }

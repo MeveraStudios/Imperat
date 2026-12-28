@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Predicate;
 
 /**
@@ -338,6 +339,16 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      * @param context the context of the command
      */
     void execute(Imperat<S> imperat, S source, ExecutionContext<S> context) throws CommandException;
+
+    /**
+     * Executes the usage's actions through {@link CommandCoordinator#coordinateAsync}.
+     *
+     * @param imperat the api
+     * @param source  the command source/sender
+     * @param context the context of the command
+     * @return a stage that completes when the actions have finished
+     */
+    CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context);
 
     /**
      * @param arguments the arguments
