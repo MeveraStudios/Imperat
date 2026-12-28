@@ -262,23 +262,6 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
     }
 
     /**
-     * Unregisters a command and removes the native entries this instance created for it.
-     * Call it from the server's main thread.
-     *
-     * @param name the name of the command to unregister
-     */
-    @Override
-    public void unregisterCommand(String name) {
-        Command<S> imperatCmd = getCommand(name);
-        super.unregisterCommand(name);
-
-        if (imperatCmd == null) {
-            return;
-        }
-        retractFromPlatform(imperatCmd);
-    }
-
-    /**
      * Unregisters every command of this instance. Entries owned by the server or by other
      * plugins stay in the server's command map. Safe to call repeatedly.
      */
@@ -287,7 +270,6 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         List<Command<S>> registered = List.copyOf(getRegisteredCommands());
         super.unregisterAllCommands();
 
-        registered.forEach(backend::unregisterCommand);
         Map<String, org.bukkit.command.Command> knownCommands = knownCommands();
         if (knownCommands != null) {
             OwnedBukkitCommands.removeAll(knownCommands, this, registered, usesBrigadierWrappers());

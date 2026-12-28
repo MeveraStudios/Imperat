@@ -8,9 +8,6 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
-import java.util.ArrayList;
-import java.util.List;
-
 public class HytaleImperat<S extends HytaleCommandSource> extends BaseImperat<S> {
 
     protected final JavaPlugin plugin;
@@ -53,21 +50,10 @@ public class HytaleImperat<S extends HytaleCommandSource> extends BaseImperat<S>
     }
 
     @Override
-    public void unregisterCommand(String name) {
-        final Command<S> command = getCommand(name);
-        if (command == null) {
-            return;
-        }
-
-        List<String> aliases = new ArrayList<>(command.aliases());
-        aliases.addFirst(name.toLowerCase());
-
-        var commandManager = HytaleServer.get().getCommandManager();
-        aliases.forEach(
-                (alias) -> commandManager.getCommandRegistration().remove(alias.toLowerCase())
-        );
-
-        super.unregisterCommand(name);
+    protected void retractFromPlatform(@NotNull Command<S> command) {
+        var registrations = HytaleServer.get().getCommandManager().getCommandRegistration();
+        registrations.remove(command.getName().toLowerCase());
+        command.aliases().forEach(alias -> registrations.remove(alias.toLowerCase()));
     }
 
     @Override

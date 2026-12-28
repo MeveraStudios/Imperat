@@ -24,6 +24,7 @@ import studio.mevera.imperat.util.priority.Priority;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
+import java.util.stream.Stream;
 import java.util.concurrent.CompletionStage;
 import java.util.Collection;
 import java.util.List;
@@ -166,7 +167,7 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
         RuntimeException platformFailure = null;
         if (error == null) {
             try {
-                publishToPlatform(command);
+                platformCommandsOf(command).forEach(this::publishToPlatform);
             } catch (RuntimeException ex) {
                 if (!refresh) {
                     rollBack(command, ex);
@@ -188,7 +189,7 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
 
     private void rollBack(Command<S> command, RuntimeException cause) {
         try {
-            retractFromPlatform(command);
+            platformCommandsOf(command).forEach(this::retractFromPlatform);
         } catch (RuntimeException ex) {
             cause.addSuppressed(ex);
         } finally {
@@ -197,18 +198,29 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
     }
 
     /**
-     * Makes a command the core registry has just accepted known to the platform.
+     * The command and its shortcuts: each is a command of its own to the platform.
+     */
+    private List<Command<S>> platformCommandsOf(Command<S> command) {
+        return Stream.<Command<S>>concat(Stream.of(command), command.getAllShortcuts().stream())
+                       .distinct()
+                       .toList();
+    }
+
+    /**
+     * Makes a command the core registry has just accepted known to the platform. Called once for the
+     * command and once for each of its shortcuts, and again when the same command is registered again.
      * Never called for a rejected or cancelled registration.
      *
-     * @param command the registered command
+     * @param command the command or shortcut
      */
     protected void publishToPlatform(@NotNull Command<S> command) {
     }
 
     /**
-     * Removes whatever a failed {@link #publishToPlatform(Command)} left behind on the platform.
+     * Removes what {@link #publishToPlatform(Command)} created for a command, when it is unregistered
+     * or its first registration failed. Has to cope with a command that was never published.
      *
-     * @param command the command whose first registration failed
+     * @param command the command or shortcut
      */
     protected void retractFromPlatform(@NotNull Command<S> command) {
     }
@@ -236,14 +248,32 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
         }
     }
 
+    /**
+     * Unregisters the command that owns {@code name}, which may be its name, an alias or a shortcut,
+     * from the framework and from the platform.
+     */
     @Override
     public void unregisterCommand(String name) {
+        Command<S> target = commandRegistry.get(name);
+        if (target == null) {
+            commandRegistry.unregister(name);
+            return;
+        }
+        Command<S> owner = commandRegistry.values().stream()
+                                   .filter(command -> command.getAllShortcuts().contains(target))
+                                   .findFirst()
+                                   .<Command<S>>map(command -> command)
+                                   .orElse(target);
+        List<Command<S>> published = platformCommandsOf(owner);
         commandRegistry.unregister(name);
+        published.forEach(this::retractFromPlatform);
     }
 
     @Override
     public void unregisterAllCommands() {
+        List<Command<S>> published = List.copyOf(commandRegistry.values());
         commandRegistry.clear();
+        published.forEach(this::retractFromPlatform);
     }
 
     @Override

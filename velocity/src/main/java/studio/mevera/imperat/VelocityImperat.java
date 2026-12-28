@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import com.velocitypowered.api.command.CommandManager;
+import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.proxy.Player;
@@ -12,12 +13,15 @@ import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.responses.VelocityResponseKey;
 import studio.mevera.imperat.type.PlayerArgument;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
 public final class VelocityImperat<P, S extends VelocityCommandSource> extends BaseImperat<S> {
 
     private final P plugin;
     private final ProxyServer proxyServer;
+    private final Map<String, CommandMeta> published = new ConcurrentHashMap<>();
 
     VelocityImperat(
             @NotNull P plugin,
@@ -57,15 +61,20 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
 
     @Override
     protected void publishToPlatform(@NotNull Command<S> command) {
+        retractFromPlatform(command);
         CommandManager manager = proxyServer.getCommandManager();
         InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager);
         manager.register(internalCmd.getMeta(), internalCmd);
+        published.put(command.getName(), internalCmd.getMeta());
     }
 
     @Override
-    public void unregisterCommand(String name) {
-        super.unregisterCommand(name);
-        proxyServer.getCommandManager().unregister(name);
+    protected void retractFromPlatform(@NotNull Command<S> command) {
+        CommandMeta meta = published.remove(command.getName());
+        if (meta != null) {
+            // Removing by meta releases the aliases too.
+            proxyServer.getCommandManager().unregister(meta);
+        }
     }
 
     @Override

@@ -7,14 +7,15 @@ import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.util.ImperatDebugger;
-import studio.mevera.imperat.util.StringUtils;
 
-import java.util.HashSet;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImperat<S> {
 
     private final Plugin plugin;
     private final AdventureProvider<CommandSender> adventureProvider;
+    private final Map<String, InternalBungeeCommand<S>> published = new ConcurrentHashMap<>();
 
     BungeeImperat(
             Plugin plugin,
@@ -39,23 +40,18 @@ public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImpe
 
     @Override
     protected void publishToPlatform(@NotNull Command<S> command) {
-        plugin.getProxy().getPluginManager().registerCommand(plugin, new InternalBungeeCommand<>(this, command));
+        // BungeeCord compares commands by name, so an earlier registration has to go first.
+        retractFromPlatform(command);
+        var nativeCommand = new InternalBungeeCommand<>(this, command);
+        plugin.getProxy().getPluginManager().registerCommand(plugin, nativeCommand);
+        published.put(command.getName(), nativeCommand);
     }
 
     @Override
-    public void unregisterCommand(String name) {
-        Command<S> imperatCmd = getCommand(name);
-        super.unregisterCommand(name);
-        if (imperatCmd == null) {
-            return;
-        }
-
-        for (var entry : new HashSet<>(plugin.getProxy().getPluginManager().getCommands())) {
-            var key = StringUtils.stripNamespace(entry.getKey());
-
-            if (imperatCmd.hasName(key)) {
-                plugin.getProxy().getPluginManager().unregisterCommand(entry.getValue());
-            }
+    protected void retractFromPlatform(@NotNull Command<S> command) {
+        var nativeCommand = published.remove(command.getName());
+        if (nativeCommand != null) {
+            plugin.getProxy().getPluginManager().unregisterCommand(nativeCommand);
         }
     }
 

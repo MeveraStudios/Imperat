@@ -7,11 +7,13 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class MinestomImperat<S extends MinestomCommandSource> extends BaseImperat<S> {
 
     private final ServerProcess serverProcess;
+    private final Map<String, InternalMinestomCommand<S>> published = new ConcurrentHashMap<>();
 
     MinestomImperat(@NotNull ServerProcess serverProcess, @NotNull ImperatConfig<S> config) {
         super(config);
@@ -60,14 +62,18 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
 
     @Override
     protected void publishToPlatform(@NotNull Command<S> command) {
-        MinecraftServer.getCommandManager().register(new InternalMinestomCommand<>(this, command));
+        // Minestom refuses a name it already knows.
+        retractFromPlatform(command);
+        var nativeCommand = new InternalMinestomCommand<>(this, command);
+        MinecraftServer.getCommandManager().register(nativeCommand);
+        published.put(command.getName(), nativeCommand);
     }
 
     @Override
-    public void unregisterCommand(String name) {
-        super.unregisterCommand(name);
-        MinecraftServer.getCommandManager().getCommands().stream()
-                .filter(cmd -> cmd.getName().equalsIgnoreCase(name) || List.of(cmd.getAliases()).contains(name.toLowerCase()))
-                .forEach(MinecraftServer.getCommandManager()::unregister);
+    protected void retractFromPlatform(@NotNull Command<S> command) {
+        var nativeCommand = published.remove(command.getName());
+        if (nativeCommand != null) {
+            MinecraftServer.getCommandManager().unregister(nativeCommand);
+        }
     }
 }
