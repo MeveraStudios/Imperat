@@ -94,6 +94,10 @@ final class ImperatExecutor<S extends CommandSource> {
                     deniedPermissionHolder(command, commandPermissionResult.left())
             );
         }
+        // Processors are mandatory stages, so they run here rather than as event listeners:
+        // the event bus isolates listener failures, which would let a rejected command continue.
+        command.preProcess(context);
+
         var preProcessEvent = new CommandPreProcessEvent<>(command, context);
         imperat.publishEvent(preProcessEvent);
         if (preProcessEvent.isCancelled()) {
@@ -139,6 +143,8 @@ final class ImperatExecutor<S extends CommandSource> {
         }
 
         executionContext.parse(parsedNodes);
+
+        command.postProcess(executionContext);
 
         var postProcessEvent = new CommandPostProcessEvent<>(command, executionContext);
         imperat.publishEvent(postProcessEvent);
