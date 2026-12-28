@@ -290,8 +290,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                 PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
                 assert ann != null;
                 for (String syntax : ann.value()) {
-                    String rootToken = syntax.substring(0, syntax.indexOf(' '));
-                    String rootName = rootToken.split(PathwaySyntaxParser.LITERAL_SPLIT)[0];
+                    String rootName = PathwaySyntaxParser.rootNames(syntax).getFirst();
                     Command<S> providedRoot = currentCommand.hasName(rootName) ? currentCommand : null;
                     pathwaySyntaxParser.loadCommand(providedRoot, syntax, method);
                 }
@@ -431,9 +430,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
 
             boolean secret = method.isAnnotationPresent(Secret.class);
             for (String syntax : ann.value()) {
-                String rootFormat = syntax.substring(0, syntax.indexOf(' '));
-
-                List<String> cmdNames = new ArrayList<>(Arrays.asList(rootFormat.split(PathwaySyntaxParser.LITERAL_SPLIT)));
+                List<String> cmdNames = PathwaySyntaxParser.rootNames(syntax);
 
                 Command<S> builtRoot = Command.create(imperat, cmdNames.get(0))
                                               .aliases(cmdNames.subList(1, cmdNames.size()))

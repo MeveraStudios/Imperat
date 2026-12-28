@@ -22,7 +22,9 @@ import java.util.stream.Collectors;
 public final class PathwaySyntaxParser<S extends CommandSource> {
 
     public static final String LITERAL_SPLIT = "\\|";
-    private static final Pattern LITERAL_PATTERN = Pattern.compile("^[a-zA-Z0-9_]+$");
+    private static final String LITERAL_NAME = "[a-zA-Z0-9_][a-zA-Z0-9_-]*";
+    /** A literal and its aliases. A leading hyphen would make it a flag. */
+    private static final Pattern LITERAL_PATTERN = Pattern.compile("^" + LITERAL_NAME + "(\\|" + LITERAL_NAME + ")*$");
     private static final Pattern TRUE_FLAG_PATTERN = Pattern.compile("^--?[a-zA-Z0-9_]+(\\s+<[^>]+>)?$");
     private static final Pattern SWITCH_ONLY_PATTERN = Pattern.compile("^--?[a-zA-Z0-9_]+$");
     private static final Pattern REQUIRED_PATTERN = Pattern.compile("<([a-zA-Z0-9_]+)>");
@@ -110,7 +112,7 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     // -------------------------------------------------------------------------
 
     public void loadCommand(@Nullable Command<S> providedRoot, String pathwaySyntax, MethodElement method) {
-        String[] tokens = pathwaySyntax.split(" ");
+        String[] tokens = tokenize(pathwaySyntax);
         String rootName = resolveLiteralName(tokens[0]);
 
         mappedCommands.compute(rootName, (name, existing) -> {
@@ -129,6 +131,15 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     }
 
     /** The roots that have to be registered for the class being parsed. */
+    static String[] tokenize(String pathwaySyntax) {
+        return pathwaySyntax.trim().split("\\s+");
+    }
+
+    /** The first token of the syntax: the root's name followed by its aliases. */
+    static List<String> rootNames(String pathwaySyntax) {
+        return List.of(tokenize(pathwaySyntax)[0].split(LITERAL_SPLIT));
+    }
+
     public Set<Command<S>> getParsedPathwayCommands() {
         return loadedRoots.stream()
                        .map(mappedCommands::get)
