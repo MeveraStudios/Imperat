@@ -35,6 +35,10 @@ public final class InternalBukkitCommand<S extends BukkitCommandSource> extends 
         this.imperatCommand = imperatCommand;
     }
 
+    boolean isOwnedBy(BukkitImperat<?> owner) {
+        return dispatcher == owner;
+    }
+
     @Override
     public @NotNull Plugin getPlugin() {
         return dispatcher.getPlatform();
