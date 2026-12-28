@@ -1,11 +1,14 @@
 package studio.mevera.imperat.tests.regression;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.Flag;
+import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.tests.TestCommandSource;
@@ -49,6 +52,13 @@ class PrimitiveParameterTest {
         assertTrue(values.isGreedy());
     }
 
+    @Test
+    void passesZeroForOmittedPrimitives() {
+        run("numbers omitted");
+
+        assertEquals("0 0 false", command.received);
+    }
+
     @RootCommand("numbers")
     public static final class Numbers {
 
@@ -66,6 +76,11 @@ class PrimitiveParameterTest {
         @SubCommand("doubles")
         public void doubles(TestCommandSource source, double[] values) {
             received = values;
+        }
+
+        @SubCommand("omitted")
+        public void omitted(TestCommandSource source, @Optional int count, @Flag("size") int size, @Optional boolean force) {
+            received = count + " " + size + " " + force;
         }
     }
 }

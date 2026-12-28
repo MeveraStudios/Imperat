@@ -19,6 +19,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.CommandException;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.util.List;
@@ -115,7 +116,19 @@ public final class AnnotationHelper {
             }
 
         }
+        fillOmittedPrimitives(method, paramsInstances);
         return paramsInstances;
+    }
+
+    /** An omitted value without a default is {@code null}, which a primitive parameter takes as zero. */
+    private static void fillOmittedPrimitives(MethodElement method, Object[] instances) {
+        for (int i = 0; i < instances.length; i++) {
+            ParameterElement parameter = method.getParameterAt(i);
+            assert parameter != null;
+            if (instances[i] == null && parameter.getType() instanceof Class<?> type && type.isPrimitive()) {
+                instances[i] = Array.get(Array.newInstance(type, 1), 0);
+            }
+        }
     }
 
     private static <S extends CommandSource> @Nullable Argument<S> getUsageParam(List<? extends Argument<S>> params, int index) {
