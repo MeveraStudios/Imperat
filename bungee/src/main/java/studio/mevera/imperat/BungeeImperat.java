@@ -10,6 +10,7 @@ import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.HashSet;
+import java.util.logging.Level;
 
 public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImperat<S> {
 
@@ -80,8 +81,26 @@ public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImpe
         return plugin;
     }
 
+    /**
+     * Shuts this plugin's part of the proxy down: closes Adventure, then removes the plugin's
+     * listeners and commands and cancels its tasks. BungeeCord has no call that disables a single
+     * plugin, and {@code onDisable()} is deliberately not invoked from here.
+     */
     @Override
     public void shutdownPlatform() {
-        this.adventureProvider.close();
+        var proxy = plugin.getProxy();
+        attempt("close Adventure", adventureProvider::close);
+        attempt("unregister listeners", () -> proxy.getPluginManager().unregisterListeners(plugin));
+        attempt("unregister commands", () -> proxy.getPluginManager().unregisterCommands(plugin));
+        attempt("cancel tasks", () -> proxy.getScheduler().cancel(plugin));
+    }
+
+    /** Runs one shutdown step, logging its failure so that the remaining steps still run. */
+    private void attempt(String step, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException exception) {
+            plugin.getLogger().log(Level.SEVERE, "Failed to " + step + " during shutdown", exception);
+        }
     }
 }
