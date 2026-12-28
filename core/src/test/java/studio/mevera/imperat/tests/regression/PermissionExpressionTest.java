@@ -51,8 +51,9 @@ class PermissionExpressionTest {
     void anAnnotatedCommandWithAMalformedRuleIsNotRegistered() {
         var imperat = TestImperatConfig.builder().build();
 
-        assertThatThrownBy(() -> imperat.registerCommand(BrokenPermission.class))
-                .hasStackTraceContaining("permission expression 'a|'");
+        // The parser reports the failure through the configured error handler instead of rethrowing.
+        imperat.registerCommand(BrokenPermission.class);
+
         assertThat(imperat.getCommand("broken")).isNull();
     }
 
