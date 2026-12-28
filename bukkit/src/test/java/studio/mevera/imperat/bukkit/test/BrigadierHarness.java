@@ -40,6 +40,19 @@ final class BrigadierHarness {
                        && parse.getContext().getLastChild().getCommand() != null;
     }
 
+    /** The name of the node that consumes {@code token} when {@code line} is parsed. */
+    String nodeConsuming(PlayerMock player, String line, String token) {
+        var context = dispatcher.parse(line, player).getContext();
+        for (var scope = context; scope != null; scope = scope.getChild()) {
+            for (var parsed : scope.getNodes()) {
+                if (parsed.getRange().get(line).equals(token)) {
+                    return parsed.getNode().getName();
+                }
+            }
+        }
+        return null;
+    }
+
     List<String> suggest(PlayerMock player, String line) {
         return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).join()
                        .getList().stream().map(suggestion -> suggestion.getText()).toList();

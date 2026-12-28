@@ -26,9 +26,13 @@ import studio.mevera.imperat.command.tree.projection.ProjectedNode;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.util.Patterns;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Brigadier-tree builder backed by a {@link CommandTreeProjection}. The
@@ -103,6 +107,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private <BS> CommandNode<BS> convertProjectedNode(
             Command<S> rootCommand,
+            ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
             BuildCache<BS> cache
     ) {
@@ -119,12 +124,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // the user has typed all N tokens.
         int tokenCount = tokenCountOf(main);
         if (tokenCount > 1) {
-            return chainMultiTokenNode(rootCommand, projected, tokenCount, cache);
+            return chainMultiTokenNode(rootCommand, parentScope, projected, tokenCount, cache);
         }
 
         boolean isGreedy = main.isGreedy() || main.type().isGreedy(main);
 
-        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, projected);
+        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
         executor(childBuilder);
         if (!main.isCommand()) {
             ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
@@ -222,6 +227,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      */
     private <BS> CommandNode<BS> chainMultiTokenNode(
             Command<S> rootCommand,
+            ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
             int tokenCount,
             BuildCache<BS> cache
@@ -232,7 +238,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 (obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj));
 
         String headName = partNames != null ? partNames[0] : main.getName();
-        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, getArgumentType(main));
+        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
         head.requires(new BrigadierRequirement<>(visibility::test));
         head.suggests(createSuggestionProvider(rootCommand, main));
         executor(head);
@@ -328,12 +334,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private <BS> ArgumentBuilder<BS, ?> createBrigadierBuilder(
             Command<S> rootCommand,
+            ProjectedNode<S> parentScope,
             ProjectedNode<S> projected
     ) {
         Argument<S> argument = projected.mainArgument();
         ArgumentBuilder<BS, ?> builder = argument.isCommand()
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
-                                                 : RequiredArgumentBuilder.argument(argument.getName(), getArgumentType(argument));
+                                                 : RequiredArgumentBuilder.argument(argument.getName(), positionalType(parentScope, argument));
 
         builder.requires(new BrigadierRequirement<>((obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj))));
         return builder;
@@ -551,7 +558,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // when the format doesn't split evenly.
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
-                RequiredArgumentBuilder.argument(headName, getArgumentType(optional));
+                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires(new BrigadierRequirement<>(visibility::test));
         optionalBuilder.suggests(createSuggestionProvider(rootCommand, optional));
         executor(optionalBuilder);
@@ -589,7 +596,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             java.util.List<CommandNode<BS>> built = cache.childNodes.get(child);
             if (built == null) {
                 built = new java.util.ArrayList<>();
-                CommandNode<BS> childBrigNode = this.convertProjectedNode(rootCommand, child, cache);
+                CommandNode<BS> childBrigNode = this.convertProjectedNode(rootCommand, scope, child, cache);
                 built.add(childBrigNode);
 
                 Argument<S> childArgument = child.mainArgument();
@@ -678,46 +685,50 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds the per-scope flag machinery to {@code scopeAnchor} (the
-     * already-built scope node): a single {@code <flag>} argument node whose
-     * {@link FlagTokenArgumentType} consumes any flag-shaped token (bare or
-     * inline {@code =}-form), with a {@code <flag_value>} child that
-     * redirects back to {@code scopeAnchor}. The same node pair is also
-     * attached at every optional-argument depth of the scope so flags stay
-     * reachable after optionals.
+     * Whether {@code scope} gets its own flag nodes. A greedy positional child folds the
+     * scope's flags into its own (core-delegated) suggester instead: flag nodes beside a
+     * greedyString node are a shape modern Paper's client mirror cannot serialize.
+     */
+    private boolean emitsFlagNodes(ProjectedNode<S> scope) {
+        return !scope.flags().isEmpty() && !scopeHasGreedyChild(scope);
+    }
+
+    /**
+     * Adds the flag nodes of {@code scope} at its anchor and at every optional-argument
+     * depth. Each attach point gets two argument nodes:
+     * <ul>
+     *   <li>{@code <switch>} consumes a flag that is complete on its own (a switch, or the
+     *   inline {@code -name=value} form) and redirects back to the attach point;</li>
+     *   <li>{@code <flag>} consumes a flag that still needs a value, followed by a
+     *   {@code <flag_value>} child that redirects back to the attach point.</li>
+     * </ul>
      *
-     * <p>Flags are argument nodes, NOT literals, on purpose. Literal
-     * completion happens client-side from the synced tree — the server is
-     * never asked, so a used flag could not be filtered out of literal
-     * suggestions (and structural workarounds cost exponential node counts).
-     * With argument nodes every flag suggestion is server-driven and
-     * delegates to the core Imperat tree suggester, which already implements
-     * the desired semantics: flags offered before greedy text, used flags
-     * never re-suggested, value completion per flag.</p>
-     *
-     * <p>The value node's redirect creates a finite cycle — after a flag
-     * (and its value) the parser returns to the scope anchor and can consume
-     * another flag or a positional arg, with 2 nodes per scope regardless of
-     * flag count.</p>
+     * <p>Flags are argument nodes, NOT literals, so that every flag suggestion is
+     * server-driven and a used flag can be filtered out. Redirecting to the attach point
+     * keeps the arguments that follow in their declared order.</p>
      */
     private <BS> void appendFlagNode(
             Command<S> command,
             ProjectedNode<S> scope,
             CommandNode<BS> scopeAnchor
     ) {
-        if (scope.flags().isEmpty()) {
+        if (!emitsFlagNodes(scope)) {
             return;
         }
-        // A greedy positional child folds this scope's flags into its own
-        // (core-delegated) suggester. Emitting the cyclic <flag>/<flag_value>
-        // pair beside a greedyString node is a shape modern Paper's client
-        // mirror cannot serialize — it silently drops ASK_SERVER for the whole
-        // scope. Skip the flag nodes here; the greedy node covers flag names.
-        if (scopeHasGreedyChild(scope)) {
-            return;
+        // Collect the attach points first: attaching flag nodes must not affect the walk.
+        for (CommandNode<BS> attachPoint : flagAttachPoints(scopeAnchor, scope)) {
+            appendFlagNodesAt(command, scope, attachPoint);
         }
-        com.mojang.brigadier.arguments.ArgumentType<?> flagType = flagTokenArgumentType();
-        if (flagType == null) {
+    }
+
+    private <BS> void appendFlagNodesAt(
+            Command<S> command,
+            ProjectedNode<S> scope,
+            CommandNode<BS> attachPoint
+    ) {
+        var completeFlagType = flagTokenArgumentType(token -> isCompleteFlag(scope, token));
+        var openFlagType = flagTokenArgumentType(token -> !isCompleteFlag(scope, token));
+        if (completeFlagType == null || openFlagType == null) {
             // Backend opted out — flags won't parse client-side (render red)
             // but completions still flow through sibling providers that
             // delegate to the Imperat tree, and execution parses server-side.
@@ -737,36 +748,61 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return false;
         };
 
+        RequiredArgumentBuilder<BS, ?> switchBuilder = RequiredArgumentBuilder.argument("switch", completeFlagType);
+        switchBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
+        switchBuilder.suggests(createFlagSuggestionProvider(command));
+        executor(switchBuilder);
+        switchBuilder.redirect(attachPoint);
+
         RequiredArgumentBuilder<BS, ?> valueBuilder =
                 RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
         valueBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         valueBuilder.suggests(createFlagValueDelegateProvider(command));
         executor(valueBuilder);
-        valueBuilder.redirect(scopeAnchor);
+        valueBuilder.redirect(attachPoint);
 
-        RequiredArgumentBuilder<BS, ?> flagBuilder = RequiredArgumentBuilder.argument("flag", flagType);
+        RequiredArgumentBuilder<BS, ?> flagBuilder = RequiredArgumentBuilder.argument("flag", openFlagType);
         flagBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         flagBuilder.suggests(createFlagSuggestionProvider(command));
         executor(flagBuilder);
         flagBuilder.then(valueBuilder.build());
 
-        CommandNode<BS> flagNode = flagBuilder.build();
-        attach(scopeAnchor, flagNode);
-        attachToOptionalChain(scopeAnchor, scope, flagNode);
+        attach(attachPoint, switchBuilder.build());
+        attach(attachPoint, flagBuilder.build());
+    }
+
+    /** The scope flags {@code token} stands for, resolved the way the core parser does. */
+    private Set<FlagArgument<S>> resolveFlags(ProjectedNode<S> scope, String token) {
+        for (ProjectedFlag<S> flag : scope.flags()) {
+            try {
+                var found = flag.owningPathway().getFlagExtractor().extract(token);
+                if (!found.isEmpty()) {
+                    return found;
+                }
+            } catch (CommandException ignored) {
+                // Not a flag of this pathway; try the next one.
+            }
+        }
+        return Set.of();
+    }
+
+    private boolean isCompleteFlag(ProjectedNode<S> scope, String token) {
+        var flags = resolveFlags(scope, token);
+        return !flags.isEmpty()
+                       && (token.indexOf('=') >= 0 || flags.stream().allMatch(FlagArgument::isSwitch));
     }
 
     /**
-     * Attaches {@code node} to each optional-argument attach point of the
-     * built scope subtree — the deepest filler node of every optional in
-     * declaration order (mirroring where {@link #appendContinuations}
-     * attaches continuations during the builder phase). Walks by the same
-     * names {@link #appendOptionalContinuation} generated.
+     * The anchor followed by the deepest built node of every optional in declaration order
+     * (mirroring where {@link #appendContinuations} attaches continuations during the
+     * builder phase). Walks by the same names {@link #appendOptionalContinuation} generated.
      */
-    private <BS> void attachToOptionalChain(
+    private <BS> List<CommandNode<BS>> flagAttachPoints(
             CommandNode<BS> scopeAnchor,
-            ProjectedNode<S> scope,
-            CommandNode<BS> node
+            ProjectedNode<S> scope
     ) {
+        List<CommandNode<BS>> points = new java.util.ArrayList<>();
+        points.add(scopeAnchor);
         CommandNode<BS> current = scopeAnchor;
         for (Argument<S> optional : scope.optionalArguments()) {
             int tokenCount = tokenCountOf(optional);
@@ -775,21 +811,41 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                          : null;
             String headName = partNames != null ? partNames[0] : optional.getName();
             CommandNode<BS> next = current.getChild(headName);
-            if (next == null) {
-                return;
-            }
-            for (int i = 1; i < tokenCount; i++) {
+            for (int i = 1; next != null && i < tokenCount; i++) {
                 String fillerName = partNames != null
                                             ? partNames[i]
                                             : optional.getName() + "_part" + (i + 1);
                 next = next.getChild(fillerName);
-                if (next == null) {
-                    return;
-                }
             }
-            attach(next, node);
+            if (next == null) {
+                break;
+            }
+            points.add(next);
             current = next;
         }
+        return points;
+    }
+
+    private com.mojang.brigadier.arguments.ArgumentType<?> positionalType(
+            ProjectedNode<S> scope,
+            Argument<S> argument
+    ) {
+        if (!emitsFlagNodes(scope)) {
+            return getArgumentType(argument);
+        }
+        return getArgumentType(argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope, token).isEmpty());
+    }
+
+    /**
+     * The type of a positional node that sits beside flag nodes. String-backed positionals
+     * leave {@code reserved} tokens to those nodes; native types reject them on their own.
+     */
+    protected com.mojang.brigadier.arguments.@NotNull ArgumentType<?> getArgumentType(
+            Argument<S> parameter,
+            Predicate<String> reserved
+    ) {
+        var type = getArgumentType(parameter);
+        return type instanceof PermissiveStringArgumentType ? new PermissiveStringArgumentType(reserved) : type;
     }
 
     protected @NotNull <BS> SuggestionProvider<BS> createSuggestionProvider(
@@ -822,7 +878,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             String currentToken = arg.value();
             if (currentToken != null
                         && currentToken.indexOf('=') >= 0
-                        && studio.mevera.imperat.util.Patterns.isInputFlag(currentToken)) {
+                        && Patterns.isInputFlag(currentToken)) {
                 List<String> inline = command.tree().tabComplete(ctx);
                 for (String suggestion : inline) {
                     if (suggestion == null || suggestion.isEmpty()) {
@@ -940,7 +996,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         while (start > 0 && !Character.isWhitespace(input.charAt(start - 1))) {
             start--;
         }
-        return studio.mevera.imperat.util.Patterns.isInputFlag(input.substring(start, end));
+        return Patterns.isInputFlag(input.substring(start, end));
     }
 
     /**
@@ -1006,9 +1062,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
 
     /**
-     * Argument type for the per-scope {@code <flag>} node — consumes any
-     * flag-shaped token (bare {@code -name}/{@code --name} or inline
-     * {@code -name=value}). Default is the platform-agnostic
+     * Argument type for the {@code <switch>} and {@code <flag>} nodes — consumes a
+     * flag-shaped token that {@code accepted} allows. Default is the platform-agnostic
      * {@link FlagTokenArgumentType}. Backends whose registrar rejects raw
      * Brigadier types (e.g. modern Paper's {@code Commands} API requires
      * {@code CustomArgumentType} wrappers) MUST override to return a wrapped
@@ -1016,8 +1071,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * render red client-side but execution and server-side completions still
      * work).
      */
-    protected @Nullable com.mojang.brigadier.arguments.ArgumentType<?> flagTokenArgumentType() {
-        return new FlagTokenArgumentType();
+    protected @Nullable com.mojang.brigadier.arguments.ArgumentType<?> flagTokenArgumentType(Predicate<String> accepted) {
+        return new FlagTokenArgumentType(accepted);
     }
 
     /**
