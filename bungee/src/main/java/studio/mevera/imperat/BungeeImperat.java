@@ -80,6 +80,12 @@ public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImpe
         return plugin;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>On BungeeCord this also calls the plugin's {@code onDisable()}, so calling it from
+     * {@code onDisable()} recurses until the stack overflows.</p>
+     */
     @Override
     public void shutdownPlatform() {
         this.adventureProvider.close();

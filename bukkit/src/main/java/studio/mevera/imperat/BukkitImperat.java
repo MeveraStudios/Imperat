@@ -47,15 +47,11 @@ import java.util.Map;
  *         imperat = BukkitImperat.builder(this).build();
  *         imperat.registerCommand(MyCommand.class);
  *     }
- *
- *     @Override
- *     public void onDisable() {
- *         if (imperat != null) {
- *             imperat.shutdownPlatform();
- *         }
- *     }
  * }
  * }</pre>
+ *
+ * <p>No {@code onDisable()} code is needed: Imperat unregisters its commands and
+ * cleans up on its own when the plugin is disabled.</p>
  *
  * @since 1.0
  * @author Imperat Framework
@@ -132,9 +128,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      * use.
      *
      * <p>Calls {@link #unregisterAllCommands()} + {@link #shutdownPlatform()}
-     * — both are safe to call again from the user's {@code onDisable}
-     * (registry is empty after the first run; backend's
-     * {@code adventureProvider.close()} is null-guarded).</p>
+     * — plugins do not need to repeat either from their {@code onDisable}.</p>
      */
     private void registerAutoCleanupListener() {
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
