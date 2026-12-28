@@ -392,6 +392,17 @@ public final class TreeParser<S extends CommandSource> {
      * execution-context drain receives a fully-parsed value with no need for
      * a second pass over raw input.
      */
+    private static <S extends CommandSource> boolean isRegisteredFlag(CommandPathway<S> pathway, String token) {
+        if (!Patterns.isInputFlag(token)) {
+            return false;
+        }
+        try {
+            return !pathway.getFlagExtractor().extract(token).isEmpty();
+        } catch (CommandException notAFlagHere) {
+            return false;
+        }
+    }
+
     private TrailingFlags<S> consumeRemainingFlags(CommandPathway<S> pathway, RawInputStream<S> stream, int consumedIndex) {
         RawInputStream<S> remaining = stream.copyAndSetAtIndex(consumedIndex);
         Map<String, ParseResult<S>> results = null;
@@ -414,14 +425,9 @@ public final class TreeParser<S extends CommandSource> {
             }
 
             int needed = studio.mevera.imperat.command.tree.FlagValueDrain.requiredTokenCount(extracted);
-            List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(remaining, needed);
-            if (needed > 0 && valueTokens.isEmpty()) {
-                // Value-flag(s) declared but the trailing input ran out of
-                // tokens to satisfy them — discard the partial trailing-flag
-                // region (matches legacy single-token "no value to bind"
-                // semantic).
-                return new TrailingFlags<>(consumedIndex, Collections.emptyMap());
-            }
+            // An empty result for a value flag means "value missing"; parseFlagArgument reports it.
+            List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
+                    remaining, needed, token -> isRegisteredFlag(pathway, token));
 
             if (results == null) {
                 results = new LinkedHashMap<>();
@@ -450,7 +456,7 @@ public final class TreeParser<S extends CommandSource> {
 
         String joined = studio.mevera.imperat.command.tree.FlagValueDrain.join(valueTokens);
         if (valueTokens.isEmpty()) {
-            return ParseResult.failedParse(flag, joined, null);
+            return ParseResult.failedParse(flag, joined, studio.mevera.imperat.command.tree.FlagValueDrain.missingValue(flag));
         }
 
         var inputType = flag.flagData().inputType();

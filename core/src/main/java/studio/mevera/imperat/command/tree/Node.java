@@ -197,7 +197,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                             valueTokens = List.of(inline);
                         } else {
                             int needed = FlagValueDrain.requiredTokenCount(extracted);
-                            valueTokens = FlagValueDrain.drain(inputStream, needed);
+                            valueTokens = FlagValueDrain.drain(inputStream, needed, this::isRegisteredFlag);
                         }
                         for (var extractedFlag : extracted) {
                             String key = extractedFlag.getName();
@@ -263,7 +263,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
 
         String joined = FlagValueDrain.join(valueTokens);
         if (valueTokens.isEmpty()) {
-            return ParseResult.failedParse(flag, joined, null);
+            return ParseResult.failedParse(flag, joined, FlagValueDrain.missingValue(flag));
         }
 
         var inputType = flag.flagData().inputType();
@@ -516,7 +516,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                 valueTokens = List.of(inline);
             } else {
                 int needed = FlagValueDrain.requiredTokenCount(extracted);
-                valueTokens = FlagValueDrain.drain(inputStream, needed);
+                valueTokens = FlagValueDrain.drain(inputStream, needed, this::isRegisteredFlag);
             }
             for (var extractedFlag : extracted) {
                 String key = extractedFlag.getName();
@@ -598,6 +598,17 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             throw lastFailure;
         }
         return java.util.Collections.emptySet();
+    }
+
+    private boolean isRegisteredFlag(String token) {
+        if (!Patterns.isInputFlag(token)) {
+            return false;
+        }
+        try {
+            return !extractFlagFromAnyPathway(token).isEmpty();
+        } catch (CommandException notAFlagHere) {
+            return false;
+        }
     }
 
     public Argument<S> getMainArgument() {
