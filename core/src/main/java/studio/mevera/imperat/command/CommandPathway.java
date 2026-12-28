@@ -508,7 +508,8 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             CommandPathwayImpl<S> impl = new CommandPathwayImpl<>(methodElement, execution);
 
             impl.setCoordinator(commandCoordinator);
-            impl.setPermissionData(permission);
+            // The pathway appends its required arguments' permissions, so it needs its own instance.
+            impl.setPermissionData(permission.copy());
             impl.describe(description);
             impl.setOwningCommand(command);
 
