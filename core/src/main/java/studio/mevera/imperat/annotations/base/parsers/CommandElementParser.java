@@ -69,6 +69,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
 
     @Override
     public Set<Command<S>> visitCommandClass(@NotNull ClassElement clazz) {
+        pathwaySyntaxParser.beginClass();
         Set<Command<S>> commands = new LinkedHashSet<>();
         var parsedSpecificCommand = parseSpecificClass(null, clazz);
         if (parsedSpecificCommand != null) {

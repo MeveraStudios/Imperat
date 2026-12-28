@@ -12,10 +12,12 @@ import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public final class PathwaySyntaxParser<S extends CommandSource> {
 
@@ -30,7 +32,10 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     private final ParameterParser<S> parameterParser;
     private final CommandElementParser<S> elementParser;
 
+    /** Every root built so far, so that several classes can add pathways to one command. */
     private final Map<String, Command<S>> mappedCommands = new HashMap<>();
+    /** The roots the class being parsed has added pathways to. */
+    private final Set<String> loadedRoots = new LinkedHashSet<>();
 
     private PathwaySyntaxParser(
             Imperat<S> imperat,
@@ -109,16 +114,30 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
         String rootName = resolveLiteralName(tokens[0]);
 
         mappedCommands.compute(rootName, (name, existing) -> {
-            Command<S> root = (existing != null) ? existing
+            Command<S> root = isStillCurrent(name, existing) ? existing
                                       : (providedRoot != null) ? providedRoot
                                                 : createLiteralCommand(null, tokens[0]);
             parseTokens(root, tokens, method);
             return root;
         });
+        loadedRoots.add(rootName);
     }
 
+    /** Forgets which roots the previous class loaded. */
+    void beginClass() {
+        loadedRoots.clear();
+    }
+
+    /** The roots that have to be registered for the class being parsed. */
     public Set<Command<S>> getParsedPathwayCommands() {
-        return Set.copyOf(mappedCommands.values());
+        return loadedRoots.stream()
+                       .map(mappedCommands::get)
+                       .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /** A root that was unregistered or rejected since it was built must not come back. */
+    private boolean isStillCurrent(String name, @Nullable Command<S> root) {
+        return root != null && (loadedRoots.contains(name) || imperat.getCommand(name) == root);
     }
 
     // -------------------------------------------------------------------------
