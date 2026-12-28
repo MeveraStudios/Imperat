@@ -24,7 +24,9 @@ public interface CommandRegistry<S extends CommandSource> {
 
     /**
      * Inserts {@code command} (and all of its aliases + shortcuts) into the
-     * registry, replacing any existing entries with the same key.
+     * registry. Registering the same instance again refreshes its entries. The default
+     * registry throws {@link studio.mevera.imperat.exception.DuplicateCommandException}
+     * when a different command already owns one of the labels.
      */
     void register(@NotNull Command<S> command);
 
