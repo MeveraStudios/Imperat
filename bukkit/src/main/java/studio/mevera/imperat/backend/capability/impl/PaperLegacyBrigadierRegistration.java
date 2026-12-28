@@ -107,6 +107,14 @@ public final class PaperLegacyBrigadierRegistration<S extends BukkitCommandSourc
     }
 
     @Override
+    public void unregisterCommand(@NotNull Command<S> command) {
+        pendingNodes.remove(command.getName().toLowerCase(Locale.ROOT));
+        for (String alias : command.aliases()) {
+            pendingNodes.remove(alias.toLowerCase(Locale.ROOT));
+        }
+    }
+
+    @Override
     public @NotNull S wrapSender(@NotNull Object sender) {
         if (sender instanceof BukkitBrigadierCommandSource brig) {
             return (S) mapper.wrap(SenderWrappers.plain(brig.getBukkitSender(), adventureProvider));
