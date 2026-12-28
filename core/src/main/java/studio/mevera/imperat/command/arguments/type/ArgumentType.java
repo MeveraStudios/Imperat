@@ -2,6 +2,7 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
 import studio.mevera.imperat.context.CommandContext;
@@ -17,6 +18,9 @@ import studio.mevera.imperat.util.priority.Priority;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 /**
  * Base class for defining parameter types in a command processing framework.
@@ -189,6 +193,19 @@ public abstract class ArgumentType<S extends CommandSource, T>
     @ApiStatus.AvailableSince("2.1.0")
     public int getNumberOfParametersToConsume(Argument<S> argument) {
         return 1;
+    }
+
+    /**
+     * Every number of tokens one value of this type can span, for platforms that have to lay
+     * out their input tree before anything is typed. A type that reads alternative shapes
+     * returns one entry per shape.
+     *
+     * @param argument the argument using this type
+     * @param config the configuration that resolves any type this one delegates to
+     * @return the possible token counts, never empty and all positive
+     */
+    public @NotNull SortedSet<Integer> getTokenCounts(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return new TreeSet<>(Set.of(Math.max(1, getNumberOfParametersToConsume(argument))));
     }
 
     /**

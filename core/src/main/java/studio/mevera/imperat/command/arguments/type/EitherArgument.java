@@ -1,12 +1,17 @@
 package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.Either;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.TypeWrap;
+
+import java.util.List;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 public class EitherArgument<S extends CommandSource, A, B> extends ArgumentType<S, Either<A, B>> {
     private final TypeWrap<A> primaryType;
@@ -51,6 +56,20 @@ public class EitherArgument<S extends CommandSource, A, B> extends ArgumentType<
         B fallbackValue = fallbackArgType.parse(context, argument, attempt);
         cursor.commitFrom(attempt);
         return Either.ofFallback(fallbackValue);
+    }
+
+    /** The token counts of both alternatives. */
+    @Override
+    @SuppressWarnings("unchecked")
+    public @NotNull SortedSet<Integer> getTokenCounts(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        SortedSet<Integer> counts = new TreeSet<>();
+        for (TypeWrap<?> alternative : List.of(primaryType, fallbackType)) {
+            var type = (ArgumentType<S, ?>) config.getArgumentType(alternative.getType());
+            if (type != null) {
+                counts.addAll(type.getTokenCounts(argument, config));
+            }
+        }
+        return counts.isEmpty() ? super.getTokenCounts(argument, config) : counts;
     }
 
 }
