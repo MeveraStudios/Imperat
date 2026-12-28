@@ -50,6 +50,13 @@ public final class InternalBukkitCommand<S extends BukkitCommandSource> extends 
         return imperatCommand.getPrimaryPermission();
     }
 
+    /** Answers with the whole permission expression, which {@link #getPermission()} cannot express. */
+    @Override
+    public boolean testPermissionSilent(@NotNull CommandSender target) {
+        return imperatCommand.isIgnoringACPerms()
+                       || dispatcher.config().getPermissionChecker().hasPermission(dispatcher.wrapSender(target), imperatCommand);
+    }
+
     @Override
     public boolean execute(
             @NotNull CommandSender sender,

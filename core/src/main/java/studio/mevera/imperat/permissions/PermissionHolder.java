@@ -12,8 +12,13 @@ public interface PermissionHolder {
 
     void setPermissionData(@NotNull PermissionsData permission);
 
+    /**
+     * The permission to hand to a platform that only understands a single name, or {@code null} when
+     * no single name stands for the requirement.
+     *
+     * @see CommandPermissionCondition#requiredPermission()
+     */
     default String getPrimaryPermission() {
-        final var permissions = getPermissionsData().getPermissions();
-        return permissions.isEmpty() ? null : permissions.get(0);
+        return getPermissionsData().getCondition().requiredPermission().orElse(null);
     }
 }

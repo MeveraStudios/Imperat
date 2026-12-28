@@ -23,6 +23,13 @@ final class InternalBungeeCommand<S extends BungeeCommandSource> extends net.md_
         this.bungeeCommand = bungeeCommand;
     }
 
+    /** Answers with the whole permission expression, which a single permission name cannot express. */
+    @Override
+    public boolean hasPermission(CommandSender sender) {
+        return bungeeCommandDispatcher.config().getPermissionChecker()
+                       .hasPermission(bungeeCommandDispatcher.wrapSender(sender), bungeeCommand);
+    }
+
     @Override
     public void execute(CommandSender sender, String[] args) {
         bungeeCommandDispatcher.execute(

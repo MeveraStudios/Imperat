@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class CommandPermissionCondition {
@@ -231,6 +232,28 @@ public class CommandPermissionCondition {
 
     public CommandPermissionCondition not() {
         return new CommandPermissionCondition(Operator.NOT, this);
+    }
+
+    /**
+     * A permission that every source passing this condition holds, if there is one. It is what a
+     * platform can safely check on its own: it never rejects a source that this condition accepts.
+     * Alternatives such as {@code a|b} and negations such as {@code !a} have none.
+     */
+    public Optional<String> requiredPermission() {
+        if (permission != null) {
+            return Optional.of(permission).filter(name -> !name.isEmpty());
+        }
+        if (operator == Operator.AND) {
+            return children.stream()
+                           .map(CommandPermissionCondition::requiredPermission)
+                           .flatMap(Optional::stream)
+                           .findFirst();
+        }
+        if (operator == Operator.OR) {
+            var required = children.stream().map(CommandPermissionCondition::requiredPermission).distinct().toList();
+            return required.size() == 1 ? required.getFirst() : Optional.empty();
+        }
+        return Optional.empty();
     }
 
     // --- Evaluate ---

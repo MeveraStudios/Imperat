@@ -35,10 +35,7 @@ final class JdaSlashCommandListener implements EventListener {
         event.deferReply().queue();
 
         JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(event);
-        if (!imperat.config().getPermissionChecker().hasPermission(
-                source,
-                command.getPrimaryPermission()
-        )) {
+        if (!imperat.config().getPermissionChecker().hasPermission(source, command)) {
             source.error("You don't have permission to use this command.");
             return;
         }
