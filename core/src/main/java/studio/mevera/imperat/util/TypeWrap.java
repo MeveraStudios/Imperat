@@ -10,9 +10,12 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.StringJoiner;
 
 public abstract class TypeWrap<T> {
 
@@ -66,24 +69,7 @@ public abstract class TypeWrap<T> {
             throw new IllegalArgumentException("Raw class must be a class.");
         }
 
-        ParameterizedType parameterizedType = new ParameterizedType() {
-            @Override
-            public Type @NotNull [] getActualTypeArguments() {
-                return genericTypes;
-            }
-
-            @Override
-            public @NotNull Type getRawType() {
-                return clazz;
-            }
-
-            @Override
-            public Type getOwnerType() {
-                return null;
-            }
-        };
-
-        return of(parameterizedType);
+        return of(new Parameterized(clazz, clazz.getEnclosingClass(), genericTypes.clone()));
     }
 
     public static TypeWrap<?> ofArray(Type type) {
@@ -355,6 +341,51 @@ public abstract class TypeWrap<T> {
             }
         }
         return true;
+    }
+
+    /**
+     * A {@link ParameterizedType} that is equal to the one reflection reports for the same type,
+     * so that it works as a lookup key for a declared parameter.
+     */
+    private record Parameterized(Class<?> raw, Type owner, Type[] arguments) implements ParameterizedType {
+
+        @Override
+        public Type @NotNull [] getActualTypeArguments() {
+            return arguments.clone();
+        }
+
+        @Override
+        public @NotNull Type getRawType() {
+            return raw;
+        }
+
+        @Override
+        public Type getOwnerType() {
+            return owner;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ParameterizedType that
+                           && raw.equals(that.getRawType())
+                           && Objects.equals(owner, that.getOwnerType())
+                           && Arrays.equals(arguments, that.getActualTypeArguments());
+        }
+
+        /** The combination the JDK uses, which equal types have to share. */
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(arguments) ^ Objects.hashCode(owner) ^ Objects.hashCode(raw);
+        }
+
+        @Override
+        public @NotNull String toString() {
+            var joiner = new StringJoiner(", ", raw.getTypeName() + "<", ">");
+            for (Type argument : arguments) {
+                joiner.add(argument.getTypeName());
+            }
+            return joiner.toString();
+        }
     }
 
     private record Bounds(Type[] bounds, boolean target) {
