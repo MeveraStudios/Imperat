@@ -29,10 +29,14 @@ import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -124,9 +128,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // filler nodes after the head; the deepest node owns the executor
         // and continuations so children/optionals/flags only surface after
         // the user has typed all N tokens.
-        int tokenCount = tokenCountOf(main);
-        if (tokenCount > 1) {
-            return chainMultiTokenNode(rootCommand, parentScope, projected, tokenCount, cache);
+        SortedSet<Integer> tokenCounts = tokenCountsOf(main);
+        if (tokenCounts.last() > 1) {
+            return chainMultiTokenNode(rootCommand, parentScope, projected, tokenCounts, cache);
         }
 
         boolean isGreedy = main.isGreedy() || main.type().isGreedy(main);
@@ -190,22 +194,19 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Returns the fixed-arity token count for {@code argument}, or {@code 1}
-     * for command literals, greedy types, and any type whose
-     * {@link studio.mevera.imperat.command.arguments.type.ArgumentType#getNumberOfParametersToConsume}
-     * throws — those don't fit the chain-of-nodes shape (greedy/complex
-     * types stay as a single Brigadier node and consume their own tokens
-     * server-side via {@link #executor}).
+     * The token counts one value of {@code argument} can span. Command literals, greedy
+     * types, and types that cannot tell stay a single Brigadier node and consume their own
+     * tokens server-side via {@link #executor}.
      */
-    private int tokenCountOf(Argument<S> argument) {
-        if (argument.isCommand() || argument.isGreedy()) {
-            return 1;
+    private SortedSet<Integer> tokenCountsOf(Argument<S> argument) {
+        if (!argument.isCommand() && !argument.isGreedy()) {
+            try {
+                return argument.type().getTokenCounts(argument, dispatcher.config());
+            } catch (RuntimeException ignored) {
+                // Custom types may refuse to report a count; treat them as one token.
+            }
         }
-        try {
-            return Math.max(1, argument.type().getNumberOfParametersToConsume(argument));
-        } catch (Throwable ignored) {
-            return 1;
-        }
+        return new TreeSet<>(Set.of(1));
     }
 
     /**
@@ -231,10 +232,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
-            int tokenCount,
+            SortedSet<Integer> tokenCounts,
             BuildCache<BS> cache
     ) {
         Argument<S> main = projected.mainArgument();
+        int tokenCount = tokenCounts.last();
         String[] partNames = derivePartNamesFromFormat(main, tokenCount);
         java.util.function.Predicate<Object> visibility =
                 (obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj));
@@ -248,9 +250,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
                 rootCommand, main, tokenCount, visibility, partNames
         );
-        ArgumentBuilder<BS, ?> deepest = fillers.isEmpty() ? head : fillers.getLast();
-        appendContinuations(rootCommand, projected, deepest, 0, cache);
-        return buildTokenChain(head, fillers, (deepestNode) -> appendFlagNode(rootCommand, projected, deepestNode));
+        for (int count : tokenCounts) {
+            appendContinuations(rootCommand, projected, builderAt(head, fillers, count), 0, cache);
+        }
+        return buildTokenChain(head, fillers, (node, depth) -> {
+            if (tokenCounts.contains(depth)) {
+                appendFlagNode(rootCommand, projected, node);
+            }
+        });
     }
 
     /**
@@ -303,15 +310,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * own children (deeper fillers, continuations, flags) were added after
      * the snapshot and are therefore lost.
      *
-     * @param deepestVisitor invoked with the deepest BUILT node (the head
-     *                       itself when there are no fillers) before it is
-     *                       attached to its parent, so flags can redirect
-     *                       back to the real scope anchor.
+     * @param visitor invoked with every BUILT node of the chain and the number
+     *                of tokens it closes (the head is 1), before the node is
+     *                attached to its parent, so flags can redirect back to it.
      */
     private <BS> CommandNode<BS> buildTokenChain(
             ArgumentBuilder<BS, ?> head,
             List<ArgumentBuilder<BS, ?>> fillers,
-            @Nullable java.util.function.Consumer<CommandNode<BS>> deepestVisitor
+            @Nullable ObjIntConsumer<CommandNode<BS>> visitor
     ) {
         CommandNode<BS> built = null;
         for (int i = fillers.size() - 1; i >= 0; i--) {
@@ -320,18 +326,27 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 filler.then(built);
             }
             built = filler.build();
-            if (i == fillers.size() - 1 && deepestVisitor != null) {
-                deepestVisitor.accept(built);
+            if (visitor != null) {
+                visitor.accept(built, i + 2);
             }
         }
         if (built != null) {
             head.then(built);
         }
         CommandNode<BS> headNode = head.build();
-        if (fillers.isEmpty() && deepestVisitor != null) {
-            deepestVisitor.accept(headNode);
+        if (visitor != null) {
+            visitor.accept(headNode, 1);
         }
         return headNode;
+    }
+
+    /** The builder that closes the {@code tokenCount}-th token of a chain. */
+    private <BS> ArgumentBuilder<BS, ?> builderAt(
+            ArgumentBuilder<BS, ?> head,
+            List<ArgumentBuilder<BS, ?>> fillers,
+            int tokenCount
+    ) {
+        return tokenCount == 1 ? head : fillers.get(tokenCount - 2);
     }
 
     private <BS> ArgumentBuilder<BS, ?> createBrigadierBuilder(
@@ -546,7 +561,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
 
         Argument<S> optional = optionals.get(optionalIndex);
-        int tokenCount = tokenCountOf(optional);
+        SortedSet<Integer> tokenCounts = tokenCountsOf(optional);
+        int tokenCount = tokenCounts.last();
         String[] partNames = tokenCount > 1
                                      ? derivePartNamesFromFormat(optional, tokenCount)
                                      : null;
@@ -573,11 +589,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
                 rootCommand, optional, tokenCount, visibility, partNames
         );
-        ArgumentBuilder<BS, ?> deepest = fillers.isEmpty()
-                                                 ? optionalBuilder
-                                                 : fillers.getLast();
-
-        appendContinuations(rootCommand, scope, deepest, optionalIndex + 1, cache);
+        for (int count : tokenCounts) {
+            appendContinuations(rootCommand, scope, builderAt(optionalBuilder, fillers, count), optionalIndex + 1, cache);
+        }
         attach(parentBuilder, buildTokenChain(optionalBuilder, fillers, null));
     }
 
@@ -827,35 +841,42 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * The anchor followed by the deepest built node of every optional in declaration order
-     * (mirroring where {@link #appendContinuations} attaches continuations during the
-     * builder phase). Walks by the same names {@link #appendOptionalContinuation} generated.
+     * The anchor followed by every built node that closes an optional argument, at each
+     * token count that argument can span (mirroring where {@link #appendContinuations}
+     * attaches continuations during the builder phase). Walks by the same names
+     * {@link #appendOptionalContinuation} generated.
      */
     private <BS> List<CommandNode<BS>> flagAttachPoints(
             CommandNode<BS> scopeAnchor,
             ProjectedNode<S> scope
     ) {
-        List<CommandNode<BS>> points = new java.util.ArrayList<>();
+        List<CommandNode<BS>> points = new ArrayList<>();
         points.add(scopeAnchor);
-        CommandNode<BS> current = scopeAnchor;
+        List<CommandNode<BS>> current = List.of(scopeAnchor);
         for (Argument<S> optional : scope.optionalArguments()) {
-            int tokenCount = tokenCountOf(optional);
+            SortedSet<Integer> tokenCounts = tokenCountsOf(optional);
+            int tokenCount = tokenCounts.last();
             String[] partNames = tokenCount > 1
                                          ? derivePartNamesFromFormat(optional, tokenCount)
                                          : null;
             String headName = partNames != null ? partNames[0] : optional.getName();
-            CommandNode<BS> next = current.getChild(headName);
-            for (int i = 1; next != null && i < tokenCount; i++) {
-                String fillerName = partNames != null
-                                            ? partNames[i]
-                                            : optional.getName() + "_part" + (i + 1);
-                next = next.getChild(fillerName);
+            List<CommandNode<BS>> closing = new ArrayList<>();
+            for (CommandNode<BS> parent : current) {
+                CommandNode<BS> node = parent.getChild(headName);
+                for (int depth = 1; node != null; depth++) {
+                    if (tokenCounts.contains(depth)) {
+                        closing.add(node);
+                    }
+                    if (depth == tokenCount) {
+                        break;
+                    }
+                    node = node.getChild(partNames != null
+                                                 ? partNames[depth]
+                                                 : optional.getName() + "_part" + (depth + 1));
+                }
             }
-            if (next == null) {
-                break;
-            }
-            points.add(next);
-            current = next;
+            points.addAll(closing);
+            current = closing;
         }
         return points;
     }
