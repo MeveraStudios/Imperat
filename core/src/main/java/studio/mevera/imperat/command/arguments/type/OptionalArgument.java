@@ -21,6 +21,11 @@ public final class OptionalArgument<S extends CommandSource, T> extends Argument
         this.typeResolver = typeResolver;
     }
 
+    /** The type of the value inside the {@link Optional}. */
+    public ArgumentType<S, T> getValueType() {
+        return typeResolver;
+    }
+
     @Override
     public SuggestionProvider<S> getSuggestionProvider() {
         return typeResolver.getSuggestionProvider();

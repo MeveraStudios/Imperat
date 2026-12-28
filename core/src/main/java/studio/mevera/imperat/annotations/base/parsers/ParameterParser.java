@@ -33,6 +33,9 @@ import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.TypeUtility;
 import studio.mevera.imperat.util.TypeWrap;
 
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.Optional;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -132,7 +135,7 @@ final class ParameterParser<S extends CommandSource> {
         // flags is unsupported as a result; a flag's value-type can
         // still parse the input, just without compile-time range
         // validation. Use a custom ArgumentType for that if needed.
-        if (TypeUtility.isNumericType(TypeWrap.of(param.getType())) && !argument.isFlag()) {
+        if (holdsNumber(param) && !argument.isFlag()) {
             Range rangeAnn = param.getAnnotation(Range.class);
             NumericRange numericRange = rangeAnn != null ? toNumericRange(rangeAnn) : NumericRange.empty();
             return NumericArgumentDecorator.decorate(
@@ -163,6 +166,15 @@ final class ParameterParser<S extends CommandSource> {
         }
 
         return type;
+    }
+
+    /** Whether the parameter is a number, or a {@code java.util.Optional} of one. */
+    private static boolean holdsNumber(ParameterElement param) {
+        Type type = param.getElement().getParameterizedType();
+        if (param.getElement().getType() == Optional.class && type instanceof ParameterizedType optional) {
+            type = optional.getActualTypeArguments()[0];
+        }
+        return TypeUtility.isNumericType(TypeWrap.of(type));
     }
 
     /** Keeps an omitted bound omitted, so it is neither enforced nor reported. */

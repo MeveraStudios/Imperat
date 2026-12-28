@@ -7,11 +7,16 @@ import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.responses.ResponseKey;
 
+import java.util.Optional;
+
 public final class RangeValidator<S extends CommandSource> implements ArgValidator<S> {
 
     @Override
     public void validate(CommandContext<S> context, ParsedArgument<S> parsedArgument) throws CommandException {
         Object value = parsedArgument.getArgumentParsedValue();
+        if (value instanceof Optional<?> optional) {
+            value = optional.orElse(null);
+        }
         if (value == null) {
             return;
         }

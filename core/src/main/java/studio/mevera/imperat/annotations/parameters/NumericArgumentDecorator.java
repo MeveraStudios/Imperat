@@ -5,7 +5,9 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.InputArgument;
 import studio.mevera.imperat.command.arguments.NumericArgument;
 import studio.mevera.imperat.command.arguments.NumericRange;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.NumberArgument;
+import studio.mevera.imperat.command.arguments.type.OptionalArgument;
 import studio.mevera.imperat.command.arguments.validator.RangeValidator;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.providers.SuggestionProvider;
@@ -46,7 +48,14 @@ public final class NumericArgumentDecorator<S extends CommandSource> extends Inp
         if (arg.getSuggestionResolver() != null || range.isEmpty()) {
             return def;
         }
-        NumberArgument<S, N> numberArgumentType = (NumberArgument<S, N>) arg.type();
+        ArgumentType<S, ?> valueType = arg.type();
+        if (valueType instanceof OptionalArgument<?, ?> optional) {
+            valueType = (ArgumentType<S, ?>) optional.getValueType();
+        }
+        if (!(valueType instanceof NumberArgument<?, ?>)) {
+            return def;
+        }
+        NumberArgument<S, N> numberArgumentType = (NumberArgument<S, N>) valueType;
 
         if (range.hasMin() && range.hasMax()) {
             List<String> suggestions = new ArrayList<>(3);
