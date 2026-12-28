@@ -233,7 +233,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         String headName = partNames != null ? partNames[0] : main.getName();
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, getArgumentType(main));
-        head.requires(visibility::test);
+        head.requires(new BrigadierRequirement<>(visibility::test));
         head.suggests(createSuggestionProvider(rootCommand, main));
         executor(head);
 
@@ -280,7 +280,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                         ? partNames[i]
                                         : argument.getName() + "_part" + (i + 1);
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
-            filler.requires(visibility::test);
+            filler.requires(new BrigadierRequirement<>(visibility::test));
             filler.suggests(createSuggestionProvider(rootCommand, argument));
             executor(filler);
             fillers.add(filler);
@@ -335,7 +335,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
                                                  : RequiredArgumentBuilder.argument(argument.getName(), getArgumentType(argument));
 
-        builder.requires((obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj)));
+        builder.requires(new BrigadierRequirement<>((obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj))));
         return builder;
     }
 
@@ -351,8 +351,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         var checker = dispatcher.config().getPermissionChecker();
         if (!argument.isCommand()) {
-            return checker.hasPermission(source, projected.originalPathway())
-                           && checker.hasPermission(source, argument);
+            return checker.hasPermission(source, argument)
+                           && hasPermittedPathway(projected.sourceNode(), null, source);
         }
 
         // Command literal: a grafted subcommand root keeps the subcommand's
@@ -542,7 +542,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                      ? derivePartNamesFromFormat(optional, tokenCount)
                                      : null;
         java.util.function.Predicate<Object> visibility =
-                (obj) -> isArgumentVisible(rootCommand, optional, scope.originalPathway(), wrapCommandSource(obj));
+                (obj) -> isArgumentVisible(rootCommand, optional, scope.sourceNode(), wrapCommandSource(obj));
 
         // Use the format-derived head name when available so multi-token
         // optionals match their declared format ([chunkX chunkZ] →
@@ -552,7 +552,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, getArgumentType(optional));
-        optionalBuilder.requires(visibility::test);
+        optionalBuilder.requires(new BrigadierRequirement<>(visibility::test));
         optionalBuilder.suggests(createSuggestionProvider(rootCommand, optional));
         executor(optionalBuilder);
 
@@ -569,7 +569,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                                  : fillers.getLast();
 
         appendContinuations(rootCommand, scope, deepest, optionalIndex + 1, cache);
-        parentBuilder.then(buildTokenChain(optionalBuilder, fillers, null));
+        attach(parentBuilder, buildTokenChain(optionalBuilder, fillers, null));
     }
 
     /**
@@ -601,7 +601,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 cache.childNodes.put(child, built);
             }
             for (CommandNode<BS> node : built) {
-                parentBuilder.then(node);
+                attach(parentBuilder, node);
             }
         }
     }
@@ -609,20 +609,72 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private boolean isArgumentVisible(
             Command<S> rootCommand,
             Argument<S> argument,
-            @Nullable CommandPathway<S> pathway,
+            Node<S> scope,
             S source
     ) {
-        if (argument.isCommand() && argument.asCommand().isSecret()) {
-            return false;
-        }
-
-        if (rootCommand.isIgnoringACPerms() || (argument.isCommand() && argument.asCommand().isIgnoringACPerms())) {
+        if (rootCommand.isIgnoringACPerms()) {
             return true;
         }
 
+        return dispatcher.config().getPermissionChecker().hasPermission(source, argument)
+                       && hasPermittedPathway(scope, argument, source);
+    }
+
+    /**
+     * True when the source may run at least one command line that passes through {@code node}.
+     * Overloads share their leading nodes, so no single pathway can decide this. With
+     * {@code argument} set, only pathways that declare it count at {@code node} itself.
+     */
+    private boolean hasPermittedPathway(Node<S> node, @Nullable Argument<S> argument, S source) {
+        if (isAnyPathwayPermitted(node, argument, source)) {
+            return true;
+        }
+        // A node no pathway runs through is governed by the pathway that created it.
+        return !hasExecutablePathway(node, argument)
+                       && dispatcher.config().getPermissionChecker().hasPermission(source, node.getOriginalPathway());
+    }
+
+    private boolean isAnyPathwayPermitted(Node<S> node, @Nullable Argument<S> argument, S source) {
         var checker = dispatcher.config().getPermissionChecker();
-        return (pathway == null || checker.hasPermission(source, pathway))
-                       && checker.hasPermission(source, argument);
+        for (CommandPathway<S> pathway : node.getTerminalPathways()) {
+            if (isExecutableWith(pathway, argument) && checker.hasPermission(source, pathway)) {
+                return true;
+            }
+        }
+        for (Node<S> child : node.getChildren()) {
+            if (isAnyPathwayPermitted(child, null, source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasExecutablePathway(Node<S> node, @Nullable Argument<S> argument) {
+        return node.getTerminalPathways().stream().anyMatch(pathway -> isExecutableWith(pathway, argument))
+                       || node.getChildren().stream().anyMatch(child -> hasExecutablePathway(child, null));
+    }
+
+    private boolean isExecutableWith(CommandPathway<S> pathway, @Nullable Argument<S> argument) {
+        return pathway.isExecutable()
+                       && (argument == null
+                                   || pathway.getArguments().stream().anyMatch(a -> a.getName().equals(argument.getName())));
+    }
+
+    private <BS> void attach(ArgumentBuilder<BS, ?> parent, CommandNode<BS> child) {
+        for (CommandNode<BS> sibling : parent.getArguments()) {
+            if (sibling.getName().equals(child.getName())) {
+                BrigadierRequirement.widen(sibling, child);
+            }
+        }
+        parent.then(child);
+    }
+
+    private <BS> void attach(CommandNode<BS> parent, CommandNode<BS> child) {
+        CommandNode<BS> sibling = parent.getChild(child.getName());
+        if (sibling != null) {
+            BrigadierRequirement.widen(sibling, child);
+        }
+        parent.addChild(child);
     }
 
     /**
@@ -687,19 +739,19 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         RequiredArgumentBuilder<BS, ?> valueBuilder =
                 RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
-        valueBuilder.requires(anyFlagVisible::test);
+        valueBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         valueBuilder.suggests(createFlagValueDelegateProvider(command));
         executor(valueBuilder);
         valueBuilder.redirect(scopeAnchor);
 
         RequiredArgumentBuilder<BS, ?> flagBuilder = RequiredArgumentBuilder.argument("flag", flagType);
-        flagBuilder.requires(anyFlagVisible::test);
+        flagBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         flagBuilder.suggests(createFlagSuggestionProvider(command));
         executor(flagBuilder);
         flagBuilder.then(valueBuilder.build());
 
         CommandNode<BS> flagNode = flagBuilder.build();
-        scopeAnchor.addChild(flagNode);
+        attach(scopeAnchor, flagNode);
         attachToOptionalChain(scopeAnchor, scope, flagNode);
     }
 
@@ -735,7 +787,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                     return;
                 }
             }
-            next.addChild(node);
+            attach(next, node);
             current = next;
         }
     }
