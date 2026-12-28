@@ -16,7 +16,7 @@ import java.util.Collection;
  * decision point. Pre/post-registration events, ambiguity checking, and
  * permission scoping live on the {@code Imperat} layer above. Implementations
  * should be thread-safe iff the embedder calls register/unregister from
- * multiple threads — the default is not.</p>
+ * multiple threads — the default is.</p>
  *
  * @param <S> the command-source type
  */
