@@ -42,20 +42,12 @@ jobs:
         run: |
           chmod +x ./gradlew
 
-          # Fetch latest release tag from public API
-          TAG_JSON=$(curl -s https://api.github.com/repos/MeveraStudios/Imperat/tags)
-          
-          # Check if jq can parse the tag
-          TAG=$(echo "$TAG_JSON" | jq -r '.[0].name' 2>/dev/null)
-          
-          # If jq fails or result is empty, print the response and exit
-          if [ -z "$TAG" ] || [ "$TAG" == "null" ]; then
-            echo "❌ Failed to extract latest tag from GitHub. Full response:"
-            echo "$TAG_JSON"
-            exit 1
-          fi
-          
+          # Latest release tag, read over the git protocol: the REST API rate-limits
+          # anonymous calls from shared runners. It is only informational, so a
+          # failed lookup must not fail the build.
+          TAG=$(git ls-remote --tags --refs --sort=-version:refname origin 'v*' | head -n 1 | sed 's#.*refs/tags/##') || TAG=""
           CLEANED_TAG=${TAG#v}
+          CLEANED_TAG=${CLEANED_TAG:-unknown}
           echo "LATEST_RELEASE=$CLEANED_TAG" >> $GITHUB_ENV
 
           # Get current version from Gradle
