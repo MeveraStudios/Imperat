@@ -34,7 +34,10 @@ public non-sealed interface Imperat<S extends CommandSource> extends AnnotationI
     Object getPlatform();
 
     /**
-     * Shuts down the platform
+     * Tears down the platform side of this instance.
+     *
+     * <p>This is for Imperat's own lifecycle handling and its maintainers.
+     * Plugins and applications are not meant to call it.</p>
      */
     void shutdownPlatform();
 
