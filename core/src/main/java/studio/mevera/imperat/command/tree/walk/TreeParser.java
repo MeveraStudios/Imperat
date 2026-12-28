@@ -305,7 +305,8 @@ public final class TreeParser<S extends CommandSource> {
                     trailing.results(),
                     consumedWithFlags,
                     commandScope,
-                    pathway
+                    pathway,
+                    node.isRoot() || !node.getTerminalPathways().isEmpty()
             ));
         }
     }

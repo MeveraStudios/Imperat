@@ -38,6 +38,8 @@ final class WalkScoring {
      *       what error reporting wants for "closest usage".</li>
      *   <li>Number of matched command literals (subcommand depth).</li>
      *   <li>Full input consumption.</li>
+     *   <li>Ending where a pathway actually ends, so an overload that is only
+     *       half typed never beats a complete sibling.</li>
      *   <li>Sum of per-argument parse scores.</li>
      *   <li>Depth of the chain.</li>
      *   <li>Pathway-level tweaks (default/method/flag preferences).</li>
@@ -66,6 +68,7 @@ final class WalkScoring {
         return -failures * 100_000_000
                        + commandLiterals * 2_000_000
                        + (fullyConsumed ? 1_000_000 : 0)
+                       + (candidate.endsAtTerminal() ? 500_000 : 0)
                        + totalScore * 1_000
                        + depth * 10
                        + scoreCandidatePathway(candidate.pathway());

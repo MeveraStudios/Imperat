@@ -9,9 +9,11 @@ import studio.mevera.imperat.exception.AmbiguousCommandException;
 import studio.mevera.imperat.util.priority.Priority;
 
 import java.lang.reflect.Type;
+import studio.mevera.imperat.util.TypeUtility;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,8 +37,30 @@ final class AmbiguityChecker {
             throw new AmbiguousCommandException(rootCommand, node, result.argumentFormats());
         }
 
+        checkShadowedOptionals(rootCommand, node);
+
         for (Node<S> child : node.getChildren()) {
             checkAmbiguity(rootCommand, child);
+        }
+    }
+
+    /**
+     * Optional arguments live inside one node, which keeps a single parser per name. Unlike
+     * required arguments they cannot branch, so two pathways declaring the same optional
+     * name with different types are rejected whatever their priorities are.
+     */
+    private static <S extends CommandSource> void checkShadowedOptionals(Command<S> rootCommand, Node<S> node) {
+        Map<String, Argument<S>> declared = new HashMap<>();
+        for (var pathway : node.getTerminalPathways()) {
+            for (Argument<S> optional : pathway.getTailOptionalArguments()) {
+                if (optional.isFlag()) {
+                    continue;
+                }
+                Argument<S> first = declared.putIfAbsent(optional.getName(), optional);
+                if (first != null && !TypeUtility.matches(first.valueType(), optional.valueType())) {
+                    throw new AmbiguousCommandException(rootCommand, node, List.of(first.format(), optional.format()));
+                }
+            }
         }
     }
 
