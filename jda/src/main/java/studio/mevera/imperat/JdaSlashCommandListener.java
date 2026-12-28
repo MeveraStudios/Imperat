@@ -6,6 +6,8 @@ import net.dv8tion.jda.api.hooks.EventListener;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -61,14 +63,44 @@ final class JdaSlashCommandListener implements EventListener {
                 arguments.add(segment);
             }
         }
-        for (String optionName : invocation.optionOrder()) {
+        // Flags go first, so that a greedy positional cannot swallow them.
+        invocation.flags().forEach((optionName, flag) -> {
             OptionMapping option = event.getOption(optionName);
             if (option != null) {
+                addFlag(arguments, flag, option);
+            }
+        });
+        for (String optionName : invocation.optionOrder()) {
+            OptionMapping option = event.getOption(optionName);
+            if (option != null && !invocation.flags().containsKey(optionName)) {
                 arguments.add(mapOption(option));
             }
         }
 
         imperat.execute(source, event.getName(), arguments.toArray(String[]::new));
+    }
+
+    /** Writes a flag option the way it is typed: {@code -name} for a switch, {@code -name value} otherwise. */
+    private void addFlag(List<String> arguments, FlagArgument<JdaCommandSource> flag, OptionMapping option) {
+        if (flag.isSwitch()) {
+            if (option.getAsBoolean()) {
+                arguments.add("-" + flag.getName());
+            }
+            return;
+        }
+        arguments.add("-" + flag.getName());
+        arguments.add(quoteIfNeeded(mapOption(option)));
+    }
+
+    /** Keeps a flag value that spans several words together when the line is parsed again. */
+    private static String quoteIfNeeded(String value) {
+        boolean needsQuotes = value.isEmpty()
+                                      || value.chars().anyMatch(Character::isWhitespace)
+                                      || StringUtils.isQuoteChar(value.charAt(0));
+        if (!needsQuotes) {
+            return value;
+        }
+        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
     }
 
     private String mapOption(OptionMapping option) {

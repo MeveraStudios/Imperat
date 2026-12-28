@@ -51,7 +51,7 @@ final class SlashCommandMapper {
             if (!options.options().isEmpty()) {
                 data.addOptions(options.options());
             }
-            invocations.put(new InvocationKey(null, null), new Invocation(List.of(), options.invocationOrder()));
+            invocations.put(new InvocationKey(null, null), options.invocation(List.of()));
             return new SlashMapping(commandName, data, invocations);
         }
 
@@ -66,7 +66,7 @@ final class SlashCommandMapper {
                 SubcommandData sub = new SubcommandData(path.get(0), bucket.description());
                 sub.addOptions(options.options());
                 data.addSubcommands(sub);
-                invocations.put(new InvocationKey(null, path.get(0)), new Invocation(List.copyOf(path), options.invocationOrder()));
+                invocations.put(new InvocationKey(null, path.get(0)), options.invocation(path));
                 return;
             }
 
@@ -85,7 +85,7 @@ final class SlashCommandMapper {
             SubcommandData sub = new SubcommandData(subName, bucket.description());
             sub.addOptions(options.options());
             group.addSubcommands(sub);
-            invocations.put(new InvocationKey(groupName, subName), new Invocation(List.copyOf(path), options.invocationOrder()));
+            invocations.put(new InvocationKey(groupName, subName), options.invocation(path));
         });
 
         return new SlashMapping(commandName, data, invocations);
@@ -361,8 +361,15 @@ final class SlashCommandMapper {
         }
     }
 
-    private record OptionsBuild(List<OptionData> options, List<String> invocationOrder) {
+    private record OptionsBuild(
+            List<OptionData> options,
+            List<String> invocationOrder,
+            Map<String, FlagArgument<JdaCommandSource>> flags
+    ) {
 
+        Invocation invocation(List<String> path) {
+            return new Invocation(List.copyOf(path), invocationOrder, flags);
+        }
     }
 
     record SlashMapping(String commandName, SlashCommandData commandData, Map<InvocationKey, Invocation> invocations) {
@@ -376,13 +383,19 @@ final class SlashCommandMapper {
 
     }
 
-    record Invocation(List<String> path, List<String> optionOrder) {
+    /**
+     * How the options of one slash invocation turn back into command-line tokens.
+     *
+     * @param flags the options that stand for a flag, keyed by option name
+     */
+    record Invocation(List<String> path, List<String> optionOrder, Map<String, FlagArgument<JdaCommandSource>> flags) {
 
     }
 
     private final class UsageBucket {
 
         private final Map<String, OptionSpec> options = new LinkedHashMap<>();
+        private final Map<String, FlagArgument<JdaCommandSource>> flagOptions = new LinkedHashMap<>();
         private String description = "";
 
         void setDescriptionIfAbsent(String description) {
@@ -428,13 +441,15 @@ final class SlashCommandMapper {
         void includeFlags(List<FlagArgument<JdaCommandSource>> flags) {
             for (FlagArgument<JdaCommandSource> flag : flags) {
                 String optionName = flag.getName().toLowerCase(Locale.ROOT);
-                options.computeIfAbsent(optionName,
-                        key -> OptionSpec.flagOption(
-                                optionName,
-                                flag,
-                                mapFlagOptionType(flag),
-                                mapFlagChannelTypes(flag)
-                        ));
+                options.computeIfAbsent(optionName, key -> {
+                    flagOptions.put(key, flag);
+                    return OptionSpec.flagOption(
+                            key,
+                            flag,
+                            mapFlagOptionType(flag),
+                            mapFlagChannelTypes(flag)
+                    );
+                });
             }
         }
 
@@ -457,7 +472,7 @@ final class SlashCommandMapper {
             }
 
             required.addAll(optional);
-            return new OptionsBuild(required, invocationOrder);
+            return new OptionsBuild(required, invocationOrder, Map.copyOf(flagOptions));
         }
 
         String description() {
