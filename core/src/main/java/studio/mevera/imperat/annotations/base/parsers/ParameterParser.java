@@ -39,7 +39,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 final class ParameterParser<S extends CommandSource> {
 
@@ -220,7 +219,7 @@ final class ParameterParser<S extends CommandSource> {
         } else if (param.isAnnotationPresent(Values.class)) {
             Values valuesAnn = param.getAnnotation(Values.class);
             assert valuesAnn != null;
-            return SuggestionProvider.staticSuggestions(valuesAnn.value());
+            return SuggestionProvider.staticSuggestions(expandValues(valuesAnn).toArray(String[]::new));
         }
 
         return null;
@@ -258,22 +257,18 @@ final class ParameterParser<S extends CommandSource> {
 
         Values valuesAnn = param.getAnnotation(Values.class);
         if (valuesAnn != null) {
-            Set<String> values = Arrays.stream(valuesAnn.value())
-                                         .distinct()
-                                         .map(config::replacePlaceholders)
-                                         .flatMap(replaced -> {
-                                             if (replaced.contains("|")) {
-                                                 return Arrays.stream(replaced.split(VALUES_SEPARATION_CHAR));
-                                             } else {
-                                                 return Stream.of(replaced);
-                                             }
-                                         })
-                                         .collect(Collectors.toCollection(LinkedHashSet::new));
-
-            validators.add(new ConstrainedValueValidator<>(values, valuesAnn.caseSensitive()));
+            validators.add(new ConstrainedValueValidator<>(expandValues(valuesAnn), valuesAnn.caseSensitive()));
         }
 
         return validators;
+    }
+
+    /** The values a {@code @Values} parameter accepts, with placeholders replaced and {@code a|b} groups split. */
+    private Set<String> expandValues(Values values) {
+        return Arrays.stream(values.value())
+                       .map(config::replacePlaceholders)
+                       .flatMap(replaced -> Arrays.stream(replaced.split(VALUES_SEPARATION_CHAR)))
+                       .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private List<String> getAllExceptFirst(String[] flagAliases) {
