@@ -93,6 +93,11 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     }
 
     @Override
+    public void unregisterCommand(@NotNull Command<S> command) {
+        pending.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public @NotNull S wrapSender(@NotNull Object sender) {
         if (sender instanceof CommandSourceStack stack) {

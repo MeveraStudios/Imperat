@@ -37,6 +37,14 @@ public interface BukkitBackend<S extends BukkitCommandSource> {
     void registerCommand(@NotNull Command<S> command);
 
     /**
+     * Drop any state still held for a command that is being unregistered, such as a
+     * registration that has not been published yet. Entries already in the server's command
+     * map are removed by {@code BukkitImperat} itself.
+     */
+    default void unregisterCommand(@NotNull Command<S> command) {
+    }
+
+    /**
      * Wrap a platform-supplied sender object into the canonical source
      * type {@code S}. Implementations build the platform-native
      * {@link BukkitCommandSource} via existing logic (Adventure-aware,

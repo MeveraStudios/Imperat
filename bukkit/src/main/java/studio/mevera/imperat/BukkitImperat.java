@@ -8,6 +8,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.command.UnknownCommandEvent;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.BukkitBackend;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
@@ -16,11 +17,9 @@ import studio.mevera.imperat.backend.capability.RegistrationCapability;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.util.ImperatDebugger;
-import studio.mevera.imperat.util.StringUtils;
 import studio.mevera.imperat.util.reflection.Reflections;
 
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -68,7 +67,6 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
     private final Plugin plugin;
     private final AdventureProvider<CommandSender> adventureProvider;
     private final RegistrationCapability<S> backend;
-    private Map<String, org.bukkit.command.Command> bukkitCommands = new HashMap<>();
 
     @SuppressWarnings("unchecked") BukkitImperat(
             Plugin plugin,
@@ -81,15 +79,6 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         this.adventureProvider = adventureProvider;
 
         ImperatDebugger.setLogger(plugin.getLogger());
-
-        try {
-            if (BukkitUtil.KNOWN_COMMANDS != null) {
-                this.bukkitCommands = (Map<String, org.bukkit.command.Command>)
-                                              BukkitUtil.KNOWN_COMMANDS.get(BukkitUtil.COMMAND_MAP);
-            }
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException(e);
-        }
 
         // Capability resolver picks the right registration backend based on
         // runtime class probes (modern Paper > legacy Paper Brigadier event >
@@ -271,7 +260,8 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
     }
 
     /**
-     * Unregisters a command from the internal registry
+     * Unregisters a command and removes the native entries this instance created for it.
+     * Call it from the server's main thread.
      *
      * @param name the name of the command to unregister
      */
@@ -283,36 +273,43 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         if (imperatCmd == null) {
             return;
         }
-        for (var entry : new HashSet<>(bukkitCommands.entrySet())) {
-            var originalKey = entry.getKey();
-            var key = StringUtils.stripNamespace(originalKey);
-
-            if (imperatCmd.hasName(key)) {
-                bukkitCommands.remove(originalKey);
-            }
-        }
-        try {
-            if (BukkitUtil.KNOWN_COMMANDS != null) {
-                BukkitUtil.KNOWN_COMMANDS.set(BukkitUtil.COMMAND_MAP, bukkitCommands);
-            }
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException(e);
+        backend.unregisterCommand(imperatCmd);
+        Map<String, org.bukkit.command.Command> knownCommands = knownCommands();
+        if (knownCommands != null) {
+            OwnedBukkitCommands.remove(knownCommands, this, imperatCmd, usesBrigadierWrappers());
         }
     }
 
     /**
-     * Unregisters all commands from the internal registry
+     * Unregisters every command of this instance. Entries owned by the server or by other
+     * plugins stay in the server's command map. Safe to call repeatedly.
      */
     @Override
     public void unregisterAllCommands() {
+        List<Command<S>> registered = List.copyOf(getRegisteredCommands());
         super.unregisterAllCommands();
-        if (BukkitUtil.KNOWN_COMMANDS != null) {
-            bukkitCommands.clear();
-            try {
-                BukkitUtil.KNOWN_COMMANDS.set(BukkitUtil.COMMAND_MAP, bukkitCommands);
-            } catch (IllegalAccessException e) {
-                throw new RuntimeException(e);
-            }
+
+        registered.forEach(backend::unregisterCommand);
+        Map<String, org.bukkit.command.Command> knownCommands = knownCommands();
+        if (knownCommands != null) {
+            OwnedBukkitCommands.removeAll(knownCommands, this, registered, usesBrigadierWrappers());
+        }
+    }
+
+    private boolean usesBrigadierWrappers() {
+        return backend.kind() == BukkitCapability.MODERN_NATIVE_BRIGADIER;
+    }
+
+    /** The server's live command map, or {@code null} when it could not be reflected. */
+    @SuppressWarnings("unchecked")
+    private static @Nullable Map<String, org.bukkit.command.Command> knownCommands() {
+        if (BukkitUtil.KNOWN_COMMANDS == null) {
+            return null;
+        }
+        try {
+            return (Map<String, org.bukkit.command.Command>) BukkitUtil.KNOWN_COMMANDS.get(BukkitUtil.COMMAND_MAP);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read the server's command map", e);
         }
     }
 }
