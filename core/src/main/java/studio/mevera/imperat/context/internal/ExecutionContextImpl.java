@@ -185,6 +185,11 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         if (!argument.isCommand()) {
             argument.validate(this, parsedArgument);
         }
+        storeArgument(parsedArgument);
+    }
+
+    private void storeArgument(ParsedArgument<S> parsedArgument) {
+        var argument = parsedArgument.getOriginalArgument();
         resolvedArgumentsPerCommand.update(getLastUsedCommand(), (existingResolvedArgs) -> {
             if (existingResolvedArgs != null) {
                 return existingResolvedArgs.setData(argument.getName(), parsedArgument);
@@ -361,6 +366,7 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
             return;
         }
 
+        boolean inputProvided = result.getInput() != null && !result.getInput().isEmpty();
         if (result.getError() != null) {
             // Required arg with a captured error → always surface.
             // Optional arg → surface only if the user actually supplied
@@ -370,7 +376,6 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
             // type rejected it. Silently swapping in the default would
             // mask a real user error. Empty-input optionals (slot not
             // provided) keep the legacy "use default" behaviour.
-            boolean inputProvided = result.getInput() != null && !result.getInput().isEmpty();
             if (!arg.isOptional() || inputProvided) {
                 throw result.getError();
             }
@@ -379,7 +384,13 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         if (value == null && arg.isOptional()) {
             value = getDefaultValue(arg);
         }
-        parseArgument(new ParsedArgument<>(result.getInput(), arg, value));
+        var parsedArgument = new ParsedArgument<>(result.getInput(), arg, value);
+        if (arg.isOptional() && !inputProvided) {
+            // Declared defaults are the developer's own values: validators apply to user input only.
+            storeArgument(parsedArgument);
+        } else {
+            parseArgument(parsedArgument);
+        }
     }
 
     /**
@@ -426,7 +437,7 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
                 continue;
             }
             Object defaultValue = getDefaultValue(arg);
-            parseArgument(new ParsedArgument<>(null, arg, defaultValue));
+            storeArgument(new ParsedArgument<>(null, arg, defaultValue));
             resolvedNames.add(arg.getName());
         }
     }
