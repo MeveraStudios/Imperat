@@ -16,6 +16,11 @@ public final class PermissionsData {
         this.condition = CommandPermissionCondition.all(permissions);
     }
 
+    private PermissionsData(List<String> permissions, CommandPermissionCondition condition) {
+        this.permissions = permissions;
+        this.condition = condition;
+    }
+
     private PermissionsData(CommandPermissionCondition condition) {
         this.permissions = condition.collectPermissionsUsedOnConditions();
         this.condition = condition;
@@ -24,6 +29,14 @@ public final class PermissionsData {
     private PermissionsData() {
         this.permissions = new ArrayList<>();
         this.condition = CommandPermissionCondition.empty();
+    }
+
+    /**
+     * Returns an independent copy: adding to the copy never changes this instance.
+     * Condition trees are never modified once built, so they are safe to share.
+     */
+    public PermissionsData copy() {
+        return new PermissionsData(new ArrayList<>(permissions), condition);
     }
 
     public static PermissionsData of(String... permissions) {

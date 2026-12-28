@@ -115,16 +115,18 @@ public final class TreeHelpQuery<S extends CommandSource> {
             helpArguments.add(copyHelpArgument(rootCommand, argument));
         }
 
-        return CommandPathway.<S>builder(pathway.getMethodElement())
+        CommandPathway<S> helpPathway = CommandPathway.<S>builder(pathway.getMethodElement())
                        .arguments(helpArguments)
                        .withFlags(pathway.getFlagExtractor().getRegisteredFlags())
                        .examples(pathway.getExamples())
                        .execute(pathway.getExecution())
-                       .permission(pathway.getPermissionsData())
                        .description(pathway.getDescription())
                        .coordinator(pathway.getCoordinator())
                        .cooldownHandler(pathway.getCooldownHandler())
                        .build(rootCommand);
+        // The source permissions already include those of the arguments; copy instead of re-adding them.
+        helpPathway.setPermissionData(pathway.getPermissionsData().copy());
+        return helpPathway;
     }
 
     private void addOwnerCommandPrefix(
