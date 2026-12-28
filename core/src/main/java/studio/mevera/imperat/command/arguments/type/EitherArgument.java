@@ -8,7 +8,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.TypeWrap;
 
-public class EitherArgument<S extends CommandSource, A, B> extends SimpleArgumentType<S, Either<A, B>> {
+public class EitherArgument<S extends CommandSource, A, B> extends ArgumentType<S, Either<A, B>> {
     private final TypeWrap<A> primaryType;
     private final TypeWrap<B> fallbackType;
 
@@ -22,9 +22,14 @@ public class EitherArgument<S extends CommandSource, A, B> extends SimpleArgumen
         this.fallbackType = fallbackType;
     }
 
+    /**
+     * Tries the primary type, then the fallback type. Each one reads from its own snapshot,
+     * so it takes as many tokens as it needs and a failed attempt consumes nothing.
+     */
     @Override
     @SuppressWarnings("unchecked")
-    public Either<A, B> parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull String input) throws CommandException {
+    public Either<A, B> parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor)
+            throws CommandException {
         var cfg = context.imperatConfig();
         ArgumentType<S, A> primaryArgType = (ArgumentType<S, A>) cfg.getArgumentType(primaryType.getType());
         ArgumentType<S, B> fallbackArgType = (ArgumentType<S, B>) cfg.getArgumentType(fallbackType.getType());
@@ -33,14 +38,18 @@ public class EitherArgument<S extends CommandSource, A, B> extends SimpleArgumen
                                                .formatted(primaryType.getType().getTypeName(), fallbackType.getType().getTypeName()));
         }
         try {
-            A primaryValue = primaryArgType.parse(context, argument, Cursor.single(context, input));
+            Cursor<S> attempt = cursor.snapshot();
+            A primaryValue = primaryArgType.parse(context, argument, attempt);
             if (primaryValue != null) {
+                cursor.commitFrom(attempt);
                 return Either.ofPrimary(primaryValue);
             }
         } catch (Exception ignored) {
             // Try fallback
         }
-        B fallbackValue = fallbackArgType.parse(context, argument, Cursor.single(context, input));
+        Cursor<S> attempt = cursor.snapshot();
+        B fallbackValue = fallbackArgType.parse(context, argument, attempt);
+        cursor.commitFrom(attempt);
         return Either.ofFallback(fallbackValue);
     }
 
