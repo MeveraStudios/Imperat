@@ -18,6 +18,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.util.TypeUtility;
 
 import java.util.List;
 
@@ -101,7 +102,7 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
 
         for (Argument<S> arg : usage.getRequiredArguments()) {
             Node<S> child = current.children.stream()
-                    .filter((n) -> n.main.getName().equals(arg.getName()))
+                    .filter((n) -> sharesNode(n.main, arg))
                     .findFirst()
                     .orElse(null);
             if (child == null) {
@@ -126,6 +127,20 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
                 node.optionals.add(opt);
             }
         }
+    }
+
+    /**
+     * Two declarations share one parser only if they agree on the name and, for
+     * anything other than a command literal, on the value type.
+     */
+    private static <S extends CommandSource> boolean sharesNode(Argument<S> first, Argument<S> second) {
+        if (!first.getName().equals(second.getName())) {
+            return false;
+        }
+        if (first.isCommand() || second.isCommand()) {
+            return first.isCommand() && second.isCommand();
+        }
+        return TypeUtility.matches(first.valueType(), second.valueType());
     }
 
     /**

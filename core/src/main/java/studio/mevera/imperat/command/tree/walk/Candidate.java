@@ -21,10 +21,11 @@ record Candidate<S extends CommandSource>(
         Map<String, ParseResult<S>> trailingFlagResults,
         int consumedIndex,
         @Nullable Command<S> command,
-        @Nullable CommandPathway<S> pathway
+        @Nullable CommandPathway<S> pathway,
+        boolean endsAtTerminal
 ) {
 
     static <S extends CommandSource> Candidate<S> completion(List<ParsedNode<S>> chain, int consumedIndex) {
-        return new Candidate<>(chain, Collections.emptyMap(), consumedIndex, null, null);
+        return new Candidate<>(chain, Collections.emptyMap(), consumedIndex, null, null, true);
     }
 }
