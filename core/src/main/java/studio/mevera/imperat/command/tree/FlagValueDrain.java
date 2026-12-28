@@ -7,10 +7,13 @@ import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.exception.ResponseException;
+import studio.mevera.imperat.responses.ResponseKey;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Centralised drain logic for value-flag tokens. The legacy parse path
@@ -56,24 +59,41 @@ public final class FlagValueDrain {
         return max;
     }
 
+    /** Drains without looking for flags among the values; used by completion, which tolerates partial input. */
+    public static <S extends CommandSource> @NotNull List<String> drain(@NotNull RawInputStream<S> stream, int count) {
+        return drain(stream, count, token -> false);
+    }
+
     /**
      * Pulls {@code count} tokens off {@code stream} (advancing it), returning
      * them as an immutable list. Returns an empty list (no advance) if the
-     * stream lacks enough tokens — caller treats that as "value missing" and
-     * fails the value flag.
+     * stream lacks enough tokens, or if one of them is itself a registered
+     * flag — the caller treats that as "value missing" and fails the value flag.
      */
-    public static <S extends CommandSource> @NotNull List<String> drain(@NotNull RawInputStream<S> stream, int count) {
-        if (count <= 0) {
+    public static <S extends CommandSource> @NotNull List<String> drain(
+            @NotNull RawInputStream<S> stream,
+            int count,
+            @NotNull Predicate<String> isRegisteredFlag
+    ) {
+        if (count <= 0 || stream.remaining() < count) {
             return List.of();
         }
-        if (stream.remaining() < count) {
-            return List.of();
-        }
+        int start = stream.getRawIndex();
         List<String> tokens = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            tokens.add(stream.next());
+            String token = stream.next();
+            if (isRegisteredFlag.test(token)) {
+                stream.setRawIndex(start);
+                return List.of();
+            }
+            tokens.add(token);
         }
         return tokens;
+    }
+
+    /** The failure for a value flag that was typed without (all of) its value. */
+    public static @NotNull ResponseException missingValue(@NotNull FlagArgument<?> flag) {
+        return ResponseException.of(ResponseKey.MISSING_FLAG_INPUT).withPlaceholder("flags", flag.getName());
     }
 
     /**
