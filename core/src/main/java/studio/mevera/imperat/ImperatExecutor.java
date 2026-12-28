@@ -4,6 +4,8 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.processors.CommandPostProcessor;
+import studio.mevera.imperat.command.processors.impl.DefaultProcessors;
 import studio.mevera.imperat.command.tree.ParsedNode;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
@@ -27,6 +29,7 @@ final class ImperatExecutor<S extends CommandSource> {
 
     private final Imperat<S> imperat;
     private final ImperatConfig<S> config;
+    private final CommandPostProcessor<S> cooldownProcessor = DefaultProcessors.cooldownProcessor();
 
     ImperatExecutor(Imperat<S> imperat, ImperatConfig<S> config) {
         this.imperat = imperat;
@@ -94,6 +97,10 @@ final class ImperatExecutor<S extends CommandSource> {
                     deniedPermissionHolder(command, commandPermissionResult.left())
             );
         }
+        // Processors are mandatory stages, so they run here rather than as event listeners:
+        // the event bus isolates listener failures, which would let a rejected command continue.
+        command.preProcess(context);
+
         var preProcessEvent = new CommandPreProcessEvent<>(command, context);
         imperat.publishEvent(preProcessEvent);
         if (preProcessEvent.isCancelled()) {
@@ -140,10 +147,14 @@ final class ImperatExecutor<S extends CommandSource> {
 
         executionContext.parse(parsedNodes);
 
+        command.postProcess(executionContext);
+
         var postProcessEvent = new CommandPostProcessEvent<>(command, executionContext);
         imperat.publishEvent(postProcessEvent);
 
         if (!postProcessEvent.isCancelled()) {
+            // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
+            cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
             detectedPathway.execute(imperat, source, executionContext);
             return ExecutionResult.of(executionContext, context);

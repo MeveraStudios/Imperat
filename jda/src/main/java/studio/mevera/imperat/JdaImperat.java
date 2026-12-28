@@ -12,10 +12,11 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S> {
@@ -25,7 +26,7 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     private final @Nullable JdaTextCommands textCommands;
     private final List<EventListener> textListeners = new ArrayList<>();
     private final SlashCommandMapper slashCommandMapper = new SlashCommandMapper();
-    private final Map<String, SlashCommandMapper.SlashMapping> slashMappings = new ConcurrentHashMap<>();
+    private final PublishedMappings<SlashCommandMapper.SlashMapping> slashMappings = new PublishedMappings<>();
     private final AtomicBoolean syncRequested = new AtomicBoolean(false);
     private final AtomicBoolean syncRunning = new AtomicBoolean(false);
 
@@ -197,7 +198,7 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     }
 
     SlashCommandMapper.SlashMapping getSlashMapping(String name) {
-        return slashMappings.get(name.toLowerCase());
+        return slashMappings.get(name.toLowerCase(Locale.ROOT));
     }
 
     private void scheduleSync() {
@@ -233,22 +234,16 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     }
 
     private CompletableFuture<Void> syncCommands() {
-        slashMappings.clear();
-        List<SlashCommandMapper.SlashMapping> mappings = new ArrayList<>();
+        Map<String, SlashCommandMapper.SlashMapping> next = new LinkedHashMap<>();
+        List<CommandData> data = new ArrayList<>();
         for (Command<S> cmd : getRegisteredCommands()) {
             SlashCommandMapper.SlashMapping mapping =
                     slashCommandMapper.mapCommand((Command<JdaCommandSource>) cmd);
-            slashMappings.put(cmd.getName(), mapping);
-            mappings.add(mapping);
+            next.put(cmd.getName().toLowerCase(Locale.ROOT), mapping);
+            data.add(mapping.commandData());
         }
 
-        List<? extends CommandData> data = mappings.stream()
-                                                   .map(SlashCommandMapper.SlashMapping::commandData)
-                                                   .toList();
-        return jda.updateCommands()
-                       .addCommands(data)
-                       .submit()
-                       .thenApply(ignored -> null);
+        return slashMappings.publish(next, () -> jda.updateCommands().addCommands(data).submit());
     }
 
     /**

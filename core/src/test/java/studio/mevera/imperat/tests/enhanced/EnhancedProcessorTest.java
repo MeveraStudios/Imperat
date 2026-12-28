@@ -193,38 +193,30 @@ class EnhancedProcessorTest extends EnhancedBaseImperatTest {
         }
 
         @Test
-        @DisplayName("Execution should succeed even when post-processor throws (exception is handled by event bus)")
-        void postProcessorExceptionIsHandledByEventBus() {
-            // Post-processor exceptions in the event handler are caught by the EventBus exception handler,
-            // so the command execution still completes successfully.
+        @DisplayName("A throwing post-processor fails the command")
+        void postProcessorExceptionShouldBlockExecution() {
             assertThat(execute(FailingPostProcessorCommand.class, cfg -> {
             }, "proctestpostfail"))
-                    .isSuccessful();
+                    .hasFailed()
+                    .hasFailedWith(ProcessorException.class);
         }
 
         @Test
-        @DisplayName("Execution should still happen before the post-processor fails")
-        void executionHappensBeforePostProcessorFails() {
+        @DisplayName("The handler does not run after a post-processor fails")
+        void handlerIsSkippedWhenPostProcessorFails() {
             execute(FailingPostProcessorCommand.class, cfg -> {
             }, "proctestpostfail");
 
-            List<String> log = FailingPostProcessorCommand.getCallLog();
-            Assertions.assertThat(log)
-                    .as("Execution should have happened")
-                    .contains("exec:default");
-            Assertions.assertThat(log)
-                    .as("Post-processor should have been reached")
-                    .contains("post:threw");
+            Assertions.assertThat(FailingPostProcessorCommand.getCallLog()).containsExactly("post:threw");
         }
 
         @Test
-        @DisplayName("Execution with arg should happen before failing post-processor")
-        void executionWithArgBeforePostProcessorFails() {
+        @DisplayName("The handler with an argument does not run after a post-processor fails")
+        void handlerWithArgIsSkippedWhenPostProcessorFails() {
             execute(FailingPostProcessorCommand.class, cfg -> {
             }, "proctestpostfail someArg");
 
-            List<String> log = FailingPostProcessorCommand.getCallLog();
-            Assertions.assertThat(log).contains("exec:arg=someArg", "post:threw");
+            Assertions.assertThat(FailingPostProcessorCommand.getCallLog()).containsExactly("post:threw");
         }
     }
 

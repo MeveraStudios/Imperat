@@ -14,7 +14,7 @@ import java.util.List;
 
 /**
  * Test command whose post-processor always throws a {@link CommandException}.
- * The command itself should execute, but the post-processor failure should propagate.
+ * The handler must not run, and the post-processor failure should propagate.
  */
 @RootCommand("proctestpostfail")
 public class FailingPostProcessorCommand {

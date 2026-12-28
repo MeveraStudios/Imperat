@@ -119,91 +119,96 @@ public class CommandPermissionCondition {
         };
     }
 
-    // --- Text parser for AND, OR, NOT ---
+    /**
+     * Parses a permission expression built from {@code &}, {@code |}, {@code !} and parentheses,
+     * with the usual precedence ({@code !} over {@code &} over {@code |}). A blank expression means
+     * "no restriction".
+     *
+     * @param text the expression
+     * @return the parsed condition
+     * @throws IllegalArgumentException if the expression has a missing operand or unbalanced
+     * parentheses. Doubled operators such as {@code ||} are rejected as a missing operand.
+     */
     public static CommandPermissionCondition fromText(String text) {
-        text = text.trim();
-        if (text.isEmpty()) {
+        if (text.isBlank()) {
             return empty();
         }
+        return new Parser(text).parse();
+    }
 
-        text = stripOuterParens(text);
+    /** Recursive descent: {@code or := and ('|' and)*; and := unary ('&' unary)*}. */
+    private static final class Parser {
 
-        // OR (lowest precedence)
-        List<String> orParts = splitOutsideParens(text, OR_SYMBOL.charAt(0));
-        if (orParts.size() > 1) {
-            CommandPermissionCondition result = fromText(orParts.get(0));
-            for (int i = 1; i < orParts.size(); i++) {
-                result = new CommandPermissionCondition(Operator.OR, result, fromText(orParts.get(i)));
+        private final String text;
+        private int position;
+
+        private Parser(String text) {
+            this.text = text;
+        }
+
+        private CommandPermissionCondition parse() {
+            CommandPermissionCondition result = parseOr();
+            if (position < text.length()) {
+                throw error("Unexpected '" + text.charAt(position) + "'");
             }
             return result;
         }
 
-        // AND
-        List<String> andParts = splitOutsideParens(text, AND_SYMBOL.charAt(0));
-        if (andParts.size() > 1) {
-            CommandPermissionCondition result = fromText(andParts.get(0));
-            for (int i = 1; i < andParts.size(); i++) {
-                result = new CommandPermissionCondition(Operator.AND, result, fromText(andParts.get(i)));
+        private CommandPermissionCondition parseOr() {
+            CommandPermissionCondition result = parseAnd();
+            while (accept(OR_SYMBOL)) {
+                result = new CommandPermissionCondition(Operator.OR, result, parseAnd());
             }
             return result;
         }
 
-        // NOT (highest precedence)
-        if (text.startsWith(NOT_SYMBOL)) {
-            String remainder = text.substring(NOT_SYMBOL.length()).trim();
-            if (remainder.isEmpty()) {
-                throw new IllegalArgumentException("NOT operator must have a target");
+        private CommandPermissionCondition parseAnd() {
+            CommandPermissionCondition result = parseUnary();
+            while (accept(AND_SYMBOL)) {
+                result = new CommandPermissionCondition(Operator.AND, result, parseUnary());
             }
-            return new CommandPermissionCondition(Operator.NOT, fromText(remainder));
+            return result;
         }
 
-        // Leaf
-        return new CommandPermissionCondition(text);
-    }
-
-    private static List<String> splitOutsideParens(String text, char symbol) {
-        List<String> result = new ArrayList<>();
-        int depth = 0;
-        int lastSplit = 0;
-
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (c == symbol && depth == 0) {
-                result.add(text.substring(lastSplit, i).trim());
-                lastSplit = i + 1;
+        private CommandPermissionCondition parseUnary() {
+            if (accept(NOT_SYMBOL)) {
+                return new CommandPermissionCondition(Operator.NOT, parseUnary());
             }
-        }
-
-        result.add(text.substring(lastSplit).trim());
-        return result;
-    }
-
-    private static String stripOuterParens(String text) {
-        while (text.length() >= 2 && text.charAt(0) == '(' && text.charAt(text.length() - 1) == ')') {
-            int depth = 0;
-            boolean wraps = true;
-            for (int i = 0; i < text.length(); i++) {
-                char c = text.charAt(i);
-                if (c == '(') {
-                    depth++;
-                } else if (c == ')') {
-                    depth--;
+            if (accept("(")) {
+                CommandPermissionCondition grouped = parseOr();
+                if (!accept(")")) {
+                    throw error("Missing ')'");
                 }
-                if (depth == 0 && i < text.length() - 1) {
-                    wraps = false;
-                    break;
-                }
+                return grouped;
             }
-            if (!wraps) {
-                break;
+            int start = position;
+            while (position < text.length() && "&|()".indexOf(text.charAt(position)) < 0) {
+                position++;
             }
-            text = text.substring(1, text.length() - 1).trim();
+            String name = text.substring(start, position).trim();
+            if (name.isEmpty()) {
+                throw error("Missing permission");
+            }
+            return new CommandPermissionCondition(name);
         }
-        return text;
+
+        /** Consumes {@code symbol} if it is the next non-blank character. */
+        private boolean accept(String symbol) {
+            while (position < text.length() && Character.isWhitespace(text.charAt(position))) {
+                position++;
+            }
+            if (text.startsWith(symbol, position)) {
+                position += symbol.length();
+                return true;
+            }
+            return false;
+        }
+
+        private IllegalArgumentException error(String reason) {
+            return new IllegalArgumentException(
+                    reason + " at position " + position + " of permission expression '" + text + "'"
+            );
+        }
     }
 
     // --- Fluent API (String versions) ---
