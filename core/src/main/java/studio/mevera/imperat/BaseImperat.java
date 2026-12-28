@@ -8,6 +8,7 @@ import studio.mevera.imperat.annotations.base.AnnotationReplacer;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandRegistry;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.exception.DuplicateCommandException;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionResult;
@@ -155,6 +156,10 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
             } finally {
                 CommandPostRegistrationEvent<S> postRegistrationEvent = new CommandPostRegistrationEvent<>(command, error);
                 publishEvent(postRegistrationEvent);
+            }
+            // A label clash must reach the caller, and must stop platforms from publishing the command.
+            if (error instanceof DuplicateCommandException duplicate) {
+                throw duplicate;
             }
         } else {
             ImperatDebugger.debug("Registration of command '%s' was cancelled by an CommandPreRegistrationEvent.", command.getName());
