@@ -10,6 +10,7 @@ import studio.mevera.imperat.command.arguments.type.ArrayArgument;
 import studio.mevera.imperat.command.arguments.type.CollectionArgument;
 import studio.mevera.imperat.command.arguments.type.CommandArgument;
 import studio.mevera.imperat.command.arguments.type.MapArgument;
+import studio.mevera.imperat.command.arguments.type.PrimitiveArrayArgument;
 import studio.mevera.imperat.command.arguments.validator.ArgValidator;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
@@ -177,6 +178,7 @@ public abstract class InputArgument<S extends CommandSource> implements Argument
         }*/
         return greedy || (this.type instanceof CollectionArgument<?, ?, ?>)
                        || (this.type instanceof ArrayArgument<?, ?>)
+                       || (this.type instanceof PrimitiveArrayArgument<?, ?>)
                        || (this.type instanceof MapArgument<?, ?, ?, ?>);
     }
 

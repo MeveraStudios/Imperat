@@ -5,6 +5,7 @@ import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeLookup;
 import studio.mevera.imperat.command.arguments.type.ArrayArgument;
+import studio.mevera.imperat.command.arguments.type.PrimitiveArrayArgument;
 import studio.mevera.imperat.command.arguments.type.SimpleTypeResolver;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.util.TypeWrap;
@@ -77,6 +78,9 @@ public final class ArrayArgumentTypeHandler<S extends CommandSource> implements 
         }
 
         ArgumentType<S, Object> componentResolver = lookup.lookupOrThrow(componentType.getType());
+        if (componentType.getRawType().isPrimitive()) {
+            return (ArgumentType<S, T>) new PrimitiveArrayArgument<>(componentType.getRawType(), componentResolver);
+        }
         Function<Integer, Object[]> initializer = findInitializer(componentType);
 
         return (ArgumentType<S, T>) new ArrayArgument<>(
