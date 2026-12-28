@@ -46,7 +46,7 @@ class OptionalRangeTest {
     void suggestsTheBounds() {
         var suggestions = imperat.autoComplete(new TestCommandSource(System.out), "page ").join();
 
-        assertEquals(java.util.List.of("1", "3"), suggestions.stream().distinct().sorted().toList());
+        assertEquals(java.util.List.of("1", "3", "5"), suggestions.stream().sorted().toList());
     }
 
     @RootCommand("page")

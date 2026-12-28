@@ -12,8 +12,8 @@ import studio.mevera.imperat.command.arguments.validator.RangeValidator;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 public final class NumericArgumentDecorator<S extends CommandSource> extends InputArgument<S> implements NumericArgument<S> {
 
@@ -58,14 +58,15 @@ public final class NumericArgumentDecorator<S extends CommandSource> extends Inp
         NumberArgument<S, N> numberArgumentType = (NumberArgument<S, N>) valueType;
 
         if (range.hasMin() && range.hasMax()) {
-            List<String> suggestions = new ArrayList<>(3);
             double low = range.getMin();
             double high = range.getMax();
             double mid = (low + high) / 2;
 
-            suggestions.add(String.valueOf(numberArgumentType.cast(low)));
-            suggestions.add(String.valueOf(numberArgumentType.cast(mid)));
-            suggestions.add(String.valueOf(numberArgumentType.cast(mid)));
+            // distinct: a narrow integer range casts the midpoint onto one of its bounds
+            List<String> suggestions = Stream.of(low, mid, high)
+                                               .map(value -> String.valueOf(numberArgumentType.cast(value)))
+                                               .distinct()
+                                               .toList();
             return SuggestionProvider.staticSuggestions(suggestions);
         } else if (range.hasMin()) {
             return SuggestionProvider.staticSuggestions(String.valueOf(numberArgumentType.cast(range.getMin())));
