@@ -239,10 +239,10 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
         }
 
         for (Command<S> other : sub.getSubCommands()) {
-            if (other.hasName(name)) {
-                return other;
+            Command<S> result = search(other, name);
+            if (result != null) {
+                return result;
             }
-            return search(other, name);
         }
         return null;
     }
