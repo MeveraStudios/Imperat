@@ -59,8 +59,7 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
     }
 
     @Override
-    public void registerSimpleCommand(Command<S> command) {
-        super.registerSimpleCommand(command);
+    protected void publishToPlatform(@NotNull Command<S> command) {
         MinecraftServer.getCommandManager().register(new InternalMinestomCommand<>(this, command));
     }
 

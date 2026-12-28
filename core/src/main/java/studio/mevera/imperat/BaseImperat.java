@@ -140,6 +140,9 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
      * if an ambiguity is detected it will throw an {@link AmbiguousCommandException}
      *
      * @param command the command to register
+     * @throws DuplicateCommandException if another command already owns one of its names
+     * @throws RuntimeException whatever {@link #publishToPlatform(Command)} threw; the command
+     *         is then not left registered
      */
     @Override
     public void registerSimpleCommand(Command<S> command) {
@@ -147,23 +150,67 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
         CommandPreRegistrationEvent<S> preRegistrationEvent = new CommandPreRegistrationEvent<>(command);
         publishEvent(preRegistrationEvent);
 
-        if (!preRegistrationEvent.isCancelled()) {
-            Throwable error = null;
-            try {
-                commandRegistry.register(command);
-            } catch (Throwable ex) {
-                error = ex;
-            } finally {
-                CommandPostRegistrationEvent<S> postRegistrationEvent = new CommandPostRegistrationEvent<>(command, error);
-                publishEvent(postRegistrationEvent);
-            }
-            // A label clash must reach the caller, and must stop platforms from publishing the command.
-            if (error instanceof DuplicateCommandException duplicate) {
-                throw duplicate;
-            }
-        } else {
+        if (preRegistrationEvent.isCancelled()) {
             ImperatDebugger.debug("Registration of command '%s' was cancelled by an CommandPreRegistrationEvent.", command.getName());
+            return;
         }
+
+        boolean refresh = commandRegistry.get(command.getName()) == command;
+        Throwable error = null;
+        try {
+            commandRegistry.register(command);
+        } catch (Throwable ex) {
+            error = ex;
+        }
+
+        RuntimeException platformFailure = null;
+        if (error == null) {
+            try {
+                publishToPlatform(command);
+            } catch (RuntimeException ex) {
+                if (!refresh) {
+                    rollBack(command, ex);
+                }
+                platformFailure = ex;
+                error = ex;
+            }
+        }
+        publishEvent(new CommandPostRegistrationEvent<>(command, error));
+
+        // Other core registry errors are only reported through the event.
+        if (error instanceof DuplicateCommandException duplicate) {
+            throw duplicate;
+        }
+        if (platformFailure != null) {
+            throw platformFailure;
+        }
+    }
+
+    private void rollBack(Command<S> command, RuntimeException cause) {
+        try {
+            retractFromPlatform(command);
+        } catch (RuntimeException ex) {
+            cause.addSuppressed(ex);
+        } finally {
+            commandRegistry.unregister(command.getName());
+        }
+    }
+
+    /**
+     * Makes a command the core registry has just accepted known to the platform.
+     * Never called for a rejected or cancelled registration.
+     *
+     * @param command the registered command
+     */
+    protected void publishToPlatform(@NotNull Command<S> command) {
+    }
+
+    /**
+     * Removes whatever a failed {@link #publishToPlatform(Command)} left behind on the platform.
+     *
+     * @param command the command whose first registration failed
+     */
+    protected void retractFromPlatform(@NotNull Command<S> command) {
     }
 
     /**

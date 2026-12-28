@@ -250,9 +250,17 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      * @param command the command to register
      */
     @Override
-    public void registerSimpleCommand(Command<S> command) {
-        super.registerSimpleCommand(command);
+    protected void publishToPlatform(@NotNull Command<S> command) {
         backend.registerCommand(command);
+    }
+
+    @Override
+    protected void retractFromPlatform(@NotNull Command<S> command) {
+        backend.unregisterCommand(command);
+        Map<String, org.bukkit.command.Command> knownCommands = knownCommands();
+        if (knownCommands != null) {
+            OwnedBukkitCommands.remove(knownCommands, this, command, usesBrigadierWrappers());
+        }
     }
 
     public void updateCommand(Command<S> command) {
@@ -273,11 +281,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         if (imperatCmd == null) {
             return;
         }
-        backend.unregisterCommand(imperatCmd);
-        Map<String, org.bukkit.command.Command> knownCommands = knownCommands();
-        if (knownCommands != null) {
-            OwnedBukkitCommands.remove(knownCommands, this, imperatCmd, usesBrigadierWrappers());
-        }
+        retractFromPlatform(imperatCmd);
     }
 
     /**

@@ -38,8 +38,7 @@ public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImpe
     }
 
     @Override
-    public void registerSimpleCommand(Command<S> command) {
-        super.registerSimpleCommand(command);
+    protected void publishToPlatform(@NotNull Command<S> command) {
         plugin.getProxy().getPluginManager().registerCommand(plugin, new InternalBungeeCommand<>(this, command));
     }
 
