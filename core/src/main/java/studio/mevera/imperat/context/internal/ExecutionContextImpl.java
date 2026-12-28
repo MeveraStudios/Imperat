@@ -229,6 +229,10 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
     @Override
     public void resolveFlag(ParsedFlagArgument<S> flag) throws CommandException {
         flag.getOriginalArgument().validate(this, flag);
+        storeFlag(flag);
+    }
+
+    private void storeFlag(ParsedFlagArgument<S> flag) {
         flagRegistry.setData(flag.getOriginalArgument().getName(), flag);
     }
 
@@ -490,7 +494,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
 
     private void resolveFlagDefaultValue(FlagArgument<S> flagArgument) throws CommandException {
         if (flagArgument.isSwitch()) {
-            this.resolveFlag(ParsedFlagArgument.forDefaultSwitch(flagArgument));
+            // An absent switch has no supplied value, so there is nothing to validate.
+            storeFlag(ParsedFlagArgument.forDefaultSwitch(flagArgument));
             return;
         }
 
@@ -509,7 +514,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
                             flagArgument,
                             studio.mevera.imperat.command.arguments.type.Cursor.single(this, defValue))
                     : null;
-            this.resolveFlag(ParsedFlagArgument.forDefaultFlag(flagArgument, defValue, flagValueResolved));
+            // Declared defaults are the developer's own values: validators apply to user input only.
+            storeFlag(ParsedFlagArgument.forDefaultFlag(flagArgument, defValue, flagValueResolved));
         }
     }
 
