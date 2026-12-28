@@ -83,6 +83,5 @@ public final class BungeeImperat<S extends BungeeCommandSource> extends BaseImpe
     @Override
     public void shutdownPlatform() {
         this.adventureProvider.close();
-        this.plugin.onDisable();
     }
 }

@@ -18,6 +18,14 @@ dependencies {
     compileOnly(project(":core"))
     compileOnly(kyoriPlatform(KyoriModule["BUNGEE"]!!))
     compileOnly("net.md-5:bungeecord-api:1.21-R0.4")
+
+    testImplementation(project(":core"))
+    testImplementation(project(":adventure"))
+    testImplementation("net.md-5:bungeecord-api:1.21-R0.4")
+    testImplementation(kyoriPlatform(KyoriModule["BUNGEE"]!!))
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
+    testImplementation("org.mockito:mockito-core:5.8.0")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
 }
 
 val targetJavaVersion = 21
@@ -35,4 +43,8 @@ tasks.withType<JavaCompile>().configureEach {
     if (targetJavaVersion >= 10 || JavaVersion.current().isJava10Compatible) {
         options.release.set(targetJavaVersion)
     }
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
