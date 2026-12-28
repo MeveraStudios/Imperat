@@ -56,15 +56,10 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
     }
 
     @Override
-    public void registerSimpleCommand(Command<S> command) {
-        super.registerSimpleCommand(command);
+    protected void publishToPlatform(@NotNull Command<S> command) {
         CommandManager manager = proxyServer.getCommandManager();
-        try {
-            InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager);
-            manager.register(internalCmd.getMeta(), internalCmd);
-        } catch (Exception ex) {
-            config.handleExecutionError(ex, null, VelocityImperat.class, "registerCommand");
-        }
+        InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager);
+        manager.register(internalCmd.getMeta(), internalCmd);
     }
 
     @Override

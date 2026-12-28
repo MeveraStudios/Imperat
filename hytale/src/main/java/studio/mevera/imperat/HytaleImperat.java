@@ -42,8 +42,7 @@ public class HytaleImperat<S extends HytaleCommandSource> extends BaseImperat<S>
     }
 
     @Override
-    public void registerSimpleCommand(Command<S> command) {
-        super.registerSimpleCommand(command);
+    protected void publishToPlatform(@NotNull Command<S> command) {
         registerHytaleCommand(
                 new InternalHytaleCommand<>(this, command)
         );
