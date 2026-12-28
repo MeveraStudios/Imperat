@@ -62,7 +62,6 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
         if (config.getEventBus().isDummyBus()) {
             config.setEventBus(DefaultEventBusFactory.create(this, config));
         }
-        new ImperatEventBootstrap<>(this, config).registerDefaultListeners();
     }
 
     /**
