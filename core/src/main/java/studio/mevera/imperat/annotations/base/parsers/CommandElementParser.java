@@ -80,7 +80,23 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                                 .collect(Collectors.toSet()));
 
         commands.addAll(pathwaySyntaxParser.getParsedPathwayCommands());
+        commands.forEach(this::inheritShortcutPermissions);
         return commands;
+    }
+
+    /**
+     * A shortcut skips the commands above its pathway, so it has to require their permissions
+     * itself. Done once the whole class is parsed, as parents are attached after their children.
+     */
+    private void inheritShortcutPermissions(Command<S> command) {
+        if (!command.getShortcuts().isEmpty()) {
+            PermissionsData required = PermissionsData.empty();
+            for (Command<S> level = command; level != null; level = level.getParent()) {
+                required.append(level.getPermissionsData());
+            }
+            command.getShortcuts().forEach(shortcut -> shortcut.setPermissionData(required.copy()));
+        }
+        command.getSubCommands().forEach(this::inheritShortcutPermissions);
     }
 
     private Command<S> parseMetaDataForCmd(Command<S> command, ParseElement<?> element) {
