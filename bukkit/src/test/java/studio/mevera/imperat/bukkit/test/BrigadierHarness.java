@@ -3,13 +3,21 @@ package studio.mevera.imperat.bukkit.test;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
+import com.mojang.brigadier.tree.CommandNode;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.command.arguments.Argument;
 
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** The shared tree builder mounted on a real Brigadier dispatcher, with string-only argument types. */
@@ -33,11 +41,64 @@ final class BrigadierHarness {
                 Objects.requireNonNull(imperat.getCommand(command))));
     }
 
+    /**
+     * The same tree as a client receives it from Paper: every custom argument type arrives as a plain
+     * string, while shared children and redirects stay as they are.
+     */
+    BrigadierHarness asClient() {
+        var client = new BrigadierHarness();
+        var copies = new IdentityHashMap<CommandNode<PlayerMock>, CommandNode<PlayerMock>>();
+        copies.put(dispatcher.getRoot(), client.dispatcher.getRoot());
+        dispatcher.getRoot().getChildren()
+                .forEach(child -> client.dispatcher.getRoot().addChild(clientCopy(child, copies)));
+        return client;
+    }
+
+    private static CommandNode<PlayerMock> clientCopy(
+            CommandNode<PlayerMock> node,
+            Map<CommandNode<PlayerMock>, CommandNode<PlayerMock>> copies
+    ) {
+        var existing = copies.get(node);
+        if (existing != null) {
+            return existing;
+        }
+        ArgumentBuilder<PlayerMock, ?> builder = node instanceof ArgumentCommandNode<PlayerMock, ?> argument
+                                                         ? RequiredArgumentBuilder.argument(argument.getName(), StringArgumentType.string())
+                                                         : LiteralArgumentBuilder.literal(node.getName());
+        builder.executes(node.getCommand());
+        if (node.getRedirect() != null) {
+            builder.redirect(clientCopy(node.getRedirect(), copies));
+            var copy = builder.build();
+            copies.put(node, copy);
+            return copy;
+        }
+        var copy = builder.build();
+        copies.put(node, copy);
+        node.getChildren().forEach(child -> copy.addChild(clientCopy(child, copies)));
+        return copy;
+    }
+
+    private BrigadierHarness() {
+    }
+
     /** True when Brigadier consumes the whole line and would run it. */
     boolean accepts(PlayerMock player, String line) {
         ParseResults<PlayerMock> parse = dispatcher.parse(line, player);
         return !parse.getReader().canRead()
                        && parse.getContext().getLastChild().getCommand() != null;
+    }
+
+    /** The name of the node that consumes {@code token} when {@code line} is parsed. */
+    String nodeConsuming(PlayerMock player, String line, String token) {
+        var context = dispatcher.parse(line, player).getContext();
+        for (var scope = context; scope != null; scope = scope.getChild()) {
+            for (var parsed : scope.getNodes()) {
+                if (parsed.getRange().get(line).equals(token)) {
+                    return parsed.getNode().getName();
+                }
+            }
+        }
+        return null;
     }
 
     List<String> suggest(PlayerMock player, String line) {

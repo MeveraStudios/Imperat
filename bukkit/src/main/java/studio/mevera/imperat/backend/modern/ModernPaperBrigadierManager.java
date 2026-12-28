@@ -24,6 +24,7 @@ import studio.mevera.imperat.command.arguments.FlagArgument;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Modern-Paper Brigadier registrar. Extends the framework's
@@ -87,8 +88,22 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
      * and execution remain server-driven and correct.
      */
     @Override
-    protected @NotNull ArgumentType<?> flagTokenArgumentType() {
-        return wrapStringLike(new FlagTokenArgumentType(), StringArgumentType.string());
+    protected @NotNull ArgumentType<?> flagTokenArgumentType(@NotNull Predicate<String> accepted) {
+        return wrapStringLike(new FlagTokenArgumentType(accepted), StringArgumentType.string());
+    }
+
+    @Override
+    protected @NotNull ArgumentType<?> getArgumentType(
+            @NotNull Argument<S> imperatArgument,
+            @NotNull Predicate<String> reserved
+    ) {
+        ArgumentType<?> nativeType = paperNativeOf(imperatArgument.type());
+        if (nativeType != null) {
+            return nativeType;
+        }
+        return imperatArgument.isGreedy()
+                       ? getStringArgType(imperatArgument)
+                       : wrapStringLike(new PermissiveStringArgumentType(reserved), StringArgumentType.string());
     }
 
     @Override

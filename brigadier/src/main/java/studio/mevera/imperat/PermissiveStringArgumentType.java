@@ -5,6 +5,8 @@ import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 
+import java.util.function.Predicate;
+
 /**
  * Brigadier {@link ArgumentType} that consumes a single whitespace-delimited
  * token with <b>no character restrictions</b>.
@@ -33,6 +35,20 @@ public final class PermissiveStringArgumentType implements ArgumentType<String> 
     private static final SimpleCommandExceptionType EMPTY_STRING =
             new SimpleCommandExceptionType(() -> "Expected a value but found nothing");
 
+    private static final SimpleCommandExceptionType RESERVED_TOKEN =
+            new SimpleCommandExceptionType(() -> "Token is a flag");
+
+    private final Predicate<String> reserved;
+
+    public PermissiveStringArgumentType() {
+        this(token -> false);
+    }
+
+    /** @param reserved unquoted tokens this node leaves to sibling nodes, such as flag names */
+    public PermissiveStringArgumentType(Predicate<String> reserved) {
+        this.reserved = reserved;
+    }
+
     @Override
     public String parse(StringReader reader) throws CommandSyntaxException {
         if (!reader.canRead()) {
@@ -53,7 +69,12 @@ public final class PermissiveStringArgumentType implements ArgumentType<String> 
         while (reader.canRead() && reader.peek() != ' ') {
             reader.skip();
         }
-        return reader.getString().substring(start, reader.getCursor());
+        String token = reader.getString().substring(start, reader.getCursor());
+        if (reserved.test(token)) {
+            reader.setCursor(start);
+            throw RESERVED_TOKEN.createWithContext(reader);
+        }
+        return token;
     }
 
     private static String readStringUntil(StringReader reader, char terminator) throws CommandSyntaxException {

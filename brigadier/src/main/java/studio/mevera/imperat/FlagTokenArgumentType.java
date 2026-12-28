@@ -6,6 +6,8 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import studio.mevera.imperat.util.Patterns;
 
+import java.util.function.Predicate;
+
 /**
  * Brigadier argument type backing the per-scope {@code <flag>} node that
  * replaced the per-form flag literal zoo. Consumes a single
@@ -25,6 +27,17 @@ import studio.mevera.imperat.util.Patterns;
  */
 public final class FlagTokenArgumentType implements ArgumentType<String> {
 
+    private final Predicate<String> accepted;
+
+    public FlagTokenArgumentType() {
+        this(token -> true);
+    }
+
+    /** @param accepted narrows which flag-shaped tokens this node consumes */
+    public FlagTokenArgumentType(Predicate<String> accepted) {
+        this.accepted = accepted;
+    }
+
     private static final SimpleCommandExceptionType NOT_A_FLAG =
             new SimpleCommandExceptionType(() -> "Token is not a flag form");
 
@@ -35,7 +48,7 @@ public final class FlagTokenArgumentType implements ArgumentType<String> {
             reader.skip();
         }
         String token = reader.getString().substring(start, reader.getCursor());
-        if (token.isEmpty() || !Patterns.isInputFlag(token)) {
+        if (token.isEmpty() || !Patterns.isInputFlag(token) || !accepted.test(token)) {
             reader.setCursor(start);
             throw NOT_A_FLAG.createWithContext(reader);
         }
