@@ -180,6 +180,11 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addPlaceholder("input")
                         .addPlaceholder("range_min")
                         .addPlaceholder("range_max")
+                        .addPlaceholder("original_input")
+                        .addPlaceholder("value")
+                        .addPlaceholder("parameter")
+                        .addPlaceholder("parameter_name")
+                        .addPlaceholder("range")
         );
 
         // Permission exceptions are now handled directly by PermissionDeniedException
@@ -215,9 +220,16 @@ final class ResponseRegistryImpl implements ResponseRegistry {
 
     }
 
+    /**
+     * A response that replaces another keeps that one's placeholders: whoever throws the key
+     * goes on providing them, whether or not the replacement uses them all.
+     */
     @Override
     public void registerResponse(Response response) {
-        responses.put(response.getKey().getKey(), response);
+        var replaced = responses.put(response.getKey().getKey(), response);
+        if (replaced != null) {
+            response.inheritPlaceholders(replaced);
+        }
     }
 
     @Override

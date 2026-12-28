@@ -9,6 +9,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.exception.ArgumentParseException;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.SuggestionProvider;
@@ -32,14 +33,12 @@ public final class PlayerArgument extends SimpleArgumentType<VelocityCommandSour
             @NotNull String input) throws CommandException {
         if (input.equalsIgnoreCase("me")) {
             if (context.source().isConsole()) {
-                throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER)
-                              .withPlaceholder("player", input);
+                throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER);
             }
             return context.source().asPlayer();
         }
         return proxyServer.getPlayer(input.toLowerCase())
-                       .orElseThrow(() -> ResponseException.of(VelocityResponseKey.UNKNOWN_PLAYER)
-                                                  .withPlaceholder("player", input));
+                       .orElseThrow(() -> new ArgumentParseException(VelocityResponseKey.UNKNOWN_PLAYER, input));
     }
 
     /**

@@ -28,6 +28,7 @@ public class InvalidLocationFormatException extends ResponseException {
         this.inputRoll = inputRoll;
 
         withPlaceholder("input", input)
+                .withPlaceholder("message", reason.message())
                 .withPlaceholder("reason", reason.name())
                 .withPlaceholder("inputX", inputX != null ? inputX : "")
                 .withPlaceholder("inputY", inputY != null ? inputY : "")
@@ -70,14 +71,24 @@ public class InvalidLocationFormatException extends ResponseException {
     }
 
     public enum Reason {
-        INVALID_X_COORDINATE,
-        INVALID_Y_COORDINATE,
-        INVALID_Z_COORDINATE,
-        INVALID_YAW_COORDINATE,
-        INVALID_PITCH_COORDINATE,
-        NO_WORLDS_AVAILABLE,
-        WRONG_FORMAT,
-        SELF_LOCATION_NOT_AVAILABLE;
+        INVALID_X_COORDINATE("Invalid X coordinate"),
+        INVALID_Y_COORDINATE("Invalid Y coordinate"),
+        INVALID_Z_COORDINATE("Invalid Z coordinate"),
+        INVALID_YAW_COORDINATE("Invalid yaw coordinate"),
+        INVALID_PITCH_COORDINATE("Invalid pitch coordinate"),
+        NO_WORLDS_AVAILABLE("Failed to fetch the world of the given location"),
+        WRONG_FORMAT("Wrong location format"),
+        SELF_LOCATION_NOT_AVAILABLE("Self location not available");
+
+        private final String message;
+
+        Reason(String message) {
+            this.message = message;
+        }
+
+        public String message() {
+            return message;
+        }
     }
 
 }

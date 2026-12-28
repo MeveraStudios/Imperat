@@ -53,6 +53,10 @@ public class Response {
         return this;
     }
 
+    void inheritPlaceholders(Response replaced) {
+        possiblePlaceholders.addAll(replaced.possiblePlaceholders);
+    }
+
     public Response addContextPlaceholders() {
         return addPlaceholder("command")
                        .addPlaceholder("arguments")

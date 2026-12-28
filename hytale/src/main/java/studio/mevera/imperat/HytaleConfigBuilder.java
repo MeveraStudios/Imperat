@@ -251,7 +251,7 @@ public class HytaleConfigBuilder<S extends HytaleCommandSource>
             responseRegistry.registerResponse(
                     HytaleResponseKey.INVALID_LOCATION,
                     () -> "&4Failed to parse location '%input%' due to: &c%message%",
-                    "input", "message"
+                    "input", "message", "reason", "inputX", "inputY", "inputZ", "inputPitch", "inputYaw", "inputRoll"
             );
 
             // Coordinate parsing errors

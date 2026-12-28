@@ -130,10 +130,10 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
                     "input");
             registry.registerResponse(BukkitResponseKey.UNKNOWN_WORLD, () -> "A world with the name '%input%' doesn't seem to exist", "input");
             registry.registerResponse(BukkitResponseKey.INVALID_LOCATION, () -> "&4Failed to parse location '%input%' due to: &c%cause%", "input",
-                    "inputX", "inputY", "inputZ", "inputYaw", "inputPitch", "cause");
+                    "inputX", "inputY", "inputZ", "inputYaw", "inputPitch", "cause", "reason");
 
 
-            registry.registerResponse(BukkitResponseKey.INVALID_SELECTOR_FIELD, () -> "Invalid field-criteria format '%criteria_entered%'", "input",
+            registry.registerResponse(BukkitResponseKey.INVALID_SELECTOR_FIELD, () -> "Invalid field-criteria format '%criteria_expression%'", "input",
                     "criteria_expression");
             registry.registerResponse(BukkitResponseKey.UNKNOWN_SELECTOR_FIELD, () -> "Unknown selection field '%field_entered%'", "input",
                     "field_entered");

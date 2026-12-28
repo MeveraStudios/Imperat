@@ -12,6 +12,7 @@ import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
 import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.command.arguments.type.GreedyArgumentType;
 import studio.mevera.imperat.context.CommandContext;
+import studio.mevera.imperat.exception.ArgumentParseException;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.responses.BukkitResponseKey;
@@ -39,8 +40,7 @@ public class LocationArgument<S extends BukkitCommandSource> extends GreedyArgum
 
         World world = Bukkit.getWorld(split[0]);
         if (world == null) {
-            throw ResponseException.of(BukkitResponseKey.UNKNOWN_WORLD)
-                          .withPlaceholder("name", split[0]);
+            throw new ArgumentParseException(BukkitResponseKey.UNKNOWN_WORLD, split[0]);
         }
 
         Location playerLocation = null;

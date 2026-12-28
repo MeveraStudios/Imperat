@@ -37,12 +37,19 @@ public final class RangeValidator<S extends CommandSource> implements ArgValidat
                     rangeBuilder.append("(Open range)");
                 }
 
+                String raw = parsedArgument.getArgumentRawInput();
+                String parsed = String.valueOf(number);
+                String formattedRange = rangeBuilder.toString();
                 throw ResponseException.of(ResponseKey.NUMBER_OUT_OF_RANGE)
-                              .withPlaceholder("original_input", parsedArgument.getArgumentRawInput())
-                              .withPlaceholder("value", String.valueOf(number))
+                              .withPlaceholder("input", raw)
+                              .withPlaceholder("parsed_input", parsed)
+                              .withPlaceholder("formatted_argument", param.format())
+                              .withPlaceholder("formatted_range", formattedRange)
+                              .withPlaceholder("original_input", raw)
+                              .withPlaceholder("value", parsed)
                               .withPlaceholder("parameter", param.format())
                               .withPlaceholder("parameter_name", param.getName())
-                              .withPlaceholder("range", rangeBuilder.toString())
+                              .withPlaceholder("range", formattedRange)
                               .withPlaceholder("range_min", String.valueOf(range.getMin()))
                               .withPlaceholder("range_max", String.valueOf(range.getMax()));
             }
