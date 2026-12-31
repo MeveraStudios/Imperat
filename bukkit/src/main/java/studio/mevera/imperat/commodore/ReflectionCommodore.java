@@ -41,6 +41,7 @@ import org.bukkit.plugin.Plugin;
 import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.Version;
 import studio.mevera.imperat.util.ImperatDebugger;
+import studio.mevera.imperat.util.reflection.Reflections;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -115,7 +116,10 @@ final class ReflectionCommodore extends AbstractCommodore {
 
     ReflectionCommodore(Plugin plugin) {
         this.plugin = plugin;
-        this.plugin.getServer().getPluginManager().registerEvents(new ServerReloadListener(this), this.plugin);
+        // The event was added in 1.13.1: on 1.13.0 Bukkit would log an error for this listener.
+        if (Reflections.findClass("org.bukkit.event.server.ServerLoadEvent")) {
+            this.plugin.getServer().getPluginManager().registerEvents(new ServerReloadListener(this), this.plugin);
+        }
     }
 
     static void ensureSetup() {
