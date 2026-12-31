@@ -22,7 +22,7 @@ final class NativeAutoCompleter<S extends CommandSource> extends AutoCompleter<S
      */
     @Override
     public CompletableFuture<List<String>> autoComplete(final SuggestionContext<S> context) {
-        return CompletableFuture.supplyAsync(() -> command.tree().tabComplete(context));
+        return startAsync(() -> command.tree().tabCompleteAsync(context));
     }
 
 }

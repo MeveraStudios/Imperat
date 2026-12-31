@@ -10,6 +10,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -33,12 +34,14 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -450,16 +453,33 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion == null || suggestion.isEmpty()) {
-                    continue;
-                }
-                if (suggestion.startsWith("-")) {
-                    alignedBuilder.suggest(suggestion);
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> suggestion.startsWith("-"));
+        };
+    }
+
+    /**
+     * Fills {@code builder} with the accepted suggestions of the Imperat tree suggester. This does not wait for
+     * asynchronous providers: the server may ask on its main thread, and a provider may need that thread to answer.
+     * If one of them fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the
+     * failure and never answer the client.
+     */
+    private CompletableFuture<Suggestions> suggestFromTree(
+            Command<S> command,
+            SuggestionContext<S> context,
+            SuggestionsBuilder builder,
+            Predicate<String> accepted
+    ) {
+        return command.tree().tabCompleteAsync(context).exceptionally(failure -> {
+            dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, "suggestFromTree");
+            return Collections.emptyList();
+        }).thenApply(suggestions -> {
+            for (String suggestion : suggestions) {
+                if (suggestion != null && !suggestion.isEmpty() && accepted.test(suggestion)) {
+                    builder.suggest(suggestion);
                 }
             }
-            return alignedBuilder.buildFuture();
-        };
+            return builder.build();
+        });
     }
 
     /**
@@ -475,12 +495,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion != null && !suggestion.isEmpty()) {
-                    alignedBuilder.suggest(suggestion);
-                }
-            }
-            return alignedBuilder.buildFuture();
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
         };
     }
 
@@ -498,12 +513,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion != null && !suggestion.isEmpty()) {
-                    alignedBuilder.suggest(suggestion);
-                }
-            }
-            return alignedBuilder.buildFuture();
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
         };
     }
 
@@ -879,19 +889,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (currentToken != null
                         && currentToken.indexOf('=') >= 0
                         && Patterns.isInputFlag(currentToken)) {
-                List<String> inline = command.tree().tabComplete(ctx);
-                for (String suggestion : inline) {
-                    if (suggestion == null || suggestion.isEmpty()) {
-                        continue;
-                    }
-                    // No tooltip on purpose: the inline-flag catch-all
-                    // sibling node emits the same texts without one, and
-                    // Brigadier's merge only dedups suggestions that are
-                    // FULLY equal (text + range + tooltip). A tooltip here
-                    // would surface every inline value twice client-side.
-                    alignedBuilder.suggest(suggestion);
-                }
-                return alignedBuilder.buildFuture();
+                // No tooltip on purpose: the inline-flag catch-all
+                // sibling node emits the same texts without one, and
+                // Brigadier's merge only dedups suggestions that are
+                // FULLY equal (text + range + tooltip). A tooltip here
+                // would surface every inline value twice client-side.
+                return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
             }
 
             return dispatcher.config().getParameterSuggestionResolver(parameter).provideAsynchronously(ctx, parameter)
