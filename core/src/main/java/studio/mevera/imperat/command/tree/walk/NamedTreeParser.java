@@ -18,6 +18,7 @@ import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.NamedArgumentInput;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.util.ArrayList;
@@ -94,7 +95,7 @@ public final class NamedTreeParser<S extends CommandSource> {
 
     /** The score of the pathway if none of its values is refused. */
     private int bestPossibleScore(Fit<S> fit, NamedArgumentInput input) {
-        return score(candidate(fit, input, argument -> ParseResult.ofNamed(argument, "", null, null)), input);
+        return score(candidate(fit, input, argument -> ParseResult.ofNamed(argument, "", null, null, null)), input);
     }
 
     /** The candidate that {@code fit} becomes, or {@code null} if {@code values} has no result for one of its arguments. */
@@ -110,7 +111,7 @@ public final class NamedTreeParser<S extends CommandSource> {
             Argument<S> main = node.getMainArgument();
             Map<String, ParseResult<S>> results = new LinkedHashMap<>();
             if (main.isCommand() && !node.isRoot()) {
-                results.put(main.getName(), ParseResult.ofNamed(main, literals.next(), main.asCommand(), null));
+                results.put(main.getName(), ParseResult.ofNamed(main, literals.next(), main.asCommand(), null, null));
             }
             for (Argument<S> argument : fit.arguments().get(i)) {
                 ParseResult<S> result = values.apply(argument);
@@ -292,7 +293,7 @@ public final class NamedTreeParser<S extends CommandSource> {
         /** @return the parsed value or its error, or {@code null} if the text has too few or too many tokens for the type */
         private @Nullable ParseResult<S> parse(Argument<S> argument) {
             if (argument.isFlag() && argument.asFlagParameter().isSwitch()) {
-                return ParseResult.ofNamed(argument, "-" + argument.getName(), true, null);
+                return ParseResult.ofNamed(argument, "-" + argument.getName(), true, null, null);
             }
 
             ArgumentType<S, ?> type = argument.isFlag() ? argument.asFlagParameter().flagData().inputType() : argument.type();
@@ -322,11 +323,12 @@ public final class NamedTreeParser<S extends CommandSource> {
         /** @return the parsed value or its error, or {@code null} if the type leaves tokens behind */
         private @Nullable ParseResult<S> parse(Argument<S> argument, ArgumentType<S, ?> type, Cursor<S> cursor, boolean greedy) {
             String text = cursor.slice(0, cursor.size());
-            try {
+            var attempt = new ParseAttempt(context);
+            try (var ignored = ParseAttempt.enter(attempt)) {
                 Object parsed = type.parse(context, argument, cursor);
-                return greedy || !cursor.hasNext() ? ParseResult.ofNamed(argument, text, parsed, null) : null;
+                return greedy || !cursor.hasNext() ? ParseResult.ofNamed(argument, text, parsed, null, attempt) : null;
             } catch (Throwable error) {
-                return ParseResult.ofNamed(argument, text, null, error);
+                return ParseResult.ofNamed(argument, text, null, error, null);
             }
         }
 

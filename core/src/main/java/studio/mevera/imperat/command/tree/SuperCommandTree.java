@@ -20,6 +20,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.TypeUtility;
 
@@ -209,10 +210,13 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     @Override
     public @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input)
             throws CommandException {
-        if (input instanceof NamedArgumentInput named && !named.isRewritten()) {
-            return namedParser.execute(context, named);
+        // A parse that ends up in no result, such as the probe of a greedy argument, belongs to the walk itself.
+        try (var ignored = ParseAttempt.enter(new ParseAttempt(context))) {
+            if (input instanceof NamedArgumentInput named && !named.isRewritten()) {
+                return namedParser.execute(context, named);
+            }
+            return parser.execute(context, input);
         }
-        return parser.execute(context, input);
     }
 
     @Override
