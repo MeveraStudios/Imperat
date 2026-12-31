@@ -8,7 +8,9 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.tree.FlagValueDrain;
 import studio.mevera.imperat.command.tree.FlagValueSpans;
+import studio.mevera.imperat.command.tree.FlagValueSpans.NextToken;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.ParseResult;
 import studio.mevera.imperat.command.tree.ParsedNode;
@@ -85,7 +87,8 @@ public final class TreeSuggester<S extends CommandSource> {
             consumedInput.add(fullInput.get(i));
         }
 
-        List<Candidate<S>> readings = readTypedInput(context, consumedInput);
+        RawInputStream<S> stream = RawInputStream.newStream(context, consumedInput);
+        List<Candidate<S>> readings = readTypedInput(stream);
         if (readings.isEmpty()) {
             List<String> flagValues = suggestUnfinishedFlagValue(context, consumedInput);
             return applyPrefixFilter ? filterByPrefix(flagValues, prefix) : flagValues;
@@ -111,7 +114,7 @@ public final class TreeSuggester<S extends CommandSource> {
             return inlineSuggestions;
         }
 
-        FlagValueTarget<S> flagValueTarget = findFlagValueTarget(context, best.chain());
+        FlagValueTarget<S> flagValueTarget = findFlagValueTarget(context, best.chain(), stream.flagValueSpans());
         List<String> flagValues = flagValueTarget == null
                                           ? Collections.emptyList()
                                           : collectFlagValueSuggestions(context, flagValueTarget.flag());
@@ -144,8 +147,7 @@ public final class TreeSuggester<S extends CommandSource> {
      * {@code 1 2}, or after the place {@code 1} followed by the argument {@code 2}. The token under
      * the cursor decides between them, so completion has to offer what any of them allows.
      */
-    private List<Candidate<S>> readTypedInput(SuggestionContext<S> context, ArgumentInput typedInput) {
-        RawInputStream<S> stream = RawInputStream.newStream(context, typedInput);
+    private List<Candidate<S>> readTypedInput(RawInputStream<S> stream) {
         FlagValueSpans<S> spans = stream.flagValueSpans();
         Candidate<S> declared = findBestCandidate(stream);
         if (!spans.hasAlternatives()) {
@@ -227,14 +229,25 @@ public final class TreeSuggester<S extends CommandSource> {
             }
             ArgumentInput beforeFlag = ArgumentInput.empty();
             beforeFlag.addAll(typedInput.subList(0, flagIndex));
-            List<Candidate<S>> readings = readTypedInput(context, beforeFlag);
-            if (readings.isEmpty() || isClosedForSuggestions(context, readings.getFirst())) {
-                return Collections.emptyList();
+            RawInputStream<S> stream = RawInputStream.newStream(context, beforeFlag);
+            List<Candidate<S>> readings = readTypedInput(stream);
+            if (readings.isEmpty()) {
+                continue;
             }
-            FlagValueTarget<S> target = findFlagValueTarget(context, readings.getFirst().chain());
-            if (target != null) {
-                return target.canEnd() ? Collections.emptyList() : collectFlagValueSuggestions(context, target.flag());
+            Candidate<S> reading = readings.getFirst();
+            Node<S> currentNode = currentNode(reading).getDelegate();
+            FlagArgument<S> flag = resolveFlagInScopes(
+                    context, effectivePathways(currentNode, commandChainFromParsedPath(reading.chain())), typedInput.get(flagIndex)
+            );
+            if (flag == null) {
+                // Not a flag but a value that looks like one, e.g. the coordinate -5.
+                continue;
             }
+            List<String> typedValue = typedInput.subList(flagIndex + 1, typedInput.size());
+            boolean insideValue = !flag.isSwitch()
+                                          && !isClosedForSuggestions(context, reading)
+                                          && stream.flagValueSpans().nextToken(flag, typedValue, currentNode) != NextToken.AFTER_VALUE;
+            return insideValue ? collectFlagValueSuggestions(context, flag) : Collections.emptyList();
         }
         return Collections.emptyList();
     }
@@ -354,12 +367,9 @@ public final class TreeSuggester<S extends CommandSource> {
             String peek = inputStream.next();
             Set<FlagArgument<S>> extracted = extractFlagsForNode(node, peek, commandChain);
             if (!extracted.isEmpty()) {
+                // The typed part may be incomplete, so a flag among the values does not count as a missing value.
                 List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
-                        inputStream,
-                        inputStream.flagValueSpans().tokenCount(
-                                inputStream, extracted, token -> !extractFlagsForNode(node, token, commandChain).isEmpty()
-                        )
-                );
+                        inputStream, extracted, node, token -> false);
                 for (var extractedFlag : extracted) {
                     parseResultMap.put(
                             extractedFlag.getName(),
@@ -521,8 +531,8 @@ public final class TreeSuggester<S extends CommandSource> {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
         try {
-            Object parsed = inputType.parse(
-                    inputStream.getContext(),
+            Object parsed = inputStream.flagValueSpans().parse(
+                    inputType,
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
@@ -555,7 +565,7 @@ public final class TreeSuggester<S extends CommandSource> {
         Cursor<S> probe = rootCursor.snapshot();
 
         try {
-            var result = argument.type().parse(inputStream.getContext(), argument, probe);
+            var result = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
             int consumedTokenCount = probe.position();
             if (!isGreedyArgument(argument)) {
@@ -872,7 +882,8 @@ public final class TreeSuggester<S extends CommandSource> {
      */
     private @Nullable FlagValueTarget<S> findFlagValueTarget(
             SuggestionContext<S> context,
-            List<ParsedNode<S>> chain
+            List<ParsedNode<S>> chain,
+            FlagValueSpans<S> spans
     ) {
         int completionIndex = context.getArgToComplete().index();
         if (completionIndex <= 0 || completionIndex >= context.arguments().size()) {
@@ -897,11 +908,29 @@ public final class TreeSuggester<S extends CommandSource> {
                 return null;
             }
             List<String> typedValue = context.arguments().subList(candidateIndex + 1, completionIndex);
-            if (!FlagValueSpans.canContinue(context, flag, typedValue)) {
-                // Found a flag, but completion has moved past its value span.
-                return null;
+            Node<S> reader = findReader(chain, flag);
+            if (reader == null) {
+                // The token was read as a value, so only the one right after it can still belong to the flag.
+                boolean incomplete = typedValue.size() < FlagValueDrain.requiredTokenCount(List.of(flag));
+                return incomplete ? new FlagValueTarget<>(flag, false) : null;
             }
-            return new FlagValueTarget<>(flag, FlagValueSpans.canEnd(context, flag, typedValue));
+            return switch (spans.nextToken(flag, typedValue, reader)) {
+                case IN_VALUE -> new FlagValueTarget<>(flag, false);
+                case IN_OR_AFTER_VALUE -> new FlagValueTarget<>(flag, true);
+                // Found a flag, but completion has moved past its value span.
+                case AFTER_VALUE -> null;
+            };
+        }
+        return null;
+    }
+
+    /** The node of {@code chain} that read {@code flag}. */
+    private @Nullable Node<S> findReader(List<ParsedNode<S>> chain, FlagArgument<S> flag) {
+        for (int index = chain.size() - 1; index >= 0; index--) {
+            ParseResult<S> result = chain.get(index).getParseResults().get(flag.getName());
+            if (result != null && result.getArgument().isFlag()) {
+                return chain.get(index).getDelegate();
+            }
         }
         return null;
     }

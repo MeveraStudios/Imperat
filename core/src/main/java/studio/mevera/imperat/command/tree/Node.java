@@ -153,13 +153,15 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
     }
 
     private void drainLeadingFlags(RawInputStream<S> inputStream, Map<String, ParseResult<S>> sink) throws CommandException {
+        // Nothing of this node is read yet, so its siblings can still follow the flags.
+        Node<S> position = parent == null ? this : parent;
         while (inputStream.hasNext()) {
             String peek = inputStream.next();
             if (!Patterns.isInputFlag(peek)) {
                 inputStream.backward();
                 return;
             }
-            if (!tryExtractInlineFlag(peek, inputStream, sink)) {
+            if (!tryExtractInlineFlag(peek, inputStream, position, sink)) {
                 // Token looks like a flag but is not registered for this
                 // pathway — hand it back; the main arg may still parse it
                 // (e.g. a literal that starts with `-`).
@@ -196,7 +198,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                             // already in the flag token, no stream drain needed.
                             valueTokens = List.of(inline);
                         } else {
-                            valueTokens = FlagValueDrain.drain(inputStream, extracted, this::isRegisteredFlag);
+                            valueTokens = FlagValueDrain.drain(inputStream, extracted, this, this::isRegisteredFlag);
                         }
                         for (var extractedFlag : extracted) {
                             String key = extractedFlag.getName();
@@ -270,8 +272,8 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
         try {
-            Object parsed = inputType.parse(
-                    inputStream.getContext(),
+            Object parsed = inputStream.flagValueSpans().parse(
+                    inputType,
                     flag,
                     FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
@@ -361,10 +363,13 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         Cursor<S> probe = rootCursor.snapshot();
 
         try {
-            var value = argument.type().parse(inputStream.getContext(), argument, probe);
+            var value = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
 
             int consumedTokenCount = probe.position();
+            if (inputStream.flagValueSpans().isTryingAlternatives()) {
+                rejectFlagsOfOverloads(argument, tokens.subList(0, consumedTokenCount), inputStream.flagValueSpans());
+            }
             if (!greedy) {
                 // Tier 1 / Tier 3: roll inputStream forward by exactly the
                 // tokens the type consumed; unused budget tokens flow back to
@@ -428,7 +433,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             }
             String peek = inputStream.next();
             if (flagSink != null && Patterns.isInputFlag(peek)
-                        && tryExtractInlineFlag(peek, inputStream, flagSink)) {
+                        && tryExtractInlineFlag(peek, inputStream, this, flagSink)) {
                 continue;
             }
             if (!collected.isEmpty()
@@ -495,6 +500,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      * for this node's pathway, consuming a value token from {@code inputStream}
      * if any of the matched flags is a value flag (not a switch).
      *
+     * @param position the last node read before the flag
      * @return {@code true} if at least one registered flag was matched and
      *         bound into {@code flagSink}; {@code false} if the token does not
      *         match any registered flag (caller treats it as ordinary input).
@@ -502,6 +508,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
     private boolean tryExtractInlineFlag(
             String rawFlagInput,
             RawInputStream<S> inputStream,
+            Node<S> position,
             Map<String, ParseResult<S>> flagSink
     ) throws CommandException {
         try {
@@ -514,7 +521,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             if (inline != null) {
                 valueTokens = List.of(inline);
             } else {
-                valueTokens = FlagValueDrain.drain(inputStream, extracted, this::isRegisteredFlag);
+                valueTokens = FlagValueDrain.drain(inputStream, extracted, position, this::isRegisteredFlag);
             }
             for (var extractedFlag : extracted) {
                 String key = extractedFlag.getName();
@@ -607,6 +614,58 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         } catch (CommandException notAFlagHere) {
             return false;
         }
+    }
+
+    /** Whether {@code token} is a flag anywhere in the command, also of another overload or subcommand. */
+    boolean isFlagOfCommand(String token) {
+        if (!Patterns.isInputFlag(token)) {
+            return false;
+        }
+        Node<S> root = this;
+        while (root.parent != null) {
+            root = root.parent;
+        }
+        return root.isRegisteredFlagHereOrBelow(token, true);
+    }
+
+    private boolean isRegisteredFlagHereOrBelow(String token, boolean inSubcommands) {
+        if (isRegisteredFlag(token)) {
+            return true;
+        }
+        for (Node<S> child : children) {
+            if ((inSubcommands || !child.main.isCommand()) && child.isRegisteredFlagHereOrBelow(token, inSubcommands)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Fails if one of {@code tokens} is a flag of any overload of this command. This node may not know
+     * the flag, but another way to read the line may, and must not lose to one that takes it for a value.
+     */
+    private void rejectFlagsOfOverloads(
+            Argument<S> argument, List<String> tokens, FlagValueSpans<S> spans
+    ) throws CommandException {
+        Node<S> command = this;
+        while (command.parent != null && !command.main.isCommand()) {
+            command = command.parent;
+        }
+        for (String token : tokens) {
+            if (spans.isFlagOfCommand(token, this) && command.isRegisteredFlagHereOrBelow(token, false)) {
+                throw new CommandException("The flag '" + token + "' is no value for '" + argument.getName() + "'");
+            }
+        }
+    }
+
+    /** Whether {@code token} names a subcommand that can still follow this node, directly or after other arguments. */
+    boolean leadsToSubcommand(String token) {
+        for (Node<S> child : children) {
+            if (child.main.isCommand() && child.main.asCommand().hasName(token) || child.leadsToSubcommand(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Argument<S> getMainArgument() {

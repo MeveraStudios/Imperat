@@ -2,6 +2,8 @@ package studio.mevera.imperat.command.tree;
 
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
@@ -13,12 +15,12 @@ import studio.mevera.imperat.util.Patterns;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Predicate;
 
 /**
  * Decides how many tokens the value of each flag takes while one line is matched.
@@ -36,8 +38,17 @@ import java.util.function.Predicate;
  * </ol>
  *
  * <p>So, from left to right, each flag takes the most tokens that still leave a match for the rest
- * of the line, including its required arguments. A value never reaches into the next flag, and an
- * inline value ({@code -name=value}) is always the one token.</p>
+ * of the line, including its required arguments. The repeated walks also keep these limits:</p>
+ * <ul>
+ *   <li>A value ends before the next flag, also if only another overload or a subcommand knows it.</li>
+ *   <li>From its second token on, a value ends before the name of a subcommand that can still
+ *       follow, so {@code -tags a b list} runs {@code list}.</li>
+ *   <li>An overload matches only if it declares every flag that was typed for it.</li>
+ *   <li>An inline value ({@code -name=value}) is always the one token.</li>
+ * </ul>
+ *
+ * <p>The repeated walks parse each argument at most once more for the same tokens, however many
+ * walks there are.</p>
  *
  * @since 4.5.0
  */
@@ -50,13 +61,21 @@ public final class FlagValueSpans<S extends CommandSource> {
     /** How many tokens past the typed ones are tried to see whether an undeclared count can grow. */
     private static final int GROWTH_LOOKAHEAD = 2;
 
+    private final CommandContext<S> context;
     private final Map<Site<S>, NavigableSet<Integer>> countsPerSite = new HashMap<>();
+    /** What each argument made of the tokens it was given, so that repeated walks do not parse them again. */
+    private final Map<Argument<S>, Map<List<String>, Parsed>> parsed = new IdentityHashMap<>();
+    private final Map<String, Boolean> flagsOfCommand = new HashMap<>();
     /** The counts to try per flag, keyed by the position of the flag in the line. */
     private final TreeMap<Integer, NavigableSet<Integer>> choices = new TreeMap<>();
     private final Map<Integer, Integer> limits = new HashMap<>();
     private boolean hasAlternatives;
     private boolean tryingAlternatives;
     private int walks;
+
+    FlagValueSpans(@NotNull CommandContext<S> context) {
+        this.context = context;
+    }
 
     /** Whether the walk met a flag whose value may span another number of tokens than declared. */
     public boolean hasAlternatives() {
@@ -66,6 +85,16 @@ public final class FlagValueSpans<S extends CommandSource> {
     /** Lets the flags of the following walks take the largest count they can parse. */
     public void tryAlternatives() {
         tryingAlternatives = true;
+    }
+
+    /** Whether the current walk repeats an earlier one with other token counts. */
+    boolean isTryingAlternatives() {
+        return tryingAlternatives;
+    }
+
+    /** Whether {@code token} is a flag anywhere in the command of {@code node}. */
+    boolean isFlagOfCommand(String token, Node<S> node) {
+        return flagsOfCommand.computeIfAbsent(token, node::isFlagOfCommand);
     }
 
     /**
@@ -95,15 +124,14 @@ public final class FlagValueSpans<S extends CommandSource> {
     /**
      * The number of tokens {@code flags} take in the current walk. {@code stream} has just read
      * their token; its position does not change.
+     *
+     * @param position the last node read before the flags, which tells what can follow them
      */
     public int tokenCount(
-            @NotNull RawInputStream<S> stream,
-            @NotNull Collection<FlagArgument<S>> flags,
-            @NotNull Predicate<String> isRegisteredFlag
+            @NotNull RawInputStream<S> stream, @NotNull Collection<FlagArgument<S>> flags, @NotNull Node<S> position
     ) {
         int declared = FlagValueDrain.requiredTokenCount(flags);
-        CommandContext<S> context = stream.getContext();
-        if (!spansVary(context, flags) || Patterns.inlineFlagValue(stream.current()) != null) {
+        if (!spansVary(flags) || Patterns.inlineFlagValue(stream.current()) != null) {
             return declared;
         }
         hasAlternatives = true;
@@ -112,10 +140,9 @@ public final class FlagValueSpans<S extends CommandSource> {
         }
 
         int flagIndex = stream.getRawIndex();
-        List<String> available = tokensBeforeNextFlag(stream, isRegisteredFlag);
         NavigableSet<Integer> counts = countsPerSite.computeIfAbsent(
-                new Site<>(flagIndex, flags.stream().map(FlagArgument::flagData).toList(), available.size()),
-                site -> parsableCounts(context, flags, available)
+                new Site<>(flagIndex, flags.stream().map(FlagArgument::flagData).toList(), position),
+                site -> parsableCounts(flags, availableTokens(stream, position))
         );
         if (counts.isEmpty()) {
             return declared;
@@ -125,53 +152,64 @@ public final class FlagValueSpans<S extends CommandSource> {
         return count == null ? declared : count;
     }
 
-    /** Whether the value of {@code flag} can be complete within the {@code typed} tokens. */
-    public static <S extends CommandSource> boolean canEnd(
-            @NotNull CommandContext<S> context, @NotNull FlagArgument<S> flag, @NotNull List<String> typed
-    ) {
-        List<FlagArgument<S>> flags = List.of(flag);
-        return spansVary(context, flags)
-                       ? !parsableCounts(context, flags, typed).isEmpty()
-                       : typed.size() >= FlagValueDrain.requiredTokenCount(flags);
+    /**
+     * Lets {@code argument} read its value off the start of {@code cursor}. Once alternatives are
+     * tried, an argument that is given the same tokens again gets the same result without parsing.
+     */
+    public Object parse(
+            @NotNull ArgumentType<S, ?> type, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor
+    ) throws Throwable {
+        if (!tryingAlternatives) {
+            return type.parse(context, argument, cursor);
+        }
+        List<String> tokens = new ArrayList<>(cursor.size());
+        for (int offset = 0; offset < cursor.size(); offset++) {
+            tokens.add(cursor.peekAt(offset));
+        }
+        Parsed result = parseOnce(type, argument, tokens);
+        cursor.commitFromPosition(result.position());
+        if (result.error() != null) {
+            throw result.error();
+        }
+        return result.value();
     }
 
-    /** Whether the token that follows the {@code typed} ones can still belong to the value of {@code flag}. */
-    public static <S extends CommandSource> boolean canContinue(
-            @NotNull CommandContext<S> context, @NotNull FlagArgument<S> flag, @NotNull List<String> typed
-    ) {
+    /**
+     * Where the token after the {@code typed} ones can belong, which follow the token of {@code flag}.
+     *
+     * @param position the node that read the flag, which tells what can follow it
+     */
+    public @NotNull NextToken nextToken(@NotNull FlagArgument<S> flag, @NotNull List<String> typed, @NotNull Node<S> position) {
         List<FlagArgument<S>> flags = List.of(flag);
-        if (typed.size() < FlagValueDrain.requiredTokenCount(flags)) {
-            return true;
+        boolean incomplete = typed.size() < FlagValueDrain.requiredTokenCount(flags);
+        if (!spansVary(flags)) {
+            return incomplete ? NextToken.IN_VALUE : NextToken.AFTER_VALUE;
         }
-        if (!spansVary(context, flags)) {
-            return false;
-        }
-        ArgumentType<S, ?> type = flag.flagData().inputType();
-        if (type.isGreedy(flag)) {
-            return true;
+        if (!incomplete && valueLimit(typed, position) < typed.size()) {
+            return NextToken.AFTER_VALUE;
         }
 
         // The next token is unknown, so the last typed one stands in for it: "1" can grow into
         // the position "1 1", while "home" cannot grow into "home home".
-        boolean undeclared = type.hasVariableTokenCount(flag, context.imperatConfig());
-        int longest = undeclared
+        ArgumentType<S, ?> type = flag.flagData().inputType();
+        int longest = type.hasVariableTokenCount(flag, context.imperatConfig())
                               ? typed.size() + GROWTH_LOOKAHEAD
                               : type.getTokenCounts(flag, context.imperatConfig()).last();
         List<String> sample = new ArrayList<>(typed);
-        while (sample.size() < longest) {
+        while (!incomplete && sample.size() < longest) {
             sample.add(typed.getLast());
-            if (parse(context, flag, sample).used() > typed.size()) {
-                return true;
-            }
+            incomplete = parseOnce(type, flag, List.copyOf(sample)).tokensUsed() > typed.size();
         }
-        if (canEnd(context, flag, typed)) {
-            return false;
+
+        boolean canEnd = !parsableCounts(flags, typed).isEmpty();
+        if (incomplete) {
+            return canEnd ? NextToken.IN_OR_AFTER_VALUE : NextToken.IN_VALUE;
         }
-        // Not a value yet: it lacks tokens, unless the type gave up on one of the typed ones.
-        return undeclared ? parse(context, flag, sample).readPast(typed.size()) : longest > typed.size();
+        // Without a value so far, a longer one may still come: "world" can start "world 1 2 3".
+        return canEnd || longest <= typed.size() ? NextToken.AFTER_VALUE : NextToken.IN_OR_AFTER_VALUE;
     }
 
-    private static <S extends CommandSource> boolean spansVary(CommandContext<S> context, Collection<FlagArgument<S>> flags) {
+    private boolean spansVary(Collection<FlagArgument<S>> flags) {
         for (FlagArgument<S> flag : flags) {
             ArgumentType<S, ?> type = flag.flagData().inputType();
             if (type != null && (type.hasVariableTokenCount(flag, context.imperatConfig())
@@ -186,9 +224,7 @@ public final class FlagValueSpans<S extends CommandSource> {
      * Every number of leading {@code tokens} that is exactly one value for {@code flags}. Combined
      * flags ({@code -ab}) share their tokens, so all of them have to accept these.
      */
-    private static <S extends CommandSource> NavigableSet<Integer> parsableCounts(
-            CommandContext<S> context, Collection<FlagArgument<S>> flags, List<String> tokens
-    ) {
+    private NavigableSet<Integer> parsableCounts(Collection<FlagArgument<S>> flags, List<String> tokens) {
         boolean undeclared = false;
         NavigableSet<Integer> declared = new TreeSet<>();
         for (FlagArgument<S> flag : flags) {
@@ -202,7 +238,7 @@ public final class FlagValueSpans<S extends CommandSource> {
         NavigableSet<Integer> parsable = new TreeSet<>();
         int count = undeclared ? tokens.size() : Math.min(tokens.size(), declared.last());
         while (count > 0) {
-            int used = tokensUsed(context, flags, tokens.subList(0, count));
+            int used = tokensUsed(flags, List.copyOf(tokens.subList(0, count)));
             if (used == count && (undeclared || declared.contains(count))) {
                 parsable.add(count);
             }
@@ -213,15 +249,13 @@ public final class FlagValueSpans<S extends CommandSource> {
     }
 
     /** How many of {@code tokens} the flags read as their value, 0 if one of them rejects it. */
-    private static <S extends CommandSource> int tokensUsed(
-            CommandContext<S> context, Collection<FlagArgument<S>> flags, List<String> tokens
-    ) {
+    private int tokensUsed(Collection<FlagArgument<S>> flags, List<String> tokens) {
         int used = 0;
         for (FlagArgument<S> flag : flags) {
             if (flag.isSwitch()) {
                 continue;
             }
-            int usedByFlag = parse(context, flag, tokens).used();
+            int usedByFlag = parseOnce(flag.flagData().inputType(), flag, tokens).tokensUsed();
             if (usedByFlag == 0) {
                 return 0;
             }
@@ -230,45 +264,59 @@ public final class FlagValueSpans<S extends CommandSource> {
         return used;
     }
 
-    private static <S extends CommandSource> Attempt parse(CommandContext<S> context, FlagArgument<S> flag, List<String> tokens) {
-        Cursor<S> cursor = FlagValueDrain.cursor(context, tokens);
-        try {
-            flag.flagData().inputType().parse(context, flag, cursor);
-            return new Attempt(true, cursor.position());
-        } catch (Throwable rejected) {
-            return new Attempt(false, cursor.position());
+    private Parsed parseOnce(ArgumentType<S, ?> type, Argument<S> argument, List<String> tokens) {
+        Map<List<String>, Parsed> results = parsed.computeIfAbsent(argument, key -> new HashMap<>());
+        Parsed result = results.get(tokens);
+        if (result == null) {
+            Cursor<S> cursor = Cursor.of(context, tokens);
+            try {
+                Object value = type.parse(context, argument, cursor);
+                result = new Parsed(value, null, cursor.position());
+            } catch (Throwable rejected) {
+                result = new Parsed(null, rejected, cursor.position());
+            }
+            results.put(tokens, result);
         }
+        return result;
     }
 
-    private static <S extends CommandSource> List<String> tokensBeforeNextFlag(
-            RawInputStream<S> stream, Predicate<String> isRegisteredFlag
-    ) {
+    /** The tokens after the current one of {@code stream} that a flag value may take. */
+    private List<String> availableTokens(RawInputStream<S> stream, Node<S> position) {
         RawInputStream<S> lookahead = stream.copy();
         List<String> tokens = new ArrayList<>();
         while (lookahead.hasNext()) {
-            String token = lookahead.next();
-            if (isRegisteredFlag.test(token)) {
-                break;
-            }
-            tokens.add(token);
+            tokens.add(lookahead.next());
         }
-        return tokens;
+        return tokens.subList(0, valueLimit(tokens, position));
+    }
+
+    /** How many of {@code tokens} a flag value may take before something else starts. */
+    private int valueLimit(List<String> tokens, Node<S> position) {
+        for (int index = 0; index < tokens.size(); index++) {
+            String token = tokens.get(index);
+            if (isFlagOfCommand(token, position) || index > 0 && position.leadsToSubcommand(token)) {
+                return index;
+            }
+        }
+        return tokens.size();
+    }
+
+    /** Where the token under the cursor can belong, seen from the flag before it. */
+    public enum NextToken {
+        IN_VALUE,
+        IN_OR_AFTER_VALUE,
+        AFTER_VALUE
     }
 
     /** One place in the line where one scope sees flags; other scopes may read the same token differently. */
-    private record Site<S extends CommandSource>(int flagIndex, List<FlagData<S>> flags, int availableTokens) {
+    private record Site<S extends CommandSource>(int flagIndex, List<FlagData<S>> flags, Node<S> position) {
 
     }
 
-    private record Attempt(boolean accepted, int position) {
+    private record Parsed(@Nullable Object value, @Nullable Throwable error, int position) {
 
-        int used() {
-            return accepted ? position : 0;
-        }
-
-        /** Types that work on a snapshot leave the cursor at 0, which says nothing about how far they read. */
-        boolean readPast(int tokens) {
-            return position == 0 || position > tokens;
+        int tokensUsed() {
+            return error == null ? position : 0;
         }
     }
 }

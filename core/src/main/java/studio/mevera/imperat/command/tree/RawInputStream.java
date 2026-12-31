@@ -17,7 +17,7 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
     private int rawIndex = -1;
 
     private RawInputStream(CommandContext<S> context, ArgumentInput immutableInput) {
-        this(context, immutableInput, new FlagValueSpans<>(), -1);
+        this(context, immutableInput, new FlagValueSpans<>(context), -1);
     }
 
 

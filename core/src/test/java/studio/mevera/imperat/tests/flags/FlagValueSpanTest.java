@@ -22,6 +22,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.Either;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.arguments.type.GreedyArgumentType;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.ExecutionResult;
@@ -106,6 +107,76 @@ class FlagValueSpanTest {
         }
     }
 
+    /** One token like {@code world;1;2}, but declared greedy like the Bukkit location type. */
+    record Spot(String raw) {
+
+        @Override
+        public String toString() {
+            return "@" + raw;
+        }
+    }
+
+    private static final class SpotType extends GreedyArgumentType<TestCommandSource, Spot> {
+
+        SpotType() {
+            super(Spot.class);
+        }
+
+        @Override
+        public Spot parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) {
+            if (!input.matches("\\w+;-?\\d+;-?\\d+")) {
+                throw new IllegalArgumentException("not a spot: " + input);
+            }
+            return new Spot(input);
+        }
+    }
+
+    /** Looks at the token before reading it, so a rejected value leaves the cursor where it was. */
+    record Color(String raw) {
+
+        @Override
+        public String toString() {
+            return raw;
+        }
+    }
+
+    private static final class ColorType extends ArgumentType<TestCommandSource, Color> {
+
+        @Override
+        public Color parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) {
+            if (!"red".equals(cursor.peek())) {
+                throw new IllegalArgumentException("not a color: " + cursor.peek());
+            }
+            return new Color(cursor.next());
+        }
+    }
+
+    /** Stands for a type whose parsing is expensive, such as a player lookup. */
+    record Account(String name) {
+
+        @Override
+        public String toString() {
+            return name;
+        }
+    }
+
+    private final class AccountType extends SimpleArgumentType<TestCommandSource, Account> {
+
+        @Override
+        public Account parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) {
+            accountLookups++;
+            if (input.equals("nobody")) {
+                throw new IllegalArgumentException("no such account");
+            }
+            return new Account(input);
+        }
+    }
+
+    private int accountLookups;
+
     private static String show(Either<?, ?> value) {
         return value == null ? null : String.valueOf(value.getPrimary().<Object>map(it -> it).orElseGet(() -> value.getFallback().orElseThrow()));
     }
@@ -179,7 +250,7 @@ class FlagValueSpanTest {
                 TestCommandSource source,
                 @Named("target") @Suggest("bob") String target,
                 @Flag("tags") @Suggest({"red", "blue"}) List<String> tags,
-                @Flag("ids") List<Integer> ids,
+                @Flag("ids") @Suggest({"10", "20"}) List<Integer> ids,
                 @Switch("silent") boolean silent
         ) {
             handled.add("target=" + target + " tags=" + tags + " ids=" + ids + " silent=" + silent);
@@ -246,6 +317,122 @@ class FlagValueSpanTest {
         }
     }
 
+    @RootCommand("cfg")
+    public final class SubcommandFlags {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Flag("tags") @Suggest("red") List<String> tags,
+                @Flag("at") Either<Coord, String> at,
+                @Switch("dry") boolean dry
+        ) {
+            handled.add("tags=" + tags + " at=" + show(at) + " dry=" + dry);
+        }
+
+        @SubCommand("set")
+        public void set(
+                TestCommandSource source,
+                @Named("name") @Suggest("home") String name,
+                @Flag("exact") @Suggest("~") Exact exact,
+                @Flag("ids") @Suggest("7") List<Integer> ids,
+                @Flag("words") List<String> words,
+                @Switch("force") boolean force
+        ) {
+            handled.add("set name=" + name + " exact=" + exact + " ids=" + ids + " words=" + words + " force=" + force);
+        }
+
+        /** Has a flag with the same name as one of the outer command. */
+        @SubCommand("add")
+        public void add(
+                TestCommandSource source, @Named("name") @Suggest("lamp") String name, @Flag("tags") @Suggest("blue") List<String> tags
+        ) {
+            handled.add("add name=" + name + " tags=" + tags);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source) {
+            handled.add("list");
+        }
+    }
+
+    @RootCommand("mk")
+    public final class OverloadsWithTheirOwnFlags {
+
+        @Execute
+        public void named(TestCommandSource source, @Named("name") String name, @Flag("tags") List<String> tags) {
+            handled.add("name=" + name + " tags=" + tags);
+        }
+
+        @Execute
+        public void inWorld(
+                TestCommandSource source,
+                @Named("name") String name,
+                @Named("world") @Suggest("nether") String world,
+                @Flag("tags") List<String> tags,
+                @Flag("exact") Exact exact,
+                @Switch("fast") boolean fast
+        ) {
+            handled.add("name=" + name + " world=" + world + " tags=" + tags + " exact=" + exact + " fast=" + fast);
+        }
+    }
+
+    @RootCommand("over")
+    public final class OverloadsWithOneFlagOfTwoTypes {
+
+        @Execute
+        public void a(TestCommandSource source, @Named("name") String name, @Flag("at") Either<Coord, String> at) {
+            handled.add("name=" + name + " at=" + show(at));
+        }
+
+        @Execute
+        public void b(TestCommandSource source, @Named("name") String name, @Named("world") String world, @Flag("at") Exact at) {
+            handled.add("name=" + name + " world=" + world + " at=" + at);
+        }
+    }
+
+    @RootCommand("kit")
+    public final class SubcommandBesidesAnArgument {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("target") String target, @Flag("tags") List<String> tags) {
+            handled.add("target=" + target + " tags=" + tags);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source) {
+            handled.add("list");
+        }
+    }
+
+    @RootCommand("ride")
+    public final class TwoRequired {
+
+        @Execute
+        public void run(
+                TestCommandSource source, @Named("from") String from, @Named("to") String to, @Flag("at") Either<Coord, String> at
+        ) {
+            handled.add("from=" + from + " to=" + to + " at=" + show(at));
+        }
+    }
+
+    @RootCommand("tp")
+    public final class OptionalAfterTheFlag {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("account") Account account,
+                @Named("mode") @Optional String mode,
+                @Flag("spot") @Suggest("world;0;0") Spot spot,
+                @Flag("color") @Suggest("red") Color color,
+                @Flag("ids") @Suggest("7") List<Integer> ids,
+                @Flag("nums") List<Integer> nums
+        ) {
+            handled.add("account=" + account + " mode=" + mode + " spot=" + spot + " color=" + color + " ids=" + ids + " nums=" + nums);
+        }
+    }
+
     private TestImperat imperat;
     private final TestCommandSource source = new TestCommandSource(System.out) {
         @Override
@@ -259,9 +446,14 @@ class FlagValueSpanTest {
                           .argType(Coord.class, new CoordType())
                           .argType(Block.class, new BlockType())
                           .argType(Exact.class, new ExactType())
+                          .argType(Spot.class, new SpotType())
+                          .argType(Color.class, new ColorType())
+                          .argType(Account.class, new AccountType())
                           .build();
         for (Object command : List.of(new RequiredTarget(), new OptionalTarget(), new NoPositional(), new UndeclaredCount(),
-                new GreedyValue(), new GreedyMessage(), new LimitedMessage(), new Overloads(), new Wrapped())) {
+                new GreedyValue(), new GreedyMessage(), new LimitedMessage(), new Overloads(), new Wrapped(), new SubcommandFlags(),
+                new OverloadsWithTheirOwnFlags(), new OverloadsWithOneFlagOfTwoTypes(), new SubcommandBesidesAnArgument(), new TwoRequired(),
+                new OptionalAfterTheFlag())) {
             imperat.registerCommand(command);
         }
     }
@@ -352,6 +544,40 @@ class FlagValueSpanTest {
         assertHandled(line, expected);
     }
 
+    /** A value of the outer command ends where a subcommand, or one of the flags below it, starts. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "cfg -tags a set home -ids 1 2           | set name=home exact=null ids=[1, 2] words=null force=false",
+            "cfg -tags a set home -exact 1 2 3       | set name=home exact=<1 2 3> ids=null words=null force=false",
+            "cfg -tags a b set home                  | set name=home exact=null ids=null words=null force=false",
+            "cfg -tags a b set home -ids 1 2 -force  | set name=home exact=null ids=[1, 2] words=null force=true",
+            "cfg -tags a b set -ids 1 2 home         | set name=home exact=null ids=[1, 2] words=null force=false",
+            "cfg -at 1 2 set home -exact 1 2 3       | set name=home exact=<1 2 3> ids=null words=null force=false",
+            "cfg -dry -tags a b list                 | list",
+            "cfg -tags a b add lamp -tags c d        | add name=lamp tags=[c, d]",
+            "cfg -tags a b -dry                      | tags=[a, b] at=null dry=true",
+            // The first token always belongs to the flag, and past the subcommand its name is an ordinary word.
+            "cfg -tags set b                         | tags=[set, b] at=null dry=false",
+            "cfg set home -words a set list          | set name=home exact=null ids=null words=[a, set, list] force=false",
+            "kit bob -tags a list                    | target=bob tags=[a, list]",
+            "kit -tags a b list                      | target=list tags=[a, b]"
+    })
+    void aValueLeavesTheSubcommandAndItsFlags(String line, String expected) {
+        assertHandled(line, expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "mk spawn -tags a b nether -fast        | name=spawn world=nether tags=[a, b] exact=null fast=true",
+            "mk spawn -tags a nether -exact 1 2 3   | name=spawn world=nether tags=[a] exact=<1 2 3> fast=false",
+            "mk -tags a b spawn nether -fast        | name=spawn world=nether tags=[a, b] exact=null fast=true",
+            "mk spawn nether -exact 1 2 3 -tags a b | name=spawn world=nether tags=[a, b] exact=<1 2 3> fast=false",
+            "mk spawn -tags a b nether              | name=spawn tags=[a, b, nether]"
+    })
+    void anOverloadHasToKnowEveryTypedFlag(String line, String expected) {
+        assertHandled(line, expected);
+    }
+
     /** These lines matched before flag values could span a varying number of tokens. */
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '\'', value = {
@@ -374,7 +600,20 @@ class FlagValueSpanTest {
             "home list                      | list",
             "wrap -maybe home               | maybe=home later=null words=null",
             "wrap -later 1 2                | maybe=null later=(1 2) words=null",
-            "wrap -words a                  | maybe=null later=null words=[a]"
+            "wrap -words a                  | maybe=null later=null words=[a]",
+            "cfg -tags a set home           | set name=home exact=null ids=null words=null force=false",
+            "cfg -tags a set home -ids 1    | set name=home exact=null ids=[1] words=null force=false",
+            "cfg -tags a set -ids 3         | set name=null exact=null ids=[3] words=null force=false",
+            "cfg -tags a set -force         | set name=null exact=null ids=null words=null force=true",
+            "cfg -tags a list               | list",
+            "kit -tags a list               | target=list tags=[a]",
+            "mk spawn -tags a nether -fast  | name=spawn world=nether tags=[a] exact=null fast=true",
+            "mk spawn -tags a b             | name=spawn world=b tags=[a] exact=null fast=false",
+            // A flag that is repeated after another argument is ignored.
+            "ride spawn -at 1 2 -at         | from=spawn to=2 at=1",
+            "ride spawn -at 1 2 -at home    | from=spawn to=2 at=1",
+            // A flag that only the subcommand knows is an ordinary word.
+            "cfg -at -exact -tags a         | tags=[a] at=-exact dry=false"
     })
     void aLineThatMatchesWithTheDeclaredCountsKeepsItsMeaning(String line, String expected) {
         assertHandled(line, expected);
@@ -383,7 +622,13 @@ class FlagValueSpanTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "ef bob -at home extra", "ef bob -at 1 2 3", "ef -at 1 2 bob extra", "ef bob -at=1 2", "home -block 1 2", "home -block=1 2 3 4",
-            "area spawn -block 1 2 3 4", "area spawn -exact 1 2 3 4", "area spawn -exact 1 2 x", "tag bob -ids 1 2 x", "wrap -words a b"
+            "area spawn -block 1 2 3 4", "area spawn -exact 1 2 3 4", "area spawn -exact 1 2 x", "tag bob -ids 1 2 x", "wrap -words a b",
+            // The subcommand needs its name, does not know the flag, or gets too much; the outer command must not run instead.
+            "cfg -tags a set", "cfg -tags a b set", "cfg -tags a set home extra", "cfg -tags a b set home -dry", "cfg set home -words a -dry",
+            // Only the overload with a world knows the flag, and only the one without a world has the type.
+            "mk spawn -exact 1 2 3", "over -at 1 2 3 spawn",
+            // A value of several tokens is no reason to ignore a repeated flag, or to take a flag for a value.
+            "ride spawn -at 1 2 nether -at 3 4", "ride spawn -at 1 2 nether -at", "warp spawn -at 1 2 nether -at 3 4", "cfg -at -exact -tags a b"
     })
     void tokensTheTypeCannotUseAreStillRejected(String line) {
         assertThat(run(line).getError()).isInstanceOf(InvalidSyntaxException.class);
@@ -430,7 +675,30 @@ class FlagValueSpanTest {
             "ef bob -at=1          | -to -silent",
             "tag -tags             | red blue",
             "tag -tags a           | bob -ids -silent red blue",
-            "tag bob -tags a b     | -ids -silent red blue"
+            "tag bob -tags a b     | -ids -silent red blue",
+            "tag bob -ids 1        | -tags -silent 10 20",
+            // Past a word that is no number, the value has ended.
+            "tag -ids 1 bob        | -tags -silent",
+            "tag -ids 1 2 bob      | -tags -silent",
+            "tp bob -ids 1 5m      | -spot -color -nums",
+            // A greedy type may still read a single token.
+            "tp bob -spot world;1;2      | -color -ids -nums",
+            "tp bob -spot world;1;2 fast | -color -ids -nums",
+            // Nothing tells whether this value is wrong or unfinished.
+            "tp bob -color 12      | -spot -ids -nums red",
+            "tag bob -ids x        | -tags -silent 10 20",
+            // The subcommand is read, not swallowed.
+            "cfg -tags a set home -exact 1   | ~",
+            "cfg -tags a b set home -exact 1 | ~",
+            "cfg -tags a set home  | -exact -ids -words -force",
+            "cfg -tags a b set     | home -exact -ids -words -force",
+            // Here -exact is the value of -at, not a flag.
+            "cfg -at -exact set    | home -exact -ids -words -force",
+            "cfg -at -exact set home         | -exact -ids -words -force",
+            "cfg -tags a add       | lamp",
+            "cfg -tags a b add     | lamp",
+            "cfg -tags a add lamp -tags c    | blue",
+            "mk spawn -tags a b -fast        | -exact nether"
     })
     void completionOffersEveryWayToContinue(String line, String expected) {
         assertThat(complete(line + " ")).containsExactly(expected.split(" "));
@@ -454,6 +722,18 @@ class FlagValueSpanTest {
         assertThat(complete("area -place 1 2 ")).contains("~");
         assertThat(complete("area -place 1 2 3 ")).contains("spawn").doesNotContain("~");
         assertThat(complete("area -place market ")).contains("spawn").doesNotContain("~");
+    }
+
+    @Test
+    void repeatedWalksDoNotParseTheOtherArgumentsAgain() {
+        String numbers = " 1 2 3 4 5 6 7 8 9 10 11 12";
+
+        assertThat(run("tp nobody -ids" + numbers + " -nums" + numbers).hasFailed()).isTrue();
+        assertThat(accountLookups).isLessThanOrEqualTo(2);
+
+        accountLookups = 0;
+        complete("tp bob -ids" + numbers + " -nums" + numbers + " ");
+        assertThat(accountLookups).isLessThanOrEqualTo(2);
     }
 
     /** With only a subcommand after the flag, an unfinished value leaves no other way to read the line. */

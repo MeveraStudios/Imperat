@@ -211,7 +211,9 @@ public abstract class ArgumentType<S extends CommandSource, T>
     /**
      * Whether only parsing tells how many tokens a value of this type spans, so that
      * {@link #getTokenCounts} does not name every count. A flag value of such a type is then
-     * parsed with different numbers of tokens to find the one that fits the command line.
+     * parsed with different numbers of tokens to find the one that fits the command line. Tab
+     * completion also parses the typed tokens followed by copies of the last one, to see whether
+     * the value can go on.
      *
      * <p>By default this holds for greedy types, and for types that leave
      * {@link #getNumberOfParametersToConsume} at 1 and may read more from the {@link Cursor}

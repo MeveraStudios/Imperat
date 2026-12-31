@@ -69,15 +69,23 @@ public final class FlagValueDrain {
      * Pulls the value of {@code flags} off {@code stream}, which has just read their token, taking
      * as many tokens as {@link FlagValueSpans} grants them in the current walk.
      *
+     * @param position         the last node read before the flags
+     * @param isRegisteredFlag tells which tokens cannot be a value; a repeated walk rejects every flag of the command
      * @return the tokens, or an empty list if the value is missing
      * @since 4.5.0
      */
     public static <S extends CommandSource> @NotNull List<String> drain(
             @NotNull RawInputStream<S> stream,
             @NotNull Collection<FlagArgument<S>> flags,
+            @NotNull Node<S> position,
             @NotNull Predicate<String> isRegisteredFlag
     ) {
-        return drain(stream, stream.flagValueSpans().tokenCount(stream, flags, isRegisteredFlag), isRegisteredFlag);
+        FlagValueSpans<S> spans = stream.flagValueSpans();
+        return drain(
+                stream,
+                spans.tokenCount(stream, flags, position),
+                token -> isRegisteredFlag.test(token) || spans.isTryingAlternatives() && spans.isFlagOfCommand(token, position)
+        );
     }
 
     /**
