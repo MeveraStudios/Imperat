@@ -1,0 +1,350 @@
+package studio.mevera.imperat;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.minestom.server.MinecraftServer;
+import net.minestom.server.ServerProcess;
+import net.minestom.server.command.CommandSender;
+import net.minestom.server.command.ConsoleSender;
+import net.minestom.server.entity.Player;
+import net.minestom.server.network.packet.server.SendablePacket;
+import net.minestom.server.network.packet.server.play.DeclareCommandsPacket;
+import net.minestom.server.network.player.GameProfile;
+import net.minestom.server.network.player.PlayerConnection;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import studio.mevera.imperat.annotations.types.Default;
+import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.Flag;
+import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.Permission;
+import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.annotations.types.Shortcut;
+import studio.mevera.imperat.annotations.types.SubCommand;
+import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.Switch;
+
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Registers, runs and completes commands through Minestom's own command manager, which does not need an open port.
+ * The types a parameter can have are covered by {@link NativeArgumentTypesTest}.
+ */
+final class MinestomImperatTest {
+
+    private final HomeCommand command = new HomeCommand();
+    private final List<Component> toConsole = new ArrayList<>();
+    private final ConsoleSender console = new RecordingConsole(toConsole);
+    private MinestomImperat<MinestomCommandSource> imperat;
+
+    @BeforeAll
+    static void initServer() {
+        MinecraftServer.init();
+    }
+
+    @BeforeEach
+    void startImperat() {
+        imperat = MinestomImperat.builder(MinecraftServer.process())
+                          .permissionChecker((source, permission) ->
+                                  permission == null || source.isConsole() || ((TestPlayer) source.origin()).permissions.contains(permission))
+                          .build();
+        imperat.registerCommand(command);
+    }
+
+    @AfterEach
+    void unregisterCommands() {
+        imperat.unregisterAllCommands();
+    }
+
+    // ---------------------------------------------------------------- registering
+
+    @Test
+    void registersTheCommandWithItsAliasesAndShortcuts() {
+        var commands = MinecraftServer.getCommandManager();
+
+        assertThat(commands.getCommand("home")).isInstanceOf(InternalMinestomCommand.class).isSameAs(commands.getCommand("h"));
+        assertThat(commands.getCommand("homes")).isInstanceOf(InternalMinestomCommand.class);
+    }
+
+    @Test
+    void registeringTheSameCommandAgainReplacesIt() {
+        var before = MinecraftServer.getCommandManager().getCommand("home");
+
+        imperat.registerSimpleCommand(imperat.getCommand("home"));
+
+        assertThat(MinecraftServer.getCommandManager().getCommand("home")).isNotNull().isNotSameAs(before);
+    }
+
+    @Test
+    void unregisteringRemovesEveryNameOfTheCommandOnly() {
+        imperat.registerCommand(new OtherCommand());
+
+        imperat.unregisterCommand("h");
+        assertThat(registeredOf("home", "h", "homes", "other")).containsExactly("other");
+
+        imperat.unregisterAllCommands();
+        assertThat(registeredOf("home", "h", "homes", "other")).isEmpty();
+    }
+
+    private static List<String> registeredOf(String... names) {
+        return Arrays.stream(names).filter(MinecraftServer.getCommandManager()::commandExists).toList();
+    }
+
+    // ---------------------------------------------------------------- executing
+
+    @Test
+    void runsASubcommandWithItsOptionalArgumentAndFlags() {
+        execute(console, "home set base");
+        assertThat(command.calls).containsExactly(Arrays.asList(console, "base", null, false, 3));
+
+        command.calls.clear();
+        execute(console, "h set base cosy -silent -limit 5");
+        assertThat(command.calls).containsExactly(List.of(console, "base", "cosy", true, 5));
+        assertThat(toConsole).isEmpty();
+    }
+
+    @Test
+    void aCommandRunsWithoutArguments() {
+        execute(console, "home");
+
+        assertThat(command.calls).containsExactly(List.of("home"));
+    }
+
+    @Test
+    void aShortcutRunsItsSubcommand() {
+        execute(console, "homes");
+
+        assertThat(toConsole).containsExactly(Component.text("No homes yet"));
+    }
+
+    @Test
+    void withoutThePermissionMinestomHidesTheCommand() {
+        TestPlayer guest = new TestPlayer("Guest");
+
+        execute(guest, "home");
+        execute(guest, "home set base");
+        execute(guest, "home clear");
+
+        assertThat(command.calls).isEmpty();
+        assertThat(treeOf(guest).nodes()).as("only the root").hasSize(1);
+    }
+
+    @Test
+    void aSubcommandNeedsItsOwnPermissionToo() {
+        execute(new TestPlayer("Ann", "home.use"), "home clear");
+        assertThat(command.calls).isEmpty();
+
+        execute(new TestPlayer("Admin", "home.use", "home.clear"), "home clear");
+        assertThat(command.calls).containsExactly(List.of("clear"));
+    }
+
+    @Test
+    void byDefaultOnlyTheConsoleHasPermissions() {
+        imperat.unregisterAllCommands();
+        imperat = MinestomImperat.builder(MinecraftServer.process()).build();
+        imperat.registerCommand(command);
+
+        execute(new TestPlayer("Ann", "home.use"), "home");
+        assertThat(command.calls).isEmpty();
+
+        execute(console, "home");
+        assertThat(command.calls).hasSize(1);
+    }
+
+    @Test
+    void missingAndWrongInputIsReportedToTheSender() {
+        execute(console, "home set");
+        assertThat(toConsole).isNotEmpty().allSatisfy(message -> assertThat(message.color()).isEqualTo(NamedTextColor.RED));
+
+        toConsole.clear();
+        execute(console, "home set base cosy -limit many");
+        assertThat(toConsole).singleElement().satisfies(message -> assertThat(textOf(message)).contains("many"));
+        assertThat(command.calls).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- senders
+
+    @Test
+    void aCommandForPlayersGetsThePlayer() {
+        imperat.registerCommand(new OtherCommand());
+        TestPlayer ann = new TestPlayer("Ann");
+
+        execute(ann, "other player");
+        assertThat(ann.messages).containsExactly(Component.text("Ann"));
+    }
+
+    @Test
+    void aCommandForTheConsoleGetsTheConsole() {
+        imperat.registerCommand(new OtherCommand());
+
+        execute(console, "other console");
+        assertThat(toConsole).containsExactly(Component.text("console"));
+    }
+
+    // ---------------------------------------------------------------- the platform
+
+    @Test
+    void wrapsTheSendersOfThePlatform() {
+        TestPlayer ann = new TestPlayer("Ann");
+
+        MinestomCommandSource player = imperat.wrapSender(ann);
+        assertThat(player.name()).isEqualTo("Ann");
+        assertThat(player.uuid()).isEqualTo(ann.getUuid());
+        assertThat(player.origin()).isSameAs(ann);
+        assertThat(player.asPlayer()).isSameAs(ann);
+        assertThat(player.isConsole()).isFalse();
+
+        MinestomCommandSource dummy = imperat.createDummySender();
+        assertThat(dummy.origin()).isSameAs(MinecraftServer.getCommandManager().getConsoleSender());
+        assertThat(dummy.isConsole()).isTrue();
+
+        assertThatThrownBy(() -> imperat.wrapSender("Ann")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void repliesInTheColorOfTheirKind() {
+        MinestomCommandSource source = imperat.wrapSender(console);
+
+        source.reply("fine");
+        source.reply(Component.text("component"));
+        source.warn("careful");
+        source.error("no");
+
+        assertThat(toConsole).containsExactly(
+                Component.text("fine"), Component.text("component"),
+                Component.text("careful", NamedTextColor.YELLOW), Component.text("no", NamedTextColor.RED));
+    }
+
+    @Test
+    void shuttingDownStopsTheServer() {
+        List<String> called = new ArrayList<>();
+        ServerProcess process = (ServerProcess) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ServerProcess.class}, (proxy, method, arguments) -> {
+                    called.add(method.getName());
+                    return null;
+                });
+
+        MinestomImperat.builder(process).build().shutdownPlatform();
+
+        assertThat(called).containsExactly("stop");
+    }
+
+    private static void execute(CommandSender sender, String input) {
+        MinecraftServer.getCommandManager().execute(sender, input);
+    }
+
+    /** What Minestom sends to a player who joins. */
+    private static DeclareCommandsPacket treeOf(Player player) {
+        return MinecraftServer.getCommandManager().createDeclareCommandsPacket(player);
+    }
+
+    private static String textOf(Component message) {
+        return ((TextComponent) message).content();
+    }
+
+    private static final class RecordingConsole extends ConsoleSender {
+
+        private final List<Component> messages;
+
+        private RecordingConsole(List<Component> messages) {
+            this.messages = messages;
+        }
+
+        @Override
+        public void sendMessage(@NotNull String message) {
+            messages.add(Component.text(message));
+        }
+
+        @Override
+        public void sendMessage(@NotNull Component message) {
+            messages.add(message);
+        }
+    }
+
+    private static final class TestPlayer extends Player {
+
+        private final Set<String> permissions;
+        private final List<Component> messages = new ArrayList<>();
+
+        private TestPlayer(String name, String... permissions) {
+            super(new NoConnection(), new GameProfile(UUID.nameUUIDFromBytes(name.getBytes()), name));
+            this.permissions = Set.of(permissions);
+        }
+
+        @Override
+        public void sendMessage(@NotNull Component message) {
+            messages.add(message);
+        }
+    }
+
+    private static final class NoConnection extends PlayerConnection {
+
+        @Override
+        public void sendPacket(@NotNull SendablePacket packet) {
+        }
+
+        @Override
+        public @NotNull SocketAddress getRemoteAddress() {
+            return InetSocketAddress.createUnresolved("localhost", 25565);
+        }
+    }
+
+    @RootCommand({"home", "h"})
+    @Permission("home.use")
+    public static final class HomeCommand {
+
+        private final List<List<Object>> calls = new ArrayList<>();
+
+        @Execute
+        public void home(MinestomCommandSource source) {
+            calls.add(List.of("home"));
+        }
+
+        @SubCommand("set")
+        public void set(MinestomCommandSource source, @Named("name") @Suggest({"base", "farm"}) String name,
+                @Named("note") @Optional String note, @Switch({"silent", "s"}) boolean silent, @Flag({"limit", "l"}) @Default("3") int limit) {
+            calls.add(Arrays.asList(source.origin(), name, note, silent, limit));
+        }
+
+        @SubCommand("clear")
+        @Permission("home.clear")
+        public void clear(MinestomCommandSource source) {
+            calls.add(List.of("clear"));
+        }
+
+        @SubCommand("list")
+        @Shortcut("homes")
+        public void list(MinestomCommandSource source) {
+            source.reply("No homes yet");
+        }
+    }
+
+    @RootCommand("other")
+    public static final class OtherCommand {
+
+        @SubCommand("player")
+        public void player(Player player) {
+            player.sendMessage(Component.text(player.getUsername()));
+        }
+
+        @SubCommand("console")
+        public void console(ConsoleSender console) {
+            console.sendMessage(Component.text("console"));
+        }
+    }
+}
