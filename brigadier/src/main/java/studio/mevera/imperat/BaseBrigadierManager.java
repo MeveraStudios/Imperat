@@ -10,6 +10,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -20,6 +21,8 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.CompletionArg;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.projection.CommandTreeProjection;
@@ -33,14 +36,19 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
+import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Brigadier-tree builder backed by a {@link CommandTreeProjection}. The
@@ -54,6 +62,9 @@ import java.util.function.Supplier;
  */
 @SuppressWarnings("unchecked")
 public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> implements BrigadierManager<S> {
+
+    /** Completing a text costs a pass over the line. Only a line with many flags of varying length has this many places for it. */
+    private static final int MAX_TEXT_STARTS = 16;
 
     protected final Imperat<S> dispatcher;
 
@@ -72,7 +83,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * <p>Keys are {@link ProjectedNode} instances (identity — the projection
      * is built once per registration). Sharing is safe because the duplicate
      * subtrees were structurally identical: same requirement closures, same
-     * suggestion providers, same flag redirects.</p>
+     * suggestion providers.</p>
      */
     private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
@@ -90,8 +101,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * Parses {@code command} into a node named {@code label}, for platforms that register every label of a
-     * command on its own. Such a label needs a tree of its own instead of a renamed copy of the root: flags
-     * lead back to the root they belong to, and a platform may send that root later or not at all.
+     * command on its own. The node shares nothing with those of other labels, since a platform may send
+     * them later or not at all.
      *
      * @param command the command
      * @param label   the name, an alias or a namespaced form of either, exactly as the platform knows it
@@ -102,8 +113,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
         BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
-        appendFlagNodes(command, cache);
-        return rootNode;
+        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache)).weave(rootNode);
     }
 
     private <BS> LiteralCommandNode<BS> buildRoot(
@@ -214,14 +224,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * tokens server-side via {@link #executor}.
      */
     private SortedSet<Integer> tokenCountsOf(Argument<S> argument) {
-        if (!argument.isCommand() && !argument.isGreedy()) {
-            try {
-                return argument.type().getTokenCounts(argument, dispatcher.config());
-            } catch (RuntimeException ignored) {
-                // Custom types may refuse to report a count; treat them as one token.
-            }
+        return argument.isCommand() || argument.isGreedy()
+                       ? new TreeSet<>(Set.of(1))
+                       : tokenCountsOf(argument, argument.type());
+    }
+
+    private SortedSet<Integer> tokenCountsOf(Argument<S> argument, ArgumentType<S, ?> type) {
+        try {
+            return type.getTokenCounts(argument, dispatcher.config());
+        } catch (RuntimeException ignored) {
+            // Custom types may refuse to report a count; treat them as one token.
+            return new TreeSet<>(Set.of(1));
         }
-        return new TreeSet<>(Set.of(1));
     }
 
     /**
@@ -417,9 +431,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * The optional argument at {@code optionalIndex} and the child nodes of {@code scope}.
-     * Flags are NOT part of them — they are added post-build via
-     * {@link #appendFlagNodes} so the flag-value node can redirect back to
-     * the already-built node it follows.
+     * Flags are NOT part of them — a {@link FlagNodeWeaver} adds them once all
+     * of these nodes are linked.
      */
     private <BS> List<CommandNode<BS>> createContinuations(
             Command<S> rootCommand,
@@ -450,16 +463,33 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion == null || suggestion.isEmpty()) {
-                    continue;
-                }
-                if (suggestion.startsWith("-")) {
-                    alignedBuilder.suggest(suggestion);
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> suggestion.startsWith("-"));
+        };
+    }
+
+    /**
+     * Fills {@code builder} with the accepted suggestions of the Imperat tree suggester. This does not wait for
+     * asynchronous providers: the server may ask on its main thread, and a provider may need that thread to answer.
+     * If one of them fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the
+     * failure and never answer the client.
+     */
+    private CompletableFuture<Suggestions> suggestFromTree(
+            Command<S> command,
+            SuggestionContext<S> context,
+            SuggestionsBuilder builder,
+            Predicate<String> accepted
+    ) {
+        return command.tree().tabCompleteAsync(context).exceptionally(failure -> {
+            dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, "suggestFromTree");
+            return Collections.emptyList();
+        }).thenApply(suggestions -> {
+            for (String suggestion : suggestions) {
+                if (suggestion != null && !suggestion.isEmpty() && accepted.test(suggestion)) {
+                    builder.suggest(suggestion);
                 }
             }
-            return alignedBuilder.buildFuture();
-        };
+            return builder.build();
+        });
     }
 
     /**
@@ -475,12 +505,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion != null && !suggestion.isEmpty()) {
-                    alignedBuilder.suggest(suggestion);
-                }
-            }
-            return alignedBuilder.buildFuture();
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
         };
     }
 
@@ -498,13 +523,161 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            for (String suggestion : command.tree().tabComplete(ctx)) {
-                if (suggestion != null && !suggestion.isEmpty()) {
-                    alignedBuilder.suggest(suggestion);
+            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
+        };
+    }
+
+    /**
+     * Suggestion provider for a node that takes the rest of the line, whatever arguments and flags {@code command}
+     * expects there. It is for platforms that cannot describe those to the client.
+     *
+     * <p>The completions are those of {@link Imperat#autoComplete}, and replace the word under the cursor. Greedy text
+     * can be completed as a whole as well: those completions replace everything from the start of the text. Before the
+     * first letter of a text and behind its first word, the suggestion provider of its argument is therefore asked more
+     * than once, one time after the other: for the word under the cursor, and then for the whole text.</p>
+     *
+     * <p>Like {@link Imperat#autoComplete}, this does not wait for the completions: suggestion providers usually run on
+     * another thread than the one that asks this provider.</p>
+     *
+     * @since 4.5.0
+     */
+    protected @NotNull <BS> SuggestionProvider<BS> createRestOfLineSuggestionProvider(@NotNull Command<S> command) {
+        return (context, builder) -> {
+            String input = context.getInput();
+            int commandStart = startOfCommand(context);
+            String line = input.substring(commandStart);
+            S source = wrapCommandSource(context.getSource());
+
+            CompletableFuture<Suggestions> completions = dispatcher.autoComplete(source, line)
+                    .thenApply(words -> suggestionsAt(input, input.lastIndexOf(' ') + 1, words));
+            for (int start : startsOfGreedyText(command, line)) {
+                completions = completions.thenCompose(found -> completeText(command, source, line, start)
+                        .thenApply(texts -> Suggestions.merge(input, List.of(found, suggestionsAt(input, commandStart + start, texts)))));
+            }
+            return completions;
+        };
+    }
+
+    private static Suggestions suggestionsAt(String input, int start, List<String> completions) {
+        SuggestionsBuilder builder = new SuggestionsBuilder(input, start);
+        for (String completion : completions) {
+            if (completion != null && !completion.isEmpty()) {
+                builder.suggest(completion);
+            }
+        }
+        return builder.build();
+    }
+
+    /** What Imperat suggests when everything from {@code start} on is one value. An error is reported, and nothing suggested. */
+    private CompletableFuture<List<String>> completeText(Command<S> command, S source, String line, int start) {
+        int labelEnd = line.indexOf(' ');
+        ArgumentInput arguments = ArgumentInput.parse(line.substring(labelEnd + 1, start));
+        arguments.add(line.substring(start));
+        SuggestionContext<S> context = dispatcher.config().getContextFactory()
+                .createSuggestionContext(dispatcher, source, command, line.substring(0, labelEnd), arguments);
+        return command.autoCompleter().autoComplete(context).exceptionally(error -> {
+            dispatcher.config().handleExecutionError(error, context, AutoCompleter.class, "autoComplete(context)");
+            return List.of();
+        });
+    }
+
+    /** Where the line of the command starts, behind the slash or behind what {@code /execute} has before it. */
+    private static int startOfCommand(CommandContext<?> context) {
+        int start = 0;
+        for (CommandContext<?> part = context; part != null; part = part.getChild()) {
+            if (part.getRootNode() instanceof RootCommandNode) {
+                start = part.getRange().getStart();
+            }
+        }
+        return start;
+    }
+
+    /**
+     * Where greedy text can start that is not the same as the word under the cursor: at an earlier word, or at the
+     * cursor behind a space, where the text is empty while Imperat completes a blank word. Directly behind a finished
+     * subcommand or a closing quote no text can start yet. There is more than one place if overloads have a different
+     * number of values before their text, or if a value or flag has several lengths.
+     *
+     * <p>This looks at each token once, because a client can send a very long line.</p>
+     */
+    private List<Integer> startsOfGreedyText(Command<S> command, String line) {
+        ActiveScope<S> scope = resolveActiveScope(command, line);
+        SortedSet<Integer> tokensBeforeText = tokensBeforeGreedyText(scope.command());
+        if (tokensBeforeText.isEmpty() || lastTokenIsFlagShaped(line)) {
+            return List.of();
+        }
+        List<CommandPathway<S>> pathways = pathwaysOf(scope.command());
+        List<Integer> starts = new ArrayList<>();
+        // How many tokens of values, without the flags, can be before a token. Tokens inside a flag value have no entry.
+        Map<Integer, Set<Integer>> valueTokensBefore = new HashMap<>(Map.of(0, Set.of(0)));
+        int lastWord = line.lastIndexOf(' ') + 1;
+        int start = scope.argsStart();
+        int index = 0;
+        for (; start < lastWord && !valueTokensBefore.isEmpty() && starts.size() < MAX_TEXT_STARTS; index++) {
+            int end = StringUtils.endOfToken(line, start);
+            Set<Integer> before = valueTokensBefore.remove(index);
+            if (before != null) {
+                String token = ArgumentInput.parse(line.substring(start, end)).getFirst();
+                Set<FlagArgument<S>> flags = Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
+                if (!flags.isEmpty()) {
+                    for (int length : Patterns.inlineFlagValue(token) == null ? valueTokenCounts(flags) : Set.of(0)) {
+                        valueTokensBefore.computeIfAbsent(index + 1 + length, next -> new HashSet<>()).addAll(before);
+                    }
+                } else {
+                    if (!Collections.disjoint(before, tokensBeforeText)) {
+                        starts.add(start);
+                    }
+                    for (int count : before) {
+                        if (count < tokensBeforeText.last()) {
+                            valueTokensBefore.computeIfAbsent(index + 1, next -> new HashSet<>()).add(count + 1);
+                        }
+                    }
                 }
             }
-            return alignedBuilder.buildFuture();
-        };
+            start = end;
+            while (start < lastWord && Character.isWhitespace(line.charAt(start))) {
+                start++;
+            }
+        }
+        boolean cursorIsBehindASpace = start == lastWord && start == line.length();
+        if (cursorIsBehindASpace && !Collections.disjoint(valueTokensBefore.getOrDefault(index, Set.of()), tokensBeforeText)) {
+            starts.add(start);
+        }
+        return starts;
+    }
+
+    /** How many tokens the value behind {@code flags} can have. */
+    private SortedSet<Integer> valueTokenCounts(Set<FlagArgument<S>> flags) {
+        SortedSet<Integer> counts = new TreeSet<>();
+        for (FlagArgument<S> flag : flags) {
+            if (!flag.isSwitch()) {
+                counts.addAll(tokenCountsOf(flag, flag.flagData().inputType()));
+            }
+        }
+        return counts.isEmpty() ? new TreeSet<>(Set.of(0)) : counts;
+    }
+
+    /** How many tokens the values before a greedy argument of {@code command} can have, or nothing without such an argument. */
+    private SortedSet<Integer> tokensBeforeGreedyText(Command<S> command) {
+        SortedSet<Integer> tokensBeforeText = new TreeSet<>();
+        for (CommandPathway<S> pathway : command.getDedicatedPathways()) {
+            SortedSet<Integer> tokens = new TreeSet<>(Set.of(0));
+            for (Argument<S> argument : pathway.getArguments()) {
+                if (argument.isCommand() || argument.isFlag()) {
+                    continue;
+                }
+                if (argument.isGreedy() || argument.type().isGreedy(argument)) {
+                    tokensBeforeText.addAll(tokens);
+                    break;
+                }
+                SortedSet<Integer> withArgument = new TreeSet<>();
+                for (int count : tokenCountsOf(argument)) {
+                    tokens.forEach(before -> withArgument.add(before + count));
+                }
+                tokens = withArgument;
+            }
+        }
+        return tokensBeforeText;
     }
 
     /**
@@ -687,129 +860,127 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds flag nodes at every anchor and at every optional-argument depth. This waits until all
+     * The flags of every anchor and of every optional-argument depth. Their nodes are added when all
      * other nodes are linked, so that no flag node is ever joined with another one, and the names
      * of the arguments and subcommands beside it are known.
      */
-    private <BS> void appendFlagNodes(Command<S> command, BuildCache<S, BS> cache) {
+    private <BS> Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> createFlagNodes(
+            Command<S> command,
+            BuildCache<S, BS> cache
+    ) {
+        // A backend may opt out: flags won't parse client-side then (render red), but completions
+        // still flow through sibling providers that delegate to the Imperat tree, and execution
+        // parses server-side.
+        boolean hasFlagNodes = flagTokenArgumentType(token -> true) != null;
+
+        Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> flagNodes = new IdentityHashMap<>();
         cache.linker.scopes().forEach((attachPoint, scopes) -> {
-            List<ProjectedFlag<S>> flags = scopes.stream()
-                                                   .filter(this::emitsFlagNodes)
-                                                   .flatMap(scope -> scope.flags().stream())
-                                                   .toList();
-            if (!flags.isEmpty()) {
-                appendFlagNodesAt(command, flags, attachPoint);
-            }
+            List<ProjectedNode<S>> flagScopes = scopes.stream()
+                                                        .filter(scope -> hasFlagNodes && emitsFlagNodes(scope))
+                                                        .toList();
+            flagNodes.put(attachPoint, new ProjectedFlagNodes<>(command, flagScopes));
         });
+        return flagNodes;
     }
 
     /**
-     * Each attach point gets two argument nodes:
-     * <ul>
-     *   <li>{@code <switch>} consumes a flag that is complete on its own (a switch, or the
-     *   inline {@code -name=value} form) and leads to whatever the attach point leads to.</li>
-     *   <li>{@code <flag>} consumes a flag that still needs a value, followed by a
-     *   {@code <flag_value>} child that redirects back to the attach point.</li>
-     * </ul>
-     * {@code <switch>} and {@code <flag>} are numbered if an argument or a subcommand of the attach
-     * point already has that name. {@code <flag_value>} has no siblings.
+     * Builds the nodes for the flags of one attach point.
      *
      * <p>Flags are argument nodes, NOT literals, so that every flag suggestion is
-     * server-driven and a used flag can be filtered out. Continuing from the attach point
-     * keeps the arguments that follow a flag in their declared order.</p>
-     */
-    private <BS> void appendFlagNodesAt(
-            Command<S> command,
-            List<ProjectedFlag<S>> flags,
-            CommandNode<BS> attachPoint
-    ) {
-        var completeFlagType = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
-        var openFlagType = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
-        if (completeFlagType == null || openFlagType == null) {
-            // Backend opted out — flags won't parse client-side (render red)
-            // but completions still flow through sibling providers that
-            // delegate to the Imperat tree, and execution parses server-side.
-            return;
-        }
-
-        java.util.function.Predicate<Object> anyFlagVisible = (obj) -> {
-            S source = wrapCommandSource(obj);
-            if (command.isIgnoringACPerms()) {
-                return true;
-            }
-            for (ProjectedFlag<S> flag : flags) {
-                if (isFlagVisible(command, flag, source)) {
-                    return true;
-                }
-            }
-            return false;
-        };
-
-        List<CommandNode<BS>> continuations = List.copyOf(attachPoint.getChildren());
-        Set<String> taken = NodeLinker.namesOf(continuations);
-
-        RequiredArgumentBuilder<BS, ?> valueBuilder =
-                RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
-        valueBuilder.requires(anyFlagVisible::test);
-        valueBuilder.suggests(createFlagValueDelegateProvider(command));
-        executor(command, valueBuilder);
-        valueBuilder.redirect(attachPoint);
-
-        RequiredArgumentBuilder<BS, ?> flagBuilder =
-                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag", taken::contains), openFlagType);
-        flagBuilder.requires(anyFlagVisible::test);
-        flagBuilder.suggests(createFlagSuggestionProvider(command));
-        executor(command, flagBuilder);
-        flagBuilder.then(valueBuilder.build());
-        CommandNode<BS> flagNode = flagBuilder.build();
-
-        Supplier<CommandNode<BS>> switchFactory = () -> {
-            RequiredArgumentBuilder<BS, ?> switchBuilder =
-                    RequiredArgumentBuilder.argument(NodeLinker.firstFree("switch", taken::contains), completeFlagType);
-            switchBuilder.requires(anyFlagVisible::test);
-            switchBuilder.suggests(createFlagSuggestionProvider(command));
-            executor(command, switchBuilder);
-            return switchBuilder.build();
-        };
-
-        int flagCount = (int) flags.stream().map(flag -> flag.name().toLowerCase(Locale.ROOT)).distinct().count();
-        attachPoint.addChild(buildSwitchChain(switchFactory, continuations, flagNode, flagCount));
-        attachPoint.addChild(flagNode);
-    }
-
-    /**
-     * Builds {@code length} nested {@code <switch>} nodes. Each one leads to the attach point's own
-     * continuations (shared, not copied), to the value flag and to the next {@code <switch>}.
+     * server-driven and a used flag can be filtered out.</p>
      *
-     * <p>A redirect back to the attach point would express the same grammar, but the client only
-     * sees plain strings and Brigadier takes a redirecting node as soon as it matches, so every
-     * word would read as a switch. A child cycle is not an option either: the client rejects it.
-     * The chain is as long as there are flags, since no flag can be typed twice.</p>
+     * <p>Every node gets an argument type of its own. Servers look nodes up by equality, which
+     * ignores redirects, so two flags whose values lead to different nodes would become one.</p>
      */
-    private <BS> CommandNode<BS> buildSwitchChain(
-            Supplier<CommandNode<BS>> switchFactory,
-            List<CommandNode<BS>> continuations,
-            CommandNode<BS> flagNode,
-            int length
-    ) {
-        CommandNode<BS> next = null;
-        for (int i = 0; i < length; i++) {
-            CommandNode<BS> current = switchFactory.get();
-            continuations.forEach(current::addChild);
-            current.addChild(flagNode);
-            if (next != null) {
-                current.addChild(next);
-            }
-            next = current;
+    private final class ProjectedFlagNodes<BS> implements FlagNodeWeaver.FlagNodes<BS> {
+
+        private final Command<S> command;
+        private final List<ProjectedFlag<S>> flags;
+        private final Set<String> names;
+        private final int mostFlags;
+
+        private ProjectedFlagNodes(Command<S> command, List<ProjectedNode<S>> scopes) {
+            this.command = command;
+            this.flags = scopes.stream().flatMap(scope -> scope.flags().stream()).toList();
+            this.names = flags.stream().map(this::nameOf).collect(Collectors.toUnmodifiableSet());
+            this.mostFlags = names.size() + scopes.stream()
+                                                          .flatMap(scope -> scope.children().stream())
+                                                          .mapToInt(this::countOwnValueFlags)
+                                                          .max().orElse(0);
         }
-        return Objects.requireNonNull(next);
+
+        private String nameOf(ProjectedFlag<S> flag) {
+            return flag.name().toLowerCase(Locale.ROOT);
+        }
+
+        /** The parser takes the flags of a subcommand before its name too. Those with a value fit {@code <flag>}. */
+        private int countOwnValueFlags(ProjectedNode<S> next) {
+            return (int) next.flags().stream().filter(flag -> !flag.isSwitch() && !names.contains(nameOf(flag))).count();
+        }
+
+        @Override
+        public Set<String> names() {
+            return names;
+        }
+
+        @Override
+        public int mostFlags() {
+            return mostFlags;
+        }
+
+        @Override
+        public CommandNode<BS> createSwitch(String name) {
+            var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
+            return builder(name, type, createFlagSuggestionProvider(command)).build();
+        }
+
+        @Override
+        public CommandNode<BS> createFlag(String name, CommandNode<BS> afterValue) {
+            var type = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
+            flag.then(valueBuilder(flagValueArgumentType()).redirect(afterValue));
+            return flag.build();
+        }
+
+        @Override
+        public CommandNode<BS> createSurplusFlag(String name) {
+            var type = flagTokenArgumentType(token -> true);
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
+            flag.then(valueBuilder(StringArgumentType.greedyString()));
+            return flag.build();
+        }
+
+        private RequiredArgumentBuilder<BS, ?> valueBuilder(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+            return builder("flag_value", type, createFlagValueDelegateProvider(command));
+        }
+
+        private RequiredArgumentBuilder<BS, ?> builder(
+                String name,
+                com.mojang.brigadier.arguments.ArgumentType<?> type,
+                SuggestionProvider<BS> suggestions
+        ) {
+            RequiredArgumentBuilder<BS, ?> builder = RequiredArgumentBuilder.argument(name, type);
+            builder.requires(this::isAnyFlagVisible);
+            builder.suggests(suggestions);
+            executor(command, builder);
+            return builder;
+        }
+
+        private boolean isAnyFlagVisible(Object rawSource) {
+            S source = wrapCommandSource(rawSource);
+            return command.isIgnoringACPerms() || flags.stream().anyMatch(flag -> isFlagVisible(command, flag, source));
+        }
     }
 
     /** Which of {@code flags} {@code token} stands for, resolved the way the core parser does. */
     private Set<FlagArgument<S>> resolveFlags(List<ProjectedFlag<S>> flags, String token) {
-        for (ProjectedFlag<S> flag : flags) {
+        return extractFlags(flags.stream().map(ProjectedFlag::owningPathway).toList(), token);
+    }
+
+    private Set<FlagArgument<S>> extractFlags(List<CommandPathway<S>> pathways, String token) {
+        for (CommandPathway<S> pathway : pathways) {
             try {
-                var found = flag.owningPathway().getFlagExtractor().extract(token);
+                var found = pathway.getFlagExtractor().extract(token);
                 if (!found.isEmpty()) {
                     return found;
                 }
@@ -879,19 +1050,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (currentToken != null
                         && currentToken.indexOf('=') >= 0
                         && Patterns.isInputFlag(currentToken)) {
-                List<String> inline = command.tree().tabComplete(ctx);
-                for (String suggestion : inline) {
-                    if (suggestion == null || suggestion.isEmpty()) {
-                        continue;
-                    }
-                    // No tooltip on purpose: the inline-flag catch-all
-                    // sibling node emits the same texts without one, and
-                    // Brigadier's merge only dedups suggestions that are
-                    // FULLY equal (text + range + tooltip). A tooltip here
-                    // would surface every inline value twice client-side.
-                    alignedBuilder.suggest(suggestion);
-                }
-                return alignedBuilder.buildFuture();
+                // No tooltip on purpose: the inline-flag catch-all
+                // sibling node emits the same texts without one, and
+                // Brigadier's merge only dedups suggestions that are
+                // FULLY equal (text + range + tooltip). A tooltip here
+                // would surface every inline value twice client-side.
+                return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
             }
 
             return dispatcher.config().getParameterSuggestionResolver(parameter).provideAsynchronously(ctx, parameter)
@@ -1117,10 +1281,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Argument type for the shared {@code <flag_value>} node that follows
-     * the {@code <flag>} node. Generic across all of a scope's flags (the
-     * node is built once per scope), so the default is a
-     * {@link PermissiveStringArgumentType} — any single token. Value
+     * Argument type for the {@code <flag_value>} node that follows
+     * the {@code <flag>} node. Generic across all of a scope's flags, so the default is a
+     * {@link PermissiveStringArgumentType} — any single token. Must be a new
+     * instance on every call: servers tell such nodes apart by their types. Value
      * completions come from the Imperat tree suggester, which resolves the
      * actual flag from the input. Backends needing wrapped types (modern
      * Paper) should override accordingly.
@@ -1300,17 +1464,23 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private record ActiveScope<S extends CommandSource>(Command<S> command, int argsStart) {
     }
 
+    /**
+     * Default pathway included: a custom global-default pathway may carry
+     * flags of its own (mirrors the core suggester's effectivePathways).
+     */
+    private List<CommandPathway<S>> pathwaysOf(Command<S> command) {
+        List<CommandPathway<S>> pathways = new ArrayList<>(command.getDedicatedPathways());
+        pathways.add(command.getDefaultPathway());
+        return pathways;
+    }
+
     private boolean isValueFlag(Command<S> activeCommand, String token) {
         String name = token;
         while (name.startsWith("-")) {
             name = name.substring(1);
         }
         final String finalName = name;
-        // Default pathway included: a custom global-default pathway may carry
-        // flags of its own (mirrors the core suggester's effectivePathways).
-        List<CommandPathway<S>> pathways = new java.util.ArrayList<>(activeCommand.getDedicatedPathways());
-        pathways.add(activeCommand.getDefaultPathway());
-        for (CommandPathway<S> pathway : pathways) {
+        for (CommandPathway<S> pathway : pathwaysOf(activeCommand)) {
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
                 if (flag.getName().equalsIgnoreCase(finalName) || flag.flagData().aliases().stream().anyMatch(alias -> alias.equalsIgnoreCase(finalName))) {
                     return !flag.isSwitch();

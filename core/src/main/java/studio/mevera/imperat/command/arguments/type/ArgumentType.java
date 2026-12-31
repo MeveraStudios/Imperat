@@ -19,9 +19,11 @@ import studio.mevera.imperat.util.priority.Priority;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Function;
 
 /**
  * Base class for defining parameter types in a command processing framework.
@@ -282,5 +284,83 @@ public abstract class ArgumentType<S extends CommandSource, T>
     @Override
     public @NotNull Priority getPriority() {
         return Priority.NORMAL;
+    }
+
+    /**
+     * Derives a type that reads its input exactly like this one and turns the parsed value into another one.
+     * Everything but the value stays the same: suggestions, number of tokens, greediness, default value and priority.
+     *
+     * <pre>{@code
+     * ArgumentType<BukkitCommandSource, Arena> arenaType = ArgumentTypes.<BukkitCommandSource>string()
+     *         .map(Arena.class, (context, name) -> arenas.find(name))
+     *         .withSuggestions((context, argument) -> arenas.names());
+     *
+     * BukkitImperat.builder(plugin).argType(Arena.class, arenaType).build();
+     * }</pre>
+     *
+     * <p>A {@code null} from the mapper means that there is no such value: the input is refused with
+     * {@link studio.mevera.imperat.responses.ResponseKey#UNKNOWN_VALUE}. To refuse it with another message, the mapper throws a
+     * {@link CommandException}, for example an {@link studio.mevera.imperat.exception.ArgumentParseException}.</p>
+     *
+     * <p>A {@code @Range} on the argument checks the resulting value, not the parsed one.</p>
+     *
+     * @param type   the class of the resulting value
+     * @param mapper turns the value this type has parsed into the resulting one
+     * @param <R>    the type of the resulting value
+     * @return the derived type, which can be mapped again
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull Class<R> type, @NotNull ArgumentMapper<S, ? super T, ? extends R> mapper) {
+        return new MappedArgument<>(type, this, mapper);
+    }
+
+    /**
+     * Same as {@link #map(Class, ArgumentMapper)}, for a resulting value with type parameters.
+     *
+     * <pre>{@code
+     * type.map(new TypeWrap<Set<Arena>>() {}, (context, world) -> arenas.in(world))
+     * }</pre>
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull TypeWrap<R> type, @NotNull ArgumentMapper<S, ? super T, ? extends R> mapper) {
+        return new MappedArgument<>(type.getType(), this, mapper);
+    }
+
+    /**
+     * Same as {@link #map(Class, ArgumentMapper)}, for a mapper that does not need the context.
+     *
+     * <pre>{@code
+     * type.map(Arena.class, arenas::find)
+     * }</pre>
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull Class<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
+        return map(type, (context, value) -> mapper.apply(value));
+    }
+
+    /**
+     * Same as {@link #map(TypeWrap, ArgumentMapper)}, for a mapper that does not need the context.
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull TypeWrap<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
+        return map(type, (context, value) -> mapper.apply(value));
+    }
+
+    /**
+     * The type that reads the input: this one, unless it was derived with {@code map}. Then it is the type that the
+     * first {@code map} was called on.
+     *
+     * <p>Whoever has to know what an argument's input looks like, such as a platform that picks a client-side
+     * parser for it, has to look at this type. {@link #type()} only tells what the input is turned into.</p>
+     *
+     * @since 4.5.0
+     */
+    public @NotNull ArgumentType<S, ?> unmapped() {
+        return this;
     }
 }

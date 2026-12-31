@@ -5,6 +5,7 @@ import org.bukkit.entity.Player;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.annotations.types.Description;
+import studio.mevera.imperat.annotations.types.ExceptionHandler;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Greedy;
@@ -17,6 +18,9 @@ import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.SuggestionProvider;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.annotations.types.Values;
+import studio.mevera.imperat.context.CommandContext;
+
+import java.util.concurrent.CompletableFuture;
 
 /**
  * One subcommand for each kind of command that behaved differently on a real server than in the unit tests.
@@ -81,6 +85,11 @@ public final class SmokeCommand {
         answers.answer(source, "offset " + offset.x() + " " + offset.y() + " " + offset.z() + " label=" + label);
     }
 
+    @SubCommand("warp")
+    public void warp(BukkitCommandSource source, @Named("warp") Warp warp) {
+        answers.answer(source, "warp " + warp.name());
+    }
+
     @SubCommand("player")
     public void player(BukkitCommandSource source, @Named("player") Player player) {
         answers.answer(source, "player " + player.getName());
@@ -98,10 +107,30 @@ public final class SmokeCommand {
         answers.answer(source, "color " + color);
     }
 
+    @SubCommand("account")
+    public void account(
+            BukkitCommandSource source,
+            @Named("holder") @SuggestionProvider(AccountSuggestions.class) String holder,
+            @Flag("to") @SuggestionProvider(AccountSuggestions.class) String to
+    ) {
+        answers.answer(source, "account holder=" + holder + " to=" + to);
+    }
+
     @SubCommand("secret")
     @Permission(SECRET_PERMISSION)
     public void secret(BukkitCommandSource source) {
         answers.answer(source, "secret");
+    }
+
+    /** The answer comes from {@link #onFailedFuture}. */
+    @SubCommand("future")
+    public CompletableFuture<Void> future(BukkitCommandSource source) {
+        return CompletableFuture.failedFuture(new FailedFutureException("expected"));
+    }
+
+    @ExceptionHandler(FailedFutureException.class)
+    public void onFailedFuture(FailedFutureException error, CommandContext<BukkitCommandSource> context) {
+        answers.answer(context.source(), "future failed: " + error.getMessage());
     }
 
     /** Registers or unregisters {@code /smokelate} while the server is running. */

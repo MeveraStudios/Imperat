@@ -346,7 +346,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      * @param imperat the api
      * @param source  the command source/sender
      * @param context the context of the command
-     * @return a stage that completes when the actions have finished
+     * @return a stage that completes when the actions have finished, including a stage that they returned
      */
     CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context);
 
@@ -553,11 +553,14 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             impl.setOwningCommand(command);
 
             // Then set personal parameters (these are used for tree building)
-            impl.addArguments(
-                    parameters.stream()
-                            .peek((p) -> p.setParent(command))
-                            .toList()
-            );
+            for (Argument<S> parameter : parameters) {
+                // A literal that is a subcommand already stays below its parent. This pathway may belong to a command
+                // further down, and taking that one as the parent would close the chain of parents to a circle.
+                if (!parameter.isCommand() || parameter.getParent() == null) {
+                    parameter.setParent(command);
+                }
+            }
+            impl.addArguments(parameters);
 
             flagArguments.forEach(impl::addFlag);
             impl.addExamples(this.examples);

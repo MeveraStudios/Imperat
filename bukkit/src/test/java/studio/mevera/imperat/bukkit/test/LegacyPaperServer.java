@@ -24,7 +24,6 @@ import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.backend.capability.impl.PaperLegacyBrigadierRegistration;
 
 import java.io.StringReader;
-import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Predicate;
@@ -119,44 +118,16 @@ final class LegacyPaperServer implements AutoCloseable {
 
     /** The dispatcher, which runs what a player types since 1.19 and always answers its completions. */
     BrigadierHarness dispatcher() {
-        return BrigadierHarness.of(forPlayers(root));
+        return BrigadierHarness.of(root());
     }
 
-    /**
-     * {@code Commands#fillUsableCommands}: a redirect only survives when its target has been copied before it. The
-     * packet with the copy has a number for each argument type of the game, and cannot be written with any other type.
-     */
+    /** The dispatcher of the player's client, whose completions come from this server. */
     BrigadierHarness client(PlayerMock player) {
-        var copy = new RootCommandNode<PlayerMock>();
-        var copies = new IdentityHashMap<CommandNode<PlayerMock>, CommandNode<PlayerMock>>();
-        copies.put(forPlayers(root), copy);
-        copyUsable(forPlayers(root), copy, player, copies);
-        return BrigadierHarness.of(copy);
+        return BrigadierHarness.of(new LegacyClient(root(), player).root());
     }
 
-    private static void copyUsable(
-            CommandNode<PlayerMock> tree,
-            CommandNode<PlayerMock> result,
-            PlayerMock player,
-            Map<CommandNode<PlayerMock>, CommandNode<PlayerMock>> copies
-    ) {
-        for (CommandNode<PlayerMock> node : tree.getChildren()) {
-            if (!node.canUse(player)) {
-                continue;
-            }
-            var builder = node.createBuilder().requires(source -> true);
-            if (builder.getRedirect() != null) {
-                builder.redirect(copies.get(builder.getRedirect()));
-            }
-            if (builder instanceof RequiredArgumentBuilder<?, ?> argument
-                        && !(argument.getType() instanceof StringArgumentType)) {
-                throw new IllegalArgumentException("Unrecognized argument type " + argument.getType());
-            }
-            CommandNode<PlayerMock> copy = builder.build();
-            copies.put(node, copy);
-            result.addChild(copy);
-            copyUsable(node, copy, player, copies);
-        }
+    RootCommandNode<PlayerMock> root() {
+        return (RootCommandNode<PlayerMock>) forPlayers(root);
     }
 
     /** The backend unwraps a plain sender as well, so the tests need no server source for their players. */

@@ -751,7 +751,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      * stream tokens into the budget for these.
      */
     private boolean isComplexArgument(Argument<S> argument) {
-        return !(argument.type() instanceof studio.mevera.imperat.command.arguments.type.SimpleArgumentType<?, ?>);
+        return !(argument.type().unmapped() instanceof studio.mevera.imperat.command.arguments.type.SimpleArgumentType<?, ?>);
     }
 
     /**
@@ -795,7 +795,8 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
 
     /**
      * Whether {@code argument}'s type is concrete enough to recognise its own
-     * inputs (i.e. not a {@link String}-shaped greedy fallback). When this is
+     * inputs (i.e. not a {@link String}-shaped greedy fallback, nor a type that
+     * is {@linkplain ArgumentType#map mapped} from a String). When this is
      * true the greedy collector uses {@link #matchesParameterType} to yield
      * tokens to {@code argument} as soon as they parse cleanly.
      */
@@ -803,7 +804,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         if (argument == null || argument.isGreedyString()) {
             return false;
         }
-        return !TypeWrap.of(String.class).isSupertypeOf(argument.valueType());
+        return !TypeWrap.of(String.class).isSupertypeOf(argument.type().unmapped().type());
     }
 
     /**

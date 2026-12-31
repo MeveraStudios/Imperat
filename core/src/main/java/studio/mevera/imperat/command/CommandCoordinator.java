@@ -32,9 +32,14 @@ public interface CommandCoordinator<S extends CommandSource> {
      * <p>The default suits coordinators whose {@link #coordinate} returns only after the handler
      * has finished. A coordinator that defers the work must override this method.</p>
      *
+     * <p>A handler may return a {@link CompletionStage} and go on after {@link CommandExecution#execute}
+     * has returned. Imperat itself waits for that stage and reports its failure. Only a coordinator that
+     * has to know when it completes calls {@link CommandExecution#executeAsync} instead, and passes on
+     * what that returns.</p>
+     *
      * @param context   the execution context
      * @param execution the handler to run
-     * @return a stage that completes when the handler has finished
+     * @return a stage that completes when {@link CommandExecution#execute} has returned, or later
      */
     default CompletionStage<Void> coordinateAsync(
             @NotNull ExecutionContext<S> context,
