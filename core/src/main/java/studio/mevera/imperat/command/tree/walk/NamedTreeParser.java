@@ -339,14 +339,13 @@ public final class NamedTreeParser<S extends CommandSource> {
             String value = input.value(argument.getName());
             boolean greedy = argument.isGreedy() || type.isGreedy(argument);
             int tokenCount = type.getNumberOfParametersToConsume(argument);
-            List<String> tokens = greedy ? greedyTokens(argument, type, value) : type.tokenizeValue(argument, value);
-            if (!greedy && type.unmapped() instanceof SimpleArgumentType<?, ?> && tokens.size() != tokenCount) {
+            Cursor<S> cursor = tokensOf(value, argument, type, greedy);
+            if (!greedy && type.unmapped() instanceof SimpleArgumentType<?, ?> && cursor.size() != tokenCount) {
                 return null;
             }
 
-            Cursor<S> cursor = Cursor.of(context, tokens);
             ParseResult<S> result = parse(argument, type, cursor, greedy);
-            if (isAccepted(result) || greedy || tokenCount != 1 || tokens.size() == 1 || cursor.position() > 1) {
+            if (isAccepted(result) || greedy || tokenCount != 1 || cursor.size() == 1 || cursor.position() > 1) {
                 return result;
             }
             // The type read one token at most, so the whole text may be that token, such as the String of an
@@ -361,7 +360,9 @@ public final class NamedTreeParser<S extends CommandSource> {
 
         /** @return the parsed value or its error, or {@code null} if the type leaves tokens behind */
         private @Nullable ParseResult<S> parse(Argument<S> argument, ArgumentType<S, ?> type, Cursor<S> cursor, boolean greedy) {
-            String text = cursor.slice(0, cursor.size());
+            String text = type.readsTextAsTyped(argument)
+                                  ? cursor.textAsTyped(0, cursor.size())
+                                  : cursor.slice(0, cursor.size());
             var attempt = new ParseAttempt(context);
             try (var ignored = ParseAttempt.enter(attempt)) {
                 Object parsed = type.parse(context, argument, cursor);
@@ -371,16 +372,22 @@ public final class NamedTreeParser<S extends CommandSource> {
             }
         }
 
-        /** A greedy argument takes the text as it is, unless its limit cuts it short. */
-        private List<String> greedyTokens(Argument<S> argument, ArgumentType<S, ?> type, String value) {
-            int limit = argument.greedyLimit();
+        /**
+         * The tokens of the text, which a greedy argument only gets up to its limit. Those that were split like a
+         * typed line also know how they were typed.
+         */
+        private Cursor<S> tokensOf(String value, Argument<S> argument, ArgumentType<S, ?> type, boolean greedy) {
+            int limit = greedy ? argument.greedyLimit() : -1;
             if (limit > 0) {
-                List<String> words = ArgumentInput.parse(value);
+                ArgumentInput words = ArgumentInput.parse(value);
                 if (words.size() > limit) {
-                    return words.subList(0, limit);
+                    return Cursor.of(context, words, 0, limit);
                 }
             }
-            return type.tokenizeValue(argument, value);
+            List<String> tokens = type.tokenizeValue(argument, value);
+            return tokens instanceof ArgumentInput words
+                           ? Cursor.of(context, words, 0, words.size())
+                           : Cursor.of(context, tokens);
         }
     }
 }

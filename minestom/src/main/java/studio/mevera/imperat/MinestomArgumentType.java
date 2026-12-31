@@ -44,10 +44,16 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
             throws CommandException {
         // The cursor may go on behind this argument, so a type with a fixed number of tokens takes no more than those.
         // If there are fewer, Minestom's parser says what is missing.
-        boolean greedy = argument.isGreedy() || isGreedy(argument);
-        String input = greedy ? cursor.collectRemaining() : cursor.collect(Math.min(numberOfParametersToConsume, cursor.remaining()));
+        String input;
+        if (readsTextAsTyped(argument)) {
+            input = cursor.collectRemainingAsTyped();
+        } else if (argument.isGreedy() || isGreedy(argument)) {
+            input = cursor.collectRemaining();
+        } else {
+            input = cursor.collect(Math.min(numberOfParametersToConsume, cursor.remaining()));
+        }
         if (type == String.class) {
-            // Imperat has already read the quotes. Minestom's parser refuses a text with spaces that has none.
+            // Imperat has already read the quotes, or kept them in greedy text. Minestom's parser refuses text with spaces.
             return (T) input;
         }
         try {
@@ -60,15 +66,21 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
 
     @Override
     public int getNumberOfParametersToConsume(Argument<MinestomCommandSource> argument) {
-        return numberOfParametersToConsume;
+        return isGreedy(argument) ? -1 : numberOfParametersToConsume;
     }
 
     @Override
     public boolean isGreedy(Argument<MinestomCommandSource> parameter) {
-        return numberOfParametersToConsume == -1;
+        return numberOfParametersToConsume == -1 || readsTextAsTyped(parameter);
     }
 
-    /** The constructor declares the number of tokens, so only greedy types leave it open. */
+    /** This type replaces the String type of the core, so greedy text has to arrive the same way. */
+    @Override
+    public boolean readsTextAsTyped(@NotNull Argument<MinestomCommandSource> argument) {
+        return type == String.class && argument.isGreedyString();
+    }
+
+    /** The constructor declares the number of tokens, so only greedy types and greedy text leave it open. */
     @Override
     public boolean hasVariableTokenCount(
             @NotNull Argument<MinestomCommandSource> argument, @NotNull ImperatConfig<MinestomCommandSource> config

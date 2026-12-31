@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.StringJoiner;
 
@@ -14,22 +15,31 @@ import java.util.StringJoiner;
 class ArgumentInputImpl extends ArrayList<String> implements ArgumentInput {
 
     private final String originalRaw;
+    /** What the original line consists of, empty if that is unknown. This list may have been changed since. */
+    private final List<TypedToken> typedTokens;
 
     ArgumentInputImpl(String originalRaw, @NotNull Collection<? extends String> input) {
+        this(originalRaw, input, List.of());
+    }
+
+    ArgumentInputImpl(String originalRaw, @NotNull Collection<? extends String> input, @NotNull List<TypedToken> typedTokens) {
         super(input);
         this.originalRaw = originalRaw;
+        this.typedTokens = List.copyOf(typedTokens);
     }
 
 
     ArgumentInputImpl(String originalRaw, @NotNull String... rawArgs) {
         super(rawArgs.length);
         this.originalRaw = originalRaw;
+        this.typedTokens = List.of();
         this.addAll(Arrays.asList(rawArgs));
     }
 
     ArgumentInputImpl() {
         super();
         this.originalRaw = "";
+        this.typedTokens = List.of();
     }
 
     @Override
@@ -54,8 +64,29 @@ class ArgumentInputImpl extends ArrayList<String> implements ArgumentInput {
 
 
     @Override
+    public @NotNull String textAsTyped(int from, int to) {
+        if (from >= to || !isAsTyped()) {
+            return ArgumentInput.super.textAsTyped(from, to);
+        }
+        return originalRaw.substring(typedTokens.get(from).start(), typedTokens.get(to - 1).end());
+    }
+
+    /** Whether this list still holds the tokens of the original line, so that their places in it apply. */
+    private boolean isAsTyped() {
+        if (typedTokens.size() != size()) {
+            return false;
+        }
+        for (int i = 0; i < size(); i++) {
+            if (!typedTokens.get(i).value().equals(get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
     public @NotNull ArgumentInput copy() {
-        return new ArgumentInputImpl(originalRaw, this);
+        return new ArgumentInputImpl(originalRaw, this, typedTokens);
     }
 
     @Override

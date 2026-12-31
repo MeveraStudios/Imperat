@@ -73,6 +73,13 @@ final class CommandLineExecutionTest {
     }
 
     @Test
+    void passesGreedyTextAsItWasTyped() {
+        reading("say  it's  \"so  bad\" C:\\temp \n").execute(logger);
+
+        assertEquals(List.of("it's  \"so  bad\" C:\\temp"), logger.infos);
+    }
+
+    @Test
     void doesNotCloseTheInput() {
         var input = new TrackedInput("say one\nsay two\n");
         CommandLineImperat<ConsoleCommandSource> imperat = reading(input);

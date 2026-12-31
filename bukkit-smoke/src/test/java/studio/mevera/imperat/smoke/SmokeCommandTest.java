@@ -13,6 +13,7 @@ import org.mockbukkit.mockbukkit.ServerMock;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 
+import java.util.List;
 import java.util.stream.Stream;
 
 /** What the self test expects from a server has to be what Imperat itself makes of the line. */
@@ -36,7 +37,7 @@ class SmokeCommandTest {
     @TestFactory
     Stream<DynamicTest> answersEveryScenario() {
         imperat.registerCommand(new ToggleCommand(answers));
-        return Stream.concat(Scenario.SMOKE.stream(), Scenario.TOGGLE.stream()).map(scenario ->
+        return Stream.of(Scenario.SMOKE, List.of(Scenario.GREEDY_SPACES), Scenario.TOGGLE).flatMap(List::stream).map(scenario ->
                 DynamicTest.dynamicTest(scenario.name(), () -> assertEquals(scenario.answer(), run(scenario.line()))));
     }
 
