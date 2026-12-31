@@ -531,6 +531,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * first letter of a text and behind its first word, the suggestion provider of its argument is therefore asked more
      * than once, one time after the other: for the word under the cursor, and then for the whole text.</p>
      *
+     * <p>Like {@link Imperat#autoComplete}, this does not wait for the completions: suggestion providers usually run on
+     * another thread than the one that asks this provider.</p>
+     *
      * @since 4.5.0
      */
     protected @NotNull <BS> SuggestionProvider<BS> createRestOfLineSuggestionProvider(@NotNull Command<S> command) {
@@ -586,8 +589,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * Where greedy text can start that is not the same as the word under the cursor: at an earlier word, or at the
-     * cursor behind a space, where the text is empty while Imperat completes a blank word. There is more than one place
-     * if overloads have a different number of values before their text, or if a value or flag has several lengths.
+     * cursor behind a space, where the text is empty while Imperat completes a blank word. Directly behind a finished
+     * subcommand or a closing quote no text can start yet. There is more than one place if overloads have a different
+     * number of values before their text, or if a value or flag has several lengths.
      *
      * <p>This looks at each token once, because a client can send a very long line.</p>
      */
@@ -630,7 +634,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 start++;
             }
         }
-        if (start == line.length() && !Collections.disjoint(valueTokensBefore.getOrDefault(index, Set.of()), tokensBeforeText)) {
+        boolean cursorIsBehindASpace = start == lastWord && start == line.length();
+        if (cursorIsBehindASpace && !Collections.disjoint(valueTokensBefore.getOrDefault(index, Set.of()), tokensBeforeText)) {
             starts.add(start);
         }
         return starts;

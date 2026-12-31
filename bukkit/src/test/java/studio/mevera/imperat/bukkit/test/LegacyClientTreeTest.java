@@ -441,7 +441,6 @@ class LegacyClientTreeTest {
         assertEquals(Set.of(expected), completions(typed));
     }
 
-    /** Player names are the default, whose provider compares them with the typed value itself. */
     /** Every flag here can end in two places, so there would be text to complete all over the line. */
     @ParameterizedTest
     @ValueSource(strings = {" -at a", " -at a a a a", " -at a a a a a"})
@@ -453,6 +452,7 @@ class LegacyClientTreeTest {
         assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line));
     }
 
+    /** Player names are the default, whose provider compares them with the typed value itself. */
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '^', value = {
             "/chat send ~             | /chat send Steve, /chat send -scenario, /chat send -sc",
@@ -463,6 +463,45 @@ class LegacyClientTreeTest {
         imperat.registerCommand(new GreedyAliasBrigadierCmd());
 
         assertEquals(Set.of(expected.split(", ")), completions(typed.replace("~", "")));
+    }
+
+    @RootCommand("news")
+    public static class News {
+
+        @SubCommand("post")
+        public static class Post {
+
+            @SubCommand({"all", "everyone"})
+            public void all(BukkitCommandSource source, @Named("text") @Suggest({"good day", "bye"}) @Greedy String text) {
+            }
+        }
+    }
+
+    /** The text starts behind a space. Without one, its completions would become a part of the word before the cursor. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '^', value = {
+            "/chat send                        | ^^",
+            "/chat s                           | /chat send",
+            "/chat SEND                        | /chat send",
+            "/chat send -sc castle             | ^^",
+            "/greedysw migrate                 | ^^",
+            "/news post all                    | ^^",
+            "/news post everyone               | ^^",
+            "/news post all ~                  | /news post all good day, /news post all bye",
+            "/news POST EVERYONE               | /news POST everyone",
+            "/news post all \"a b\"              | ^^",
+            "/tell \"two w\"                     | ^^",
+            "/tell 'two w'                     | ^^",
+            "/mail send \"a b\"                  | ^^",
+            "/mail send @p -color \"dark red\"   | ^^",
+            "/mail send \"a b\" ~                | /mail send \"a b\" good day, /mail send \"a b\" good night, "
+                    + "/mail send \"a b\" bye, /mail send \"a b\" -urgent, /mail send \"a b\" -color"
+    })
+    void greedyTextIsNotCompletedDirectlyBehindAFinishedWord(String typed, String expected) {
+        List.of(new GreedyAliasBrigadierCmd(), new GreedyWithSwitchBrigadierCmd(), new TellCmd(), new News())
+                .forEach(imperat::registerCommand);
+
+        assertEquals(expected.isEmpty() ? Set.of() : Set.of(expected.split(", ")), completions(typed.replace("~", "")));
     }
 
     @RootCommand("fail")
@@ -582,7 +621,7 @@ class LegacyClientTreeTest {
         assertTrue(serverAccepts(line), "server: " + line);
     }
 
-    /** Greedy text can have more completions than Imperat has for the word under the cursor. They continue the line. */
+    /** Greedy text can have more completions than Imperat has for the word under the cursor. They are for the whole text. */
     private int assertCompletesLikeImperat(LegacyClient client, String typed) {
         String kept = typed.substring(0, typed.lastIndexOf(' ') + 1);
         Set<String> expected = imperat.autoComplete(imperat.wrapSender(player), typed.substring(1)).join().stream()
@@ -593,8 +632,24 @@ class LegacyClientTreeTest {
         assertTrue(completed.containsAll(expected), typed + " should have " + expected + " but has " + completed);
 
         completed.removeAll(expected);
-        completed.forEach(line -> assertTrue(line.regionMatches(true, 0, typed, 0, typed.length()), typed + " became " + line));
+        completed.forEach(line -> assertTrue(completesText(typed, line), typed + " became " + line));
         return expected.isEmpty() ? 0 : 1;
+    }
+
+    /** Whether {@code line} continues what is typed with text that starts at the cursor, or at an earlier word where Imperat suggests it. */
+    private boolean completesText(String typed, String line) {
+        if (!line.regionMatches(true, 0, typed, 0, typed.length())) {
+            return false;
+        }
+        if (typed.endsWith(" ")) {
+            return true;
+        }
+        for (int start = typed.indexOf(' ') + 1; start > 0; start = typed.indexOf(' ', start) + 1) {
+            if (imperat.autoComplete(imperat.wrapSender(player), typed.substring(1, start)).join().contains(line.substring(start))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Set<String> usageAfter(String... path) {
