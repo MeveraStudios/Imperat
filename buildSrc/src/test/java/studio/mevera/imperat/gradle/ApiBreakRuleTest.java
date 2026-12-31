@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import japicmp.cmp.JApiCmpArchive;
 import japicmp.cmp.JarArchiveComparator;
 import japicmp.cmp.JarArchiveComparatorOptions;
+import japicmp.filter.AnnotationBehaviorFilter;
 import japicmp.model.JApiClass;
 import me.champeau.gradle.japicmp.report.Severity;
 import me.champeau.gradle.japicmp.report.ViolationsGenerator;
@@ -68,11 +69,143 @@ class ApiBreakRuleTest {
     }
 
     @Test
+    void allowsAnythingInNewTypes() throws IOException {
+        assertBreaks(
+                "public class Api { public static int count; }",
+                "public class Api { public static int count;"
+                        + " public static class Names extends java.util.ArrayList<String> { }"
+                        + " public static abstract class Task implements Runnable { }"
+                        + " public static class Impl extends Api { public static int count; } }"
+        );
+    }
+
+    @Test
+    void allowsClassesToInheritImplementedMethods() throws IOException {
+        assertBreaks(
+                "public class Api { public static class Task { } public static class Names { } public static abstract class Base { }"
+                        + " public static class Impl implements Runnable { public void run() {} } public static class Loop { }"
+                        + " public interface Looping extends Runnable { default void run() {} } }",
+                "public class Api { public static class Task extends Impl { } public static class Names extends java.util.ArrayList<String> { }"
+                        + " public static abstract class Base extends java.util.ArrayList<String> { }"
+                        + " public static class Impl implements Runnable { public void run() {} } public static class Loop implements Looping, Runnable { }"
+                        + " public interface Looping extends Runnable { default void run() {} } }"
+        );
+    }
+
+    @Test
+    void reportsNewInheritedAbstractMethods() throws IOException {
+        assertBreaks(
+                "public interface Api { abstract class Task { } abstract class Impl extends Base { } abstract class Kept implements Runnable { public void run() {} } }"
+                        + " abstract class Base { }",
+                "public interface Api extends Runnable { abstract class Task implements Runnable { } abstract class Impl extends Base { }"
+                        + " abstract class Kept implements Runnable { } }"
+                        + " abstract class Base { protected abstract void stop(int code); }",
+                "Class Api$Impl: INHERITED_ABSTRACT_METHOD_ADDED Base.stop(int)",
+                "Class Api$Kept: INHERITED_ABSTRACT_METHOD_ADDED java.lang.Runnable.run()",
+                "Class Api$Task: INHERITED_ABSTRACT_METHOD_ADDED java.lang.Runnable.run()",
+                "Class Api: INHERITED_ABSTRACT_METHOD_ADDED java.lang.Runnable.run()",
+                "Method Api$Kept.run(): METHOD_REMOVED"
+        );
+    }
+
+    @Test
+    void allowsMovingAbstractMethodToSuperInterface() throws IOException {
+        assertBreaks(
+                "public class Api { public interface Task { void run(); } public static abstract class Impl implements Task { } }",
+                "public class Api { public interface Runner { void run(); } public interface Task extends Runner { }"
+                        + " public static abstract class Impl implements Task { } }"
+        );
+    }
+
+    @Test
+    void allowsNewAbstractMethodsWherePluginsCannotImplementThem() throws IOException {
+        assertBreaks(
+                "public sealed interface Api { final class Impl implements Api { } enum Mode { A, B; public void run() {} } }",
+                "public sealed interface Api { void run(); final class Impl implements Api { public void run() {} }"
+                        + " enum Mode implements Runnable { A { public void stop() {} }, B { public void stop() {} };"
+                        + " public void run() {} public abstract void stop(); } }"
+        );
+    }
+
+    @Test
+    void reportsNewAbstractMethodOfSealedTypeInItsOpenSubtype() throws IOException {
+        assertBreaks(
+                "public sealed interface Api { non-sealed abstract class Base implements Api { } }",
+                "public sealed interface Api { void run(); non-sealed abstract class Base implements Api { } }",
+                "Class Api$Base: INHERITED_ABSTRACT_METHOD_ADDED Api.run()"
+        );
+    }
+
+    @Test
+    void reportsTypesThatPluginsCanNoLongerExtend() throws IOException {
+        assertBreaks(
+                "public class Api { public static class Base { } public static final class Closed { } public enum Mode { A { }, B } }",
+                "public class Api { public static sealed class Base { } public static final class Impl extends Base { }"
+                        + " public static sealed class Closed { } public static final class More extends Closed { } public enum Mode { A, B } }",
+                "Class Api$Base: CLASS_NOW_SEALED"
+        );
+    }
+
+    @Test
+    void allowsOpeningSealedType() throws IOException {
+        assertBreaks(
+                "public sealed interface Api extends Runnable { final class Impl implements Api { public void run() {} } }",
+                "public interface Api extends Runnable { final class Impl implements Api { public void run() {} } }"
+        );
+    }
+
+    @Test
+    void ignoresInheritedInternalMethods() throws IOException {
+        assertBreaks(
+                "public class Api { public interface Base { } public interface Sub extends Base { } }",
+                "public class Api { public interface Base { @org.jetbrains.annotations.ApiStatus.Internal void sync(); }"
+                        + " public interface Sub extends Base { } }"
+        );
+    }
+
+    @Test
+    void allowsImplementingAbstractMethod() throws IOException {
+        assertBreaks(
+                "public interface Api { void run(); void stop(); abstract class Base { public abstract void close(); }"
+                        + " sealed interface Closed { void open(); } final class Impl implements Closed { public void open() {} } }",
+                "public interface Api { void run(); default void stop() {} abstract class Base { public void close() {} }"
+                        + " sealed interface Closed { default void open() {} } final class Impl implements Closed { } }"
+        );
+    }
+
+    @Test
+    void reportsInterfaceThatCanNoLongerBeLambda() throws IOException {
+        assertBreaks(
+                "public interface Api { void run(); boolean equals(Object other); interface Sub extends Api { } }",
+                "public interface Api { default void run() {} boolean equals(Object other); interface Sub extends Api { } }",
+                "Class Api$Sub: INTERFACE_NO_LONGER_FUNCTIONAL",
+                "Class Api: INTERFACE_NO_LONGER_FUNCTIONAL"
+        );
+    }
+
+    @Test
     void allowsOnlyOptionalNewAnnotationAttributes() throws IOException {
         assertBreaks(
                 "public @interface Api { String value(); }",
                 "public @interface Api { String value(); String description() default \"\"; int order(); }",
                 "Method Api.order(): METHOD_ABSTRACT_ADDED_TO_CLASS"
+        );
+    }
+
+    @Test
+    void reportsRemovedDefaultOfAnnotationAttribute() throws IOException {
+        assertBreaks(
+                "public @interface Api { String[] examples() default {}; }",
+                "public @interface Api { String[] examples(); }",
+                "Method Api.examples(): ANNOTATION_DEFAULT_REMOVED"
+        );
+    }
+
+    @Test
+    void allowsNewOrChangedDefaultOfAnnotationAttribute() throws IOException {
+        assertBreaks(
+                "public @interface Api { String value(); int order() default 0; }",
+                "public @interface Api { String value() default \"\"; int order() default 1; }"
         );
     }
 
@@ -112,8 +245,72 @@ class ApiBreakRuleTest {
         assertBreaks(
                 "public class Api { public static class A extends java.util.Timer { } public static class B implements Runnable, Cloneable { public void run() {} } }",
                 "public class Api { public static class A { } public static final class B implements Runnable { public void run() {} } }",
-                "Class Api$A: SUPERCLASS_REMOVED",
-                "Class Api$B: CLASS_NOW_FINAL, INTERFACE_REMOVED"
+                "Class Api$A: SUPERCLASS_REMOVED java.util.Timer -> java.lang.Object",
+                "Class Api$B: CLASS_NOW_FINAL, INTERFACE_REMOVED java.lang.Cloneable"
+        );
+    }
+
+    @Test
+    void namesMembersRemovedFromHiddenSuperclass() throws IOException {
+        assertBreaks(
+                "public class Api extends Base { public void own() {} }"
+                        + " class Base extends Root { public int size; public int kept; protected void stop(String why) {} public void own() {} }"
+                        + " class Root { public void run() {} public void pause() {} void hidden() {} }",
+                "public class Api extends Base { public void own() {} }"
+                        + " class Base extends Root { public int kept; }"
+                        + " class Root { public void pause() {} }",
+                "Class Api: FIELD_REMOVED_IN_SUPERCLASS size, METHOD_REMOVED_IN_SUPERCLASS run(),"
+                        + " METHOD_REMOVED_IN_SUPERCLASS stop(java.lang.String)"
+        );
+    }
+
+    @Test
+    void namesMethodRemovedTogetherWithItsOverride() throws IOException {
+        assertBreaks(
+                "public class Api { public void run() {} public static class Impl extends Api { public void run() {} } }",
+                "public class Api { public static class Impl extends Api { } }",
+                "Class Api$Impl: METHOD_REMOVED_IN_SUPERCLASS run()",
+                "Method Api.run(): METHOD_REMOVED"
+        );
+    }
+
+    @Test
+    void ignoresMethodRemovedFromSuperclassThatTypeDidNotHaveBefore() throws IOException {
+        assertBreaks(
+                "public class Api { public static class Base { } public static class Other extends Base { public void run() {} }"
+                        + " public static class Impl extends Base { } }",
+                "public class Api { public static class Base { } public static class Other extends Base { }"
+                        + " public static class Impl extends Other { } }",
+                "Method Api$Other.run(): METHOD_REMOVED"
+        );
+    }
+
+    @Test
+    void namesChangedTypes() throws IOException {
+        assertBreaks(
+                "public class Api { public int size; public void run() {} }",
+                "public class Api { public long size; public String run() { return null; } }",
+                "Field Api.size: FIELD_TYPE_CHANGED int -> long",
+                "Method Api.run(): METHOD_RETURN_TYPE_CHANGED void -> java.lang.String"
+        );
+    }
+
+    @Test
+    void reportsRemovedMethodWithoutItsBridge() throws IOException {
+        assertBreaks(
+                "public class Api implements java.util.function.Consumer<String> { public void accept(String name) {} }",
+                "public class Api { }",
+                "Class Api: INTERFACE_REMOVED java.util.function.Consumer",
+                "Method Api.accept(java.lang.String): METHOD_REMOVED"
+        );
+    }
+
+    @Test
+    void ignoresChangesOfWhatWasNotVisibleBefore() throws IOException {
+        assertBreaks(
+                "public class Api { void load() {} static abstract class Task { } @interface Info { int order() default 0; } }",
+                "public class Api { public void load() throws Exception {} public static abstract class Task implements Runnable { }"
+                        + " public @interface Info { int order(); } }"
         );
     }
 
@@ -153,6 +350,21 @@ class ApiBreakRuleTest {
         );
     }
 
+    @Test
+    void acceptingRemovedInterfaceDoesNotAcceptAnother() throws IOException {
+        String oldApi = "public class Api implements Runnable, Cloneable { public void run() {} }";
+        ApiBreakRule rule = new ApiBreakRule(Map.of("Class Api: INTERFACE_REMOVED java.lang.Cloneable", "was never cloneable"));
+
+        assertEquals(
+                List.of("accepted Class Api: INTERFACE_REMOVED java.lang.Cloneable (was never cloneable)"),
+                violations(oldApi, "public class Api implements Runnable { public void run() {} }", rule)
+        );
+        assertEquals(
+                List.of("error Class Api: INTERFACE_REMOVED java.lang.Cloneable, INTERFACE_REMOVED java.lang.Runnable"),
+                violations(oldApi, "public class Api { public void run() {} }", rule)
+        );
+    }
+
     private void assertBreaks(String oldApi, String newApi, String... expected) throws IOException {
         List<String> errors = Stream.of(expected).map(apiBreak -> Severity.error + " " + apiBreak).toList();
         assertEquals(errors, violations(oldApi, newApi, new ApiBreakRule(Map.of())));
@@ -164,6 +376,7 @@ class ApiBreakRuleTest {
 
         JarArchiveComparatorOptions options = new JarArchiveComparatorOptions();
         options.setClassPathMode(JarArchiveComparatorOptions.ClassPathMode.TWO_SEPARATE_CLASSPATHS);
+        options.getFilters().getExcludes().add(new AnnotationBehaviorFilter("@" + ApiBreakRule.INTERNAL));
         List<JApiClass> classes = new JarArchiveComparator(options).compare(
                 new JApiCmpArchive(oldJar.toFile(), "old"),
                 new JApiCmpArchive(newJar.toFile(), "new")
@@ -182,8 +395,10 @@ class ApiBreakRuleTest {
         Path source = Files.createDirectories(directory.resolve(version)).resolve("Api.java");
         Path classes = directory.resolve(version + "-classes");
         Path jar = directory.resolve(version + ".jar");
+        Path annotation = source.resolveSibling("ApiStatus.java");
         Files.writeString(source, api);
-        run("javac", "-d", classes.toString(), source.toString());
+        Files.writeString(annotation, "package org.jetbrains.annotations; public class ApiStatus { public @interface Internal { } }");
+        run("javac", "-d", classes.toString(), source.toString(), annotation.toString());
         run("jar", "--create", "--file", jar.toString(), "-C", classes.toString(), ".");
         return jar;
     }

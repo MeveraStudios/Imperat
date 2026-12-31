@@ -4,11 +4,18 @@ import studio.mevera.imperat.gradle.ApiBreakRule
 
 // Applied to every published module. checkApiCompatibility compares the module with its last release and fails when a
 // plugin compiled against that release would no longer link or compile. Run it for one module with
-// ./gradlew :core:checkApiCompatibility, the reports are in build/reports/api-compatibility. A new module has no last
+// ./gradlew :core:checkApiCompatibility, the report is build/reports/api-compatibility/breaks.md. A new module has no last
 // release to compare with: disable the task in its build file until the baseline contains it.
 //
 // Types and members marked @ApiStatus.Internal are left out, so marking a released one counts as removing it. The
 // package context.internal is not left out, because it contains types that plugins do use, like ContextFactory.
+//
+// A passing check does not prove that nothing breaks. Among the things that it does not notice are:
+// - an annotation that may be used in fewer places (@Target), only once (no @Repeatable) or not at runtime (@Retention)
+// - an abstract method marked @ApiStatus.Internal that is added to a type that plugins can implement
+// - other type arguments of a superclass or interface, like ArgumentType<S, Integer> instead of ArgumentType<S, String>
+// - changes of a protected nested type that becomes public in the same release
+// - a constant with a new value (compiled plugins keep the old one), and every other change of behaviour
 
 val baselineVersion = rootProject.extra["apiBaselineVersion"] as String
 val acceptedBreaksFile = rootProject.file("gradle/accepted-api-breaks.txt")
@@ -57,13 +64,10 @@ val checkApiCompatibility = tasks.register<JapicmpTask>("checkApiCompatibility")
     newClasspath.from(tasks.named("jar"), configurations.named("compileClasspath"))
 
     accessModifier.set("protected")
-    annotationExcludes.add("@org.jetbrains.annotations.ApiStatus\$Internal")
+    annotationExcludes.add("@" + ApiBreakRule.INTERNAL)
 
-    // Every change, compatible or not.
-    onlyModified.set(true)
-    htmlOutputFile.set(reports.map { it.file("changes.html") })
-
-    // Only the breaks. They decide whether the check fails.
+    // Do not add one of japicmp's own reports, like htmlOutputFile. It drops what japicmp considers unchanged before
+    // ApiBreakRule sees it, and that includes an annotation attribute that lost its default.
     inputs.file(acceptedBreaksFile).withPathSensitivity(PathSensitivity.NONE)
     richReport {
         title.set(project.name)
