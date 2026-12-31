@@ -38,7 +38,20 @@ final class SlashCommandMapper {
         return mapCommand(command).commandData();
     }
 
+    /**
+     * @throws IllegalArgumentException if Discord has no way to show the command, such as a third level of
+     *                                  subcommands whose joined name is taken or too long
+     */
     SlashMapping mapCommand(Command<JdaCommandSource> command) {
+        try {
+            return createMapping(command);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "The command '" + command.getName() + "' cannot be a slash command: " + e.getMessage(), e);
+        }
+    }
+
+    private SlashMapping createMapping(Command<JdaCommandSource> command) {
         String commandName = command.getName().toLowerCase();
 
         SlashCommandData data = Commands.slash(commandName, command.getDescription().getValueOrElse("N/A"));
@@ -57,8 +70,8 @@ final class SlashCommandMapper {
 
         Map<List<String>, UsageBucket> buckets = bucketize(usagePaths);
         buckets.forEach((path, bucket) -> {
-            if (path.isEmpty()) {
-                return;
+            if (hasSubcommands(path, buckets.keySet())) {
+                return; // Discord cannot run a command or a group that has subcommands.
             }
 
             if (path.size() == 1) {
@@ -91,6 +104,10 @@ final class SlashCommandMapper {
         return new SlashMapping(commandName, data, invocations);
     }
 
+    private static boolean hasSubcommands(List<String> path, Collection<List<String>> paths) {
+        return paths.stream().anyMatch(other -> other.size() > path.size() && other.subList(0, path.size()).equals(path));
+    }
+
     private Map<List<String>, UsageBucket> bucketize(Collection<UsagePath> usagePaths) {
         Map<List<String>, UsageBucket> buckets = new LinkedHashMap<>();
         for (UsagePath usage : usagePaths) {
@@ -98,6 +115,9 @@ final class SlashCommandMapper {
             bucket.setDescriptionIfAbsent(usage.description());
             bucket.includeUsage(usage.parameters());
             bucket.includeFlags(usage.flags());
+            if (usage.hasLiterals()) {
+                bucket.makeNewOptionsOptional();
+            }
         }
         return buckets;
     }
@@ -119,31 +139,34 @@ final class SlashCommandMapper {
         List<UsagePath> paths = new ArrayList<>();
         List<Argument<JdaCommandSource>> inheritedForChildren = new ArrayList<>(inherited);
 
-        for (var mainPathway : command.getDedicatedPathways()) {
-            for (Argument<JdaCommandSource> parameter : mainPathway.getArguments()) {
-                if (!parameter.isCommand()) {
-                    inheritedForChildren.add(parameter);
+        for (CommandPathway<JdaCommandSource> usage : command.getDedicatedPathways()) {
+            List<String> usagePath = new ArrayList<>(path);
+            List<Argument<JdaCommandSource>> parameters = new ArrayList<>();
+            for (Argument<JdaCommandSource> argument : usage.getArguments()) {
+                if (argument.isCommand()) {
+                    // The pathways of @PathwayCommand belong to the root and hold their literals as arguments.
+                    usagePath.add(argument.getName().toLowerCase());
+                } else {
+                    parameters.add(argument);
                 }
             }
-        }
 
-        if (command.getSubCommands().isEmpty()) {
-            for (CommandPathway<JdaCommandSource> usage : command.getDedicatedPathways()) {
-                List<Argument<JdaCommandSource>> parameters = new ArrayList<>(inherited);
-                for (Argument<JdaCommandSource> parameter : usage.getArguments()) {
-                    if (!parameter.isCommand()) {
-                        parameters.add(parameter);
-                    }
+            boolean hasLiterals = usagePath.size() > path.size();
+            if (!hasLiterals) {
+                inheritedForChildren.addAll(parameters);
+                if (!command.getSubCommands().isEmpty()) {
+                    continue;
                 }
-                List<FlagArgument<JdaCommandSource>> flags = new ArrayList<>(usage.getFlagExtractor().getRegisteredFlags());
-                paths.add(new UsagePath(
-                        List.copyOf(path),
-                        List.copyOf(parameters),
-                        List.copyOf(flags),
-                        usage.getDescription().getValueOrElse("N/A")
-                ));
             }
-            return paths;
+
+            parameters.addAll(0, inherited);
+            paths.add(new UsagePath(
+                    List.copyOf(usagePath),
+                    List.copyOf(parameters),
+                    List.copyOf(usage.getFlagExtractor().getRegisteredFlags()),
+                    usage.getDescription().getValueOrElse("N/A"),
+                    hasLiterals
+            ));
         }
 
         for (Command<JdaCommandSource> sub : command.getSubCommands()) {
@@ -250,11 +273,16 @@ final class SlashCommandMapper {
         return OptionType.STRING;
     }
 
+    /**
+     * @param path        the names of the subcommands that lead to the usage
+     * @param hasLiterals whether the pathway itself holds some of these names
+     */
     private record UsagePath(
             List<String> path,
             List<Argument<JdaCommandSource>> parameters,
             List<FlagArgument<JdaCommandSource>> flags,
-            String description
+            String description,
+            boolean hasLiterals
     ) {
     }
 
@@ -398,6 +426,7 @@ final class SlashCommandMapper {
         private final Map<String, OptionSpec> options = new LinkedHashMap<>();
         private final Map<String, FlagArgument<JdaCommandSource>> flagOptions = new LinkedHashMap<>();
         private String description = "";
+        private boolean newOptionsAreOptional;
 
         void setDescriptionIfAbsent(String description) {
             if (this.description == null || this.description.isEmpty()) {
@@ -412,12 +441,16 @@ final class SlashCommandMapper {
                 flagOptions.remove(optionName);
                 options.compute(optionName, (key, existing) -> {
                     if (existing == null) {
-                        return OptionSpec.from(
+                        OptionSpec added = OptionSpec.from(
                                 optionName,
                                 parameter,
                                 mapOptionType(parameter),
                                 mapChannelTypes(parameter)
                         );
+                        if (newOptionsAreOptional) {
+                            added.markOptional();
+                        }
+                        return added;
                     }
                     existing.merge(parameter, mapOptionType(parameter));
                     return existing;
@@ -430,6 +463,15 @@ final class SlashCommandMapper {
                     spec.markOptional();
                 }
             }
+        }
+
+        /**
+         * From now on, an option that the usages so far do not have is optional, so that they stay runnable.
+         * Only pathways with literals ask for this. Of overloaded {@code @Execute} methods, a later one still
+         * adds its options as they are declared.
+         */
+        void makeNewOptionsOptional() {
+            newOptionsAreOptional = true;
         }
 
         /**
