@@ -1,0 +1,532 @@
+package studio.mevera.imperat.tests.regression;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import studio.mevera.imperat.annotations.types.Default;
+import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.Flag;
+import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.InheritedArg;
+import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.Permission;
+import studio.mevera.imperat.annotations.types.Processor;
+import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.annotations.types.SubCommand;
+import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.annotations.types.Values;
+import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.Either;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.CommandContext;
+import studio.mevera.imperat.context.ExecutionResult;
+import studio.mevera.imperat.context.NamedArgumentInput;
+import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.exception.InvalidSyntaxException;
+import studio.mevera.imperat.exception.PermissionDeniedException;
+import studio.mevera.imperat.tests.TestCommandSource;
+import studio.mevera.imperat.tests.TestImperat;
+import studio.mevera.imperat.tests.TestImperatConfig;
+import studio.mevera.imperat.tests.parameters.TriCoord;
+import studio.mevera.imperat.tests.parameters.TriCoordArgumentType;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+/** Input that arrives by argument name binds by that name, and its text is never read as command syntax. */
+@DisplayName("Named argument input")
+class NamedArgumentInputTest {
+
+    private final List<Object> received = new ArrayList<>();
+    private String denied = "";
+
+    private final TestImperat imperat = TestImperatConfig.builder()
+                                                .permissionChecker((source, permission) -> !denied.equals(permission))
+                                                .argType(TriCoord.class, new TriCoordArgumentType())
+                                                .argType(Color.class, new ColorArgument())
+                                                .argType(Words.class, new WordsArgument())
+                                                .build();
+
+    // ---------------------------------------------------------------- how each kind of type reads its value
+
+    @Test
+    void wrappersOfAStringGetTheWholeText() {
+        imperat.registerCommand(new Wrapped());
+
+        run("wrapped", Map.of("maybe", "a  \"b\"", "either", "5 apples", "later", "c \"d e\""));
+        run("wrapped", Map.of("maybe", "\"a b\"", "either", "5", "later", "\"d e\""));
+
+        assertThat(received).containsExactly(
+                "a  \"b\"", "5 apples", "c \"d e\"",
+                "\"a b\"", 5, "\"d e\"");
+    }
+
+    @Test
+    void containersReadOneElementPerWord() {
+        imperat.registerCommand(new Containers());
+
+        run("numbers", Map.of("values", " 1  -2 3 "));
+        run("words", Map.of("values", "a  'b c' -d"));
+        run("pairs", Map.of("values", "x,1  y,-2"));
+
+        // An element cannot hold a space in a typed line either.
+        assertThat(received).containsExactly(List.of(1, -2, 3), List.of("a", "b", "c", "-d"), Map.of("x", 1, "y", -2));
+    }
+
+    @Test
+    void typesReadingTheCursorThemselvesGetTokensOrElseTheWholeText() {
+        imperat.registerCommand(new Custom());
+
+        run("custom", Map.of("words", "a \"b c\" d", "color", "dark red"));
+
+        assertThat(received).containsExactly(new Words(List.of("a", "b c", "d")), new Color("dark red"));
+    }
+
+    @Test
+    void aFixedNumberOfTokensHasToMatch() {
+        imperat.registerCommand(new Teleport());
+
+        run("tp", Map.of("to", "1  -2 3"));
+        assertThat(received).hasToString("[TriCoord{1.0,-2.0,3.0}]");
+
+        assertThat(execute("tp", Map.of("to", "1 2")).getError()).isInstanceOf(InvalidSyntaxException.class);
+        assertThat(execute("tp", Map.of("to", "1 2 3 4")).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    @Test
+    void greedyTextIsUnchangedUpToItsLimit() {
+        imperat.registerCommand(new GreedyTexts());
+
+        run("say", Map.of("text", " a  \"b\" -loud "));
+        run("title", Map.of("text", "a  \"b\""));
+        run("title", Map.of("text", "one two three four"));
+
+        assertThat(received).containsExactly(" a  \"b\" -loud ", "a  \"b\"", "one two three");
+    }
+
+    // ---------------------------------------------------------------- empty values
+
+    @Test
+    void anEmptyTextIsAValue() {
+        imperat.registerCommand(new Wrapped());
+        imperat.registerCommand(new Moods());
+
+        run("wrapped", Map.of("maybe", "", "either", "", "later", ""));
+        run("nick", Map.of("name", ""));
+
+        assertThat(received).containsExactly("", "", "", "");
+    }
+
+    @Test
+    void anEmptyValueForAnOptionalArgumentIsStillCheckedLikeInput() {
+        imperat.registerCommand(new Moods());
+
+        assertThat(execute("mood", Map.of("mood", "")).getError()).as("rejected by @Values").isNotNull();
+        assertThat(execute("mood", Map.of("level", "")).getError()).as("not a number").isNotNull();
+        assertThat(received).isEmpty();
+    }
+
+    @Test
+    void anEmptyTypedTokenIsStillRefused() {
+        imperat.registerCommand(new Moods());
+
+        assertThat(imperat.execute(source(), "nick \"\"").getError()).hasMessageContaining("Input is empty");
+    }
+
+    // ---------------------------------------------------------------- flags
+
+    @Test
+    void flagsBindByNameWhateverTheirValueLooksLike() {
+        imperat.registerCommand(new Flags());
+
+        run("flags", Map.of("silent", "true", "reason", "-silent \"x\"", "at", "1 2 3"));
+        run("flags", Map.of("SILENT", "false", "count", "4"));
+
+        assertThat(received).containsExactly(
+                "note=none count=1 silent=true reason=-silent \"x\" at=" + new TriCoord(1, 2, 3),
+                "note=none count=4 silent=false reason=null at=null");
+    }
+
+    @Test
+    void aRejectedFlagValueReportsTheReasonOfItsType() {
+        imperat.registerCommand(new Flags());
+
+        assertThat(execute("flags", Map.of("at", "a b c")).getError()).hasMessage("Coordinates must be numbers: 'a b c'");
+        assertThat(execute("flags", Map.of("at", "1 2")).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    // ---------------------------------------------------------------- selecting a pathway
+
+    @Test
+    void theNamesSelectTheOverload() {
+        imperat.registerSimpleCommand(overloads());
+
+        run("pick", Map.of("a", "1"));
+        run("pick", Map.of("a", "1", "b", "x y"));
+        run("pick", Map.of("a", "one"));
+        run("pick", Map.of("c", "2"));
+
+        assertThat(received).containsExactly("number 1", "number 1 with x y", "text one", "optional 2");
+    }
+
+    @Test
+    void namesNoPathwayTakesTogetherAreAnInvalidSyntaxWithTheClosestUsage() {
+        imperat.registerSimpleCommand(overloads());
+
+        assertThat(execute("pick", Map.of("a", "1", "c", "2")).getError())
+                .isInstanceOfSatisfying(InvalidSyntaxException.class, error -> {
+                    assertThat(error.getInvalidUsage()).startsWith("/pick ").contains("1").contains("2");
+                    assertThat(error.getClosestUsage()).isNotNull();
+                    assertThat(error.getClosestUsage().getArguments()).extracting(Argument::getName).startsWith("a");
+                });
+        assertThat(received).isEmpty();
+    }
+
+    @Test
+    void aValueEveryPathwayRejectsReportsTheReasonOfItsType() {
+        imperat.registerCommand(new Moods());
+
+        var typed = imperat.execute(source(), "level x").getError();
+        var named = execute("level", Map.of("level", "x")).getError();
+
+        assertThat(named).isExactlyInstanceOf(typed.getClass()).isInstanceOf(CommandException.class).hasMessage(typed.getMessage());
+    }
+
+    private Command<TestCommandSource> overloads() {
+        return Command.create(imperat, "pick")
+                       .pathway(CommandPathway.<TestCommandSource>builder()
+                                        .arguments(Argument.requiredInt("a"))
+                                        .execute((source, ctx) -> received.add("number " + ctx.getArgument("a"))))
+                       .pathway(CommandPathway.<TestCommandSource>builder()
+                                        .arguments(Argument.requiredInt("a"), Argument.requiredText("b"))
+                                        .execute((source, ctx) -> received.add(
+                                                "number " + ctx.getArgument("a") + " with " + ctx.getArgument("b"))))
+                       .pathway(CommandPathway.<TestCommandSource>builder()
+                                        .arguments(Argument.requiredText("a"))
+                                        .execute((source, ctx) -> received.add("text " + ctx.getArgument("a"))))
+                       .pathway(CommandPathway.<TestCommandSource>builder()
+                                        .arguments(Argument.optionalInt("c"))
+                                        .execute((source, ctx) -> received.add("optional " + ctx.getArgument("c"))))
+                       .build();
+    }
+
+    // ---------------------------------------------------------------- subcommands
+
+    @Test
+    void theWayToASubcommandMayLeadThroughArguments() {
+        imperat.registerCommand(new Rank());
+
+        run("rank", List.of("set"), Map.of("rank", "Vice Admin", "player", "bob"));
+        run("rank", List.of("reset"), Map.of("rank", "Vice Admin", "hard", "true"));
+
+        assertThat(received).containsExactly("Vice Admin set bob", "Vice Admin reset true");
+    }
+
+    @Test
+    void aSubcommandBesideTheArgumentsOfItsParentStillGetsThem() {
+        imperat.registerCommand(new Rank());
+
+        run("rank", List.of("list"), Map.of("rank", "Vice Admin", "page", "2"));
+        run("rank", List.of("list"), Map.of("page", "2"));
+
+        assertThat(received).containsExactly("Vice Admin page 2", "null page 2");
+    }
+
+    @Test
+    void onlyTheNamedSubcommandRuns() {
+        imperat.registerCommand(new Rank());
+
+        // The values are no subcommand names, and a missing or unknown subcommand is not guessed.
+        run("rank", Map.of("rank", "list"));
+        assertThat(received).containsExactly("info list");
+
+        assertThat(execute("rank", List.of("unknown"), Map.of("rank", "x")).getError()).isInstanceOf(InvalidSyntaxException.class);
+        assertThat(execute("rank", Map.of("rank", "x", "player", "bob")).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    @Test
+    void permissionsOfSubcommandsAndTheirArgumentsAreChecked() {
+        imperat.registerCommand(new Rank());
+
+        denied = "rank.warp";
+        assertThat(execute("rank", List.of("warp"), Map.of()).getError()).isInstanceOf(PermissionDeniedException.class);
+        assertThat(execute("rank", List.of("warp"), Map.of("warp", "x")).getError()).isInstanceOf(PermissionDeniedException.class);
+
+        denied = "rank.warp.name";
+        run("rank", List.of("warp"), Map.of());
+        assertThat(execute("rank", List.of("warp"), Map.of("warp", "x")).getError()).isInstanceOf(PermissionDeniedException.class);
+
+        assertThat(received).containsExactly("warp null");
+    }
+
+    // ---------------------------------------------------------------- the typed line
+
+    @Test
+    void theListShowsTheInputAsALine() {
+        var input = NamedArgumentInput.of(List.of("set"), Map.of("Name", "a b"), List.of("set", "-x", "a b"));
+
+        assertThat(input).containsExactly("set", "-x", "a b");
+        assertThat(input.getOriginalRaw()).isEqualTo("set -x a b");
+        assertThat(input.value("nAME")).isEqualTo("a b");
+        assertThat(input.value("other")).isNull();
+        assertThat(input.isRewritten()).isFalse();
+
+        ArgumentInput copy = input.copy();
+        copy.add("more");
+        assertThat(copy).isInstanceOfSatisfying(NamedArgumentInput.class, named -> assertThat(named.isRewritten()).isTrue());
+        assertThat(input.isRewritten()).isFalse();
+    }
+
+    @Test
+    void aProcessorMayRewriteTheLine() {
+        imperat.registerCommand(new Rewriting());
+
+        run("rewrite", Map.of("first", "a b", "second", "2"));
+        run("rewrite", Map.of("first", "swap", "second", "2"));
+
+        assertThat(received).containsExactly("a b 2", "swapped 3");
+    }
+
+    @Test
+    void asyncExecutionBindsTheSameWay() {
+        imperat.registerCommand(new Moods());
+
+        var result = imperat.executeAsync(context("mood", List.of(), Map.of("level", "3"))).toCompletableFuture().join();
+
+        assertThat(result.getError()).isNull();
+        assertThat(received).containsExactly("calm 3");
+    }
+
+    // ---------------------------------------------------------------- running
+
+    private void run(String command, Map<String, String> values) {
+        run(command, List.of(), values);
+    }
+
+    private void run(String command, List<String> path, Map<String, String> values) {
+        assertThat(execute(command, path, values).getError()).isNull();
+    }
+
+    private ExecutionResult<TestCommandSource> execute(String command, Map<String, String> values) {
+        return execute(command, List.of(), values);
+    }
+
+    private ExecutionResult<TestCommandSource> execute(String command, List<String> path, Map<String, String> values) {
+        return imperat.execute(context(command, path, values));
+    }
+
+    private CommandContext<TestCommandSource> context(String command, List<String> path, Map<String, String> values) {
+        List<String> line = new ArrayList<>(path);
+        values.keySet().stream().sorted().map(values::get).forEach(line::add);
+        return imperat.config().getContextFactory().createContext(
+                imperat, source(), imperat.getCommand(command), command, NamedArgumentInput.of(path, values, line));
+    }
+
+    private static TestCommandSource source() {
+        return new TestCommandSource(System.out);
+    }
+
+    // ---------------------------------------------------------------- types and commands
+
+    record Color(String name) {
+
+    }
+
+    /** Reads one token through the cursor, so a typed colour of two words needs quotes. */
+    static final class ColorArgument extends ArgumentType<TestCommandSource, Color> {
+
+        @Override
+        public Color parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) throws CommandException {
+            String name = cursor.next();
+            if (!name.equals("dark red")) {
+                throw new CommandException("unknown color " + name);
+            }
+            return new Color(name);
+        }
+    }
+
+    record Words(List<String> words) {
+
+    }
+
+    /** Reads as many tokens as there are. */
+    static final class WordsArgument extends ArgumentType<TestCommandSource, Words> {
+
+        @Override
+        public Words parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) {
+            List<String> words = new ArrayList<>();
+            while (cursor.hasNext()) {
+                words.add(cursor.next());
+            }
+            return new Words(words);
+        }
+    }
+
+    @RootCommand("wrapped")
+    public final class Wrapped {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("either") Either<Integer, String> either,
+                @Named("later") CompletableFuture<String> later,
+                @Named("maybe") java.util.Optional<String> maybe
+        ) {
+            received.add(maybe.orElse(null));
+            received.add(either.getPrimary().<Object>map(number -> number).orElseGet(() -> either.getFallback().orElseThrow()));
+            received.add(later.join());
+        }
+    }
+
+    public final class Containers {
+
+        @RootCommand("numbers")
+        public void numbers(TestCommandSource source, @Named("values") int[] values) {
+            received.add(Arrays.stream(values).boxed().toList());
+        }
+
+        @RootCommand("words")
+        public void words(TestCommandSource source, @Named("values") List<String> values) {
+            received.add(List.copyOf(values));
+        }
+
+        @RootCommand("pairs")
+        public void pairs(TestCommandSource source, @Named("values") Map<String, Integer> values) {
+            received.add(Map.copyOf(values));
+        }
+    }
+
+    @RootCommand("custom")
+    public final class Custom {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("words") Words words, @Named("color") Color color) {
+            received.add(words);
+            received.add(color);
+        }
+    }
+
+    @RootCommand("tp")
+    public final class Teleport {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("to") TriCoord to) {
+            received.add(to);
+        }
+    }
+
+    public final class GreedyTexts {
+
+        @RootCommand("say")
+        public void say(TestCommandSource source, @Named("text") @Greedy String text, @Switch("loud") boolean loud) {
+            assertThat(loud).isFalse();
+            received.add(text);
+        }
+
+        @RootCommand("title")
+        public void title(TestCommandSource source, @Named("text") @Greedy(limit = 3) String text) {
+            received.add(text);
+        }
+    }
+
+    public final class Moods {
+
+        @RootCommand("nick")
+        public void nick(TestCommandSource source, @Named("name") String name) {
+            received.add(name);
+        }
+
+        @RootCommand("level")
+        public void level(TestCommandSource source, @Named("level") int level) {
+            received.add(level);
+        }
+
+        @RootCommand("mood")
+        public void mood(
+                TestCommandSource source,
+                @Named("mood") @Default("calm") @Values({"calm", "angry"}) String mood,
+                @Named("level") @Optional Integer level
+        ) {
+            received.add(mood + " " + level);
+        }
+    }
+
+    @RootCommand("flags")
+    public final class Flags {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("note") @Default("none") String note,
+                @Named("count") @Default("1") int count,
+                @Switch({"silent", "s"}) boolean silent,
+                @Flag({"reason", "r"}) String reason,
+                @Flag("at") TriCoord at
+        ) {
+            received.add("note=" + note + " count=" + count + " silent=" + silent + " reason=" + reason + " at=" + at);
+        }
+    }
+
+    @RootCommand("rank")
+    public final class Rank {
+
+        @Execute
+        public void info(TestCommandSource source, @Named("rank") String rank) {
+            received.add("info " + rank);
+        }
+
+        @SubCommand(value = "set", attachTo = "<rank>")
+        public void set(TestCommandSource source, @InheritedArg @Named("rank") String rank, @Named("player") String player) {
+            received.add(rank + " set " + player);
+        }
+
+        @SubCommand(value = "reset", attachTo = "<rank>")
+        public void reset(TestCommandSource source, @InheritedArg @Named("rank") String rank, @Switch("hard") boolean hard) {
+            received.add(rank + " reset " + hard);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @InheritedArg @Named("rank") String rank, @Named("page") int page) {
+            received.add(rank + " page " + page);
+        }
+
+        @SubCommand("warp")
+        @Permission("rank.warp")
+        public final class Warp {
+
+            @Execute
+            public void warp(TestCommandSource source, @Named("warp") @Optional @Permission("rank.warp.name") String warp) {
+                received.add("warp " + warp);
+            }
+        }
+    }
+
+    @RootCommand("rewrite")
+    public final class Rewriting {
+
+        @Processor
+        public void swap(CommandContext<TestCommandSource> context) {
+            if (context.arguments().getFirst().equals("swap")) {
+                context.arguments().set(0, "swapped");
+                context.arguments().set(1, "3");
+            }
+        }
+
+        @Execute
+        public void run(TestCommandSource source, @Named("first") String first, @Named("second") int second) {
+            received.add(first + " " + second);
+        }
+    }
+}

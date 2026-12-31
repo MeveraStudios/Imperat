@@ -10,6 +10,7 @@ import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.util.TypeWrap;
 
+import java.util.List;
 import java.util.Optional;
 
 public final class OptionalArgument<S extends CommandSource, T> extends ArgumentType<S, Optional<T>> {
@@ -44,6 +45,11 @@ public final class OptionalArgument<S extends CommandSource, T> extends Argument
     @Override
     public int getNumberOfParametersToConsume(Argument<S> argument) {
         return typeResolver.getNumberOfParametersToConsume(argument);
+    }
+
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return typeResolver.tokenizeValue(argument, value);
     }
 
     @Override

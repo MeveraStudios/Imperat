@@ -7,6 +7,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.lang.reflect.Type;
+import java.util.List;
 
 /**
  * Convenience base class for argument types that consume a <b>fixed number</b>
@@ -135,5 +136,11 @@ public abstract class SimpleArgumentType<S extends CommandSource, T> extends Arg
     @Override
     public final boolean isGreedy(Argument<S> parameter) {
         return false;
+    }
+
+    /** A type of one token gets the text unchanged; any other splits it like a typed line. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return numberOfParameters == 1 ? List.of(value) : super.tokenizeValue(argument, value);
     }
 }

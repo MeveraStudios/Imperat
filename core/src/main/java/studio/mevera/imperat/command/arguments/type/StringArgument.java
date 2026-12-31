@@ -4,8 +4,11 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.priority.Priority;
+
+import java.util.List;
 
 /**
  * String argument that adapts at runtime to its declaring {@link Argument}:
@@ -22,7 +25,8 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
     @Override
     public String parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor) throws CommandException {
         String input = isGreedy(argument) ? cursor.collectRemaining() : cursor.nextOrNull();
-        if (input == null || input.isEmpty()) {
+        // An empty named value was supplied on purpose, unlike an empty token in a typed line.
+        if (input == null || input.isEmpty() && !(context.arguments() instanceof NamedArgumentInput)) {
             throw new IllegalArgumentException("Input is empty");
         }
         return input;
@@ -36,6 +40,12 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
     @Override
     public int getNumberOfParametersToConsume(Argument<S> argument) {
         return isGreedy(argument) ? -1 : 1;
+    }
+
+    /** A string is the text itself, unchanged. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return List.of(value);
     }
 
     @Override

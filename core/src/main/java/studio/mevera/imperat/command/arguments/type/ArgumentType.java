@@ -5,6 +5,7 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
@@ -206,6 +207,24 @@ public abstract class ArgumentType<S extends CommandSource, T>
      */
     public @NotNull SortedSet<Integer> getTokenCounts(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
         return new TreeSet<>(Set.of(Math.max(1, getNumberOfParametersToConsume(argument))));
+    }
+
+    /**
+     * Cuts the complete text of one value into the tokens {@link #parse} reads, for platforms that hand over
+     * each argument's value on its own, such as the options of a Discord slash command.
+     *
+     * <p>By default the text is split like a typed line. A type that is given one token anyway, or that
+     * reads "the rest of the line", should return the text unchanged as the only token.</p>
+     *
+     * @param argument the argument the value was supplied for
+     * @param value the unchanged text of the value, possibly empty
+     * @return the tokens to parse
+     * @since 4.5.0
+     */
+    @ApiStatus.Experimental
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        List<String> tokens = ArgumentInput.parse(value);
+        return tokens.size() > 1 ? tokens : List.of(value);
     }
 
     /**
