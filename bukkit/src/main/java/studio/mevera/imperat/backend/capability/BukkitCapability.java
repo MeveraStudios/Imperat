@@ -43,14 +43,14 @@ public enum BukkitCapability {
      * register commands after that event.
      *
      * <ul>
-     *   <li><b>Range:</b> Paper 1.21.4+</li>
+     *   <li><b>Range:</b> Paper 1.20.6+</li>
      *   <li><b>Platform:</b> Paper only</li>
      * </ul>
      */
     MODERN_NATIVE_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOrOver(1, 21, 4)
+            return Version.isOrOver(1, 20, 6)
                     && probe.exists("io.papermc.paper.command.brigadier.Commands")
                     && probe.exists("io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents");
         }
@@ -60,11 +60,12 @@ public enum BukkitCapability {
      * Legacy Paper Brigadier hook — the
      * {@code com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent}
      * path Paper exposed before the modern Brigadier API stabilised.
-     * Mutually exclusive with {@link #MODERN_NATIVE_BRIGADIER}: the
-     * resolver picks Modern when both are capable.
+     * Mutually exclusive with {@link #MODERN_NATIVE_BRIGADIER}: servers
+     * with that API still ship the event class, but never fire the event.
      *
      * <ul>
-     *   <li><b>Range:</b> Paper 1.13 – 1.21.3</li>
+     *   <li><b>Range:</b> Paper 1.13 – 1.20.5, and 1.20.6 builds without the
+     *       modern API</li>
      *   <li><b>Platform:</b> Paper only</li>
      * </ul>
      */
@@ -72,7 +73,7 @@ public enum BukkitCapability {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
             return Version.isOrOver(1, 13, 0)
-                    && Version.isBelow(1, 21, 4)
+                    && Version.isOrBelow(1, 20, 6)
                     && probe.exists("com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent")
                     && !MODERN_NATIVE_BRIGADIER.capable(probe);
         }
