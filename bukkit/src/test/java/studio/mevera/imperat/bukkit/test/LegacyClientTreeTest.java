@@ -3,6 +3,7 @@ package studio.mevera.imperat.bukkit.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -53,6 +54,7 @@ import studio.mevera.imperat.bukkit.test.commands.SwitchAndFlagCmd;
 import studio.mevera.imperat.bukkit.test.commands.TellCmd;
 import studio.mevera.imperat.bukkit.test.commands.TestCmd;
 
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -199,6 +201,10 @@ abstract class LegacyClientTreeTest {
         return player;
     }
 
+    protected final BukkitImperat<BukkitCommandSource> imperat() {
+        return imperat;
+    }
+
     private LegacyClient client() {
         return new LegacyClient(tree(), player);
     }
@@ -320,6 +326,20 @@ abstract class LegacyClientTreeTest {
     void completionsReplaceTheRightPart(String typed, String expected) {
         grant("vault.use");
         assertEquals(expected.isEmpty() ? Set.of() : Set.of(expected.split(", ")), completions(typed.replace("~", "")));
+    }
+
+    /** A client may ask for completions of 32,500 characters. The time limit is far above what a slow machine needs. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/mail send -", "/mail send a", "/mail send -urgent", "/mail send -color", "/mail send \"", "/mail send '\"", "/mail send \"a b\"",
+            "/kit a", "/kit -", "/kit -silent", "/kit \""
+    })
+    void aVeryLongLineIsCompletedInTime(String start) {
+        String word = start.substring(start.lastIndexOf(' '));
+        String line = start + word.repeat((32_000 - start.length()) / word.length());
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line + " good n"));
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line));
     }
 
     protected final Set<String> completions(String line) {

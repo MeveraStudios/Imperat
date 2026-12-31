@@ -79,7 +79,10 @@ class CommodoreClientTreeTest extends LegacyClientTreeTest {
         BukkitUtil.COMMAND_MAP.dispatch(player, line.substring(1));
     }
 
-    /** What Commodore does to a tree before it adds it to the server's dispatcher. */
+    /**
+     * What Commodore does to a tree before it adds it to the server's dispatcher. Every label gets a tree of its own
+     * here, as in pull request 66. Before that, {@code ReflectionCommodore} redirects an alias to the command's name.
+     */
     private final class NodesByReflection implements Commodore<Command> {
 
         @Override
