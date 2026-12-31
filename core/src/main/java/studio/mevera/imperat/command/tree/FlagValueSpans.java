@@ -292,14 +292,13 @@ public final class FlagValueSpans<S extends CommandSource> {
         }
 
         NavigableSet<Integer> parsable = new TreeSet<>();
-        int count = undeclared ? tokens.size() : Math.min(tokens.size(), declared.last());
-        while (count > 0) {
-            int used = tokensUsed(flags, List.copyOf(tokens.subList(0, count)));
-            if (used == count && (undeclared || declared.contains(count))) {
+        // Even if a value ends earlier, the counts in between can be values: with a token too many, one alternative of
+        // Either<List<Integer>, String> fails, and the other one reads a single token.
+        for (int count = undeclared ? tokens.size() : Math.min(tokens.size(), declared.last()); count > 0; count--) {
+            if ((undeclared || declared.contains(count))
+                        && tokensUsed(flags, List.copyOf(tokens.subList(0, count))) == count) {
                 parsable.add(count);
             }
-            // A value that ends earlier reads the same with every count in between.
-            count = used > 0 && used < count ? used : count - 1;
         }
         return parsable;
     }

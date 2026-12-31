@@ -266,6 +266,22 @@ class FlagValueSpanTest {
         }
     }
 
+    @RootCommand("slots")
+    public final class AlternativesThatReadEverything {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("who") @Suggest("bob") String who,
+                @Flag("ids") Either<List<Integer>, String> ids,
+                @Flag("place") Either<Block, Coord> place,
+                @Flag("maybe") java.util.Optional<Either<Block, String>> maybe
+        ) {
+            handled.add("who=" + who + " ids=" + show(ids) + " place=" + show(place)
+                                + " maybe=" + (maybe == null ? null : show(maybe.orElse(null))));
+        }
+    }
+
     @RootCommand("tag")
     public final class GreedyValue {
 
@@ -645,6 +661,7 @@ class FlagValueSpanTest {
                           .build();
         for (Object command : List.of(new RequiredTarget(), new OptionalTarget(), new NoPositional(), new UndeclaredCount(),
                 new GreedyValue(), new GreedyMessage(), new LimitedMessage(), new Overloads(), new Wrapped(), new SubcommandFlags(),
+                new AlternativesThatReadEverything(),
                 new OverloadsWithTheirOwnFlags(), new OverloadsWithOneFlagOfTwoTypes(), new SubcommandBesidesAnArgument(), new TwoRequired(),
                 new OptionalAfterTheFlag(), new SubcommandsBesideAnArgument(), new SubcommandBesideAnOptionalArgument(),
                 new SubcommandsBesideAMessage(), new SubcommandWithAPickyArgument(), new NestedSubcommands(), new LiteralsAfterAnArgument(),
@@ -702,6 +719,24 @@ class FlagValueSpanTest {
     })
     void aTypeWithoutADeclaredCountTakesWhatItReads(String line, String expected) {
         assertHandled(line, expected);
+    }
+
+    /** With the positional behind it, the first alternative fails and the second one reads less than the value has. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "slots bob -ids 1 2 3                | who=bob ids=[1, 2, 3] place=null maybe=null",
+            "slots -ids 1 2 3 bob                | who=bob ids=[1, 2, 3] place=null maybe=null",
+            "slots -ids mine bob                 | who=bob ids=mine place=null maybe=null",
+            "slots -place 1 2 3 bob              | who=bob ids=null place=[1 2 3] maybe=null",
+            "slots -place 1 2 bob                | who=bob ids=null place=(1 2) maybe=null",
+            "slots -place 1 2 3 -ids 4 5 bob     | who=bob ids=[4, 5] place=[1 2 3] maybe=null",
+            "slots -maybe 1 2 3 bob              | who=bob ids=null place=null maybe=[1 2 3]"
+    })
+    void anAlternativeThatReadsEverythingLeavesTheRequiredArgument(String line, String expected) {
+        assertHandled(line, expected);
+        if (line.endsWith(" bob")) {
+            assertThat(complete(line.substring(0, line.length() - 3))).contains("bob");
+        }
     }
 
     @ParameterizedTest
