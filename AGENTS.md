@@ -32,6 +32,8 @@ command definition, supporting multiple backends (Paper, Velocity, Bungee, Mines
 - **Publish**: Maven publishing is configured; see `build.gradle.kts` for details.
 - **Debugging**: Use the test suite for regression and integration checks. Tests use a custom `TestCommandSource` and `BaseImperatTest` for
   assertions.
+- **Benchmark**: `./gradlew :benchmarks:jmh` runs the JMH benchmarks in the unpublished `benchmarks/` module. Builds and CI compile them but never
+  run them. See `benchmarks/README.md` for running one of them and for comparing two branches.
 
 ## Project-Specific Conventions
 
