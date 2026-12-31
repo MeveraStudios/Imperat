@@ -22,13 +22,14 @@ import studio.mevera.imperat.command.arguments.Argument;
  * duplicated the implementation in
  * {@code PaperLegacyBrigadierRegistration} and {@code CommodoreRegistration}.</p>
  *
+ * <p>The trees only have argument types that Minecraft can describe to the
+ * client: subcommands stay literals, and the arguments and flags beside them
+ * become one {@code greedyString()}, see {@link RestOfLineLiteral}.</p>
+ *
  * <p>Sender wrapping delegates to {@link BukkitImperat#wrapSender(Object)},
  * which dispatches through the active {@code RegistrationCapability} —
  * so this class is backend-agnostic by design and works under both
  * legacy paths without per-path subclasses.</p>
- *
- * <p>The client is told that every argument of our own types is a {@code string()}, see
- * {@link ServerParsedArgumentNode}.</p>
  *
  * @since 4.0.0
  */
@@ -43,7 +44,10 @@ public final class BukkitBrigadierManager<S extends BukkitCommandSource> extends
 
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
-        return ServerParsedArgumentNode.copyOf(super.parseCommandIntoNode(command, label));
+        return RestOfLineLiteral.copyOf(
+                super.parseCommandIntoNode(command, label),
+                createRestOfLineSuggestionProvider(command)
+        );
     }
 
     @Override

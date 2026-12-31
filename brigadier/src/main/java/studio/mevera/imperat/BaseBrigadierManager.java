@@ -10,6 +10,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -505,6 +506,69 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             }
             return alignedBuilder.buildFuture();
         };
+    }
+
+    /**
+     * Suggestion provider for a node that takes the rest of the line, whatever arguments and flags {@code command}
+     * expects there. It is for platforms that cannot describe those to the client.
+     *
+     * <p>The completions are those of {@link Imperat#autoComplete}, and replace the word under the cursor. Greedy text
+     * can be completed as a whole as well: those completions replace everything from the start of the text.</p>
+     *
+     * @since 4.5.0
+     */
+    protected @NotNull <BS> SuggestionProvider<BS> createRestOfLineSuggestionProvider(@NotNull Command<S> command) {
+        return (context, builder) -> {
+            String input = context.getInput();
+            int commandStart = startOfCommand(context);
+            String line = input.substring(commandStart);
+            return dispatcher.autoComplete(wrapCommandSource(context.getSource()), line).thenApply(words -> {
+                SuggestionsBuilder word = new SuggestionsBuilder(input, input.lastIndexOf(' ') + 1);
+                suggestAll(word, words);
+
+                int textStart = startOfGreedyText(command, line);
+                SuggestionsBuilder text = new SuggestionsBuilder(input, commandStart + textStart);
+                if (textStart < line.lastIndexOf(' ')) {
+                    SuggestionsBuilder textOfLine = new SuggestionsBuilder(line, textStart);
+                    suggestAll(text, command.tree().tabComplete(
+                            createSuggestionContext(command, context.getSource(), line, textOfLine, null)));
+                }
+                return Suggestions.merge(input, List.of(word.build(), text.build()));
+            });
+        };
+    }
+
+    private static void suggestAll(SuggestionsBuilder builder, List<String> suggestions) {
+        for (String suggestion : suggestions) {
+            if (suggestion != null && !suggestion.isEmpty()) {
+                builder.suggest(suggestion);
+            }
+        }
+    }
+
+    /** Where the line of the command starts, behind the slash or behind what {@code /execute} has before it. */
+    private static int startOfCommand(CommandContext<?> context) {
+        int start = 0;
+        for (CommandContext<?> part = context; part != null; part = part.getChild()) {
+            if (part.getRootNode() instanceof RootCommandNode) {
+                start = part.getRange().getStart();
+            }
+        }
+        return start;
+    }
+
+    /** The start of the greedy text that the cursor behind {@code line} is in, or the end of the line without one. */
+    private int startOfGreedyText(Command<S> command, String line) {
+        if (lastTokenIsFlagShaped(line)) {
+            return line.length();
+        }
+        for (int start = line.indexOf(' ') + 1; start > 0; start = line.indexOf(' ', start) + 1) {
+            boolean startsWithFlag = Patterns.isInputFlag(line.substring(start).split(" ", 2)[0]);
+            if (!startsWithFlag && findActiveGreedyArgument(command, line, new SuggestionsBuilder(line, start)) != null) {
+                return start;
+            }
+        }
+        return line.length();
     }
 
     /**

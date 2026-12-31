@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import org.bukkit.command.CommandSender;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -172,15 +173,18 @@ class PaperLegacyLabelNodesTest {
         paper.syncCommands();
     }
 
-    private Set<String> childrenOf(String label) {
-        return paper.node(label).getChildren().stream().map(CommandNode::getName).collect(Collectors.toSet());
+    private Set<String> subcommandsOf(String label) {
+        return paper.node(label).getChildren().stream()
+                       .filter(LiteralCommandNode.class::isInstance)
+                       .map(CommandNode::getName)
+                       .collect(Collectors.toSet());
     }
 
     private void assertMoneyTree(String... labels) {
         for (String label : labels) {
             assertNotNull(paper.node(label), "/" + label);
             assertEquals(label, paper.node(label).getLiteral());
-            assertEquals(Set.of("give"), childrenOf(label), "/" + label);
+            assertEquals(Set.of("give"), subcommandsOf(label), "/" + label);
         }
     }
 
@@ -208,14 +212,15 @@ class PaperLegacyLabelNodesTest {
         assertEquals("give gift", money.lastCall);
     }
 
-    /** Flags lead back to the node they started from, which has to be the alias itself. */
     @ParameterizedTest
     @ValueSource(strings = {"travel", "go", "shop:travel", "shop:go"})
     void argumentsAfterAFlagStayUsable(String label) {
-        register(new Travel());
+        var travel = new Travel();
+        register(travel);
 
         assertTrue(paper.client(player).accepts(player, label + " -speed fast spawn"));
-        assertEquals("place", paper.dispatcher().nodeConsuming(player, label + " -speed fast spawn", "spawn"));
+        paper.dispatcher().run(player, label + " -speed fast spawn");
+        assertEquals("spawn fast", travel.lastCall);
         assertTrue(paper.dispatcher().suggest(player, label + " -speed fast ").containsAll(List.of("market", "spawn")));
     }
 
@@ -253,12 +258,12 @@ class PaperLegacyLabelNodesTest {
         }
     }
 
-    /** The client reads every argument as a {@code string()}, which stops at most special characters. */
     @ParameterizedTest
     @ValueSource(strings = {"money", "cash", "shop:money", "shop:cash"})
-    void theServerStillReadsAnyCharacter(String label) {
+    void everyLabelTakesAnyCharacter(String label) {
         register(money);
 
+        assertTrue(paper.client(player).accepts(player, label + " give @a[name=*]"));
         paper.dispatcher().run(player, label + " give @a[name=*]");
         assertEquals("give @a[name=*]", money.lastCall);
     }
@@ -356,7 +361,7 @@ class PaperLegacyLabelNodesTest {
 
         assertMoneyTreeEverywhere();
         for (String label : List.of("coins", "bank:money", "bank:coins")) {
-            assertEquals(Set.of("steal"), childrenOf(label), "/" + label);
+            assertEquals(Set.of("steal"), subcommandsOf(label), "/" + label);
         }
     }
 
@@ -389,7 +394,7 @@ class PaperLegacyLabelNodesTest {
         paper.syncCommands();
         assertTrue(paper.hasDefaultNode("money"));
         assertTrue(paper.hasDefaultNode("cash"));
-        assertEquals(Set.of("steal"), childrenOf("shop:money"));
+        assertEquals(Set.of("steal"), subcommandsOf("shop:money"));
     }
 
     @Test
@@ -409,8 +414,8 @@ class PaperLegacyLabelNodesTest {
         paper.syncCommands();
 
         for (String label : List.of("money", "cash", "wallet", "purse")) {
-            assertEquals(Set.of("give", "take"), childrenOf(label), "/" + label);
-            assertEquals(Set.of("give", "take"), childrenOf("shop:" + label), "/shop:" + label);
+            assertEquals(Set.of("give", "take"), subcommandsOf(label), "/" + label);
+            assertEquals(Set.of("give", "take"), subcommandsOf("shop:" + label), "/shop:" + label);
         }
     }
 }
