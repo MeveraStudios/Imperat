@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -17,6 +18,7 @@ public final class ParseResult<S extends CommandSource> {
     final @Nullable Throwable error;
 
     int parseScore = FAILED_PARSE_SCORE;
+    private boolean named;
 
     private ParseResult(@NotNull Argument<S> argument, String input, @Nullable Object parsedValue, @Nullable Throwable error) {
         this.argument = argument;
@@ -29,6 +31,24 @@ public final class ParseResult<S extends CommandSource> {
     public static <S extends CommandSource> ParseResult<S> of(@NotNull Argument<S> node, String input, @Nullable Object parsedValue,
             @Nullable Throwable error) {
         return new ParseResult<>(node, input, parsedValue, error);
+    }
+
+    /**
+     * The result for a value the platform supplied under the argument's name, which is therefore input
+     * even when it is empty.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public static <S extends CommandSource> ParseResult<S> ofNamed(
+            @NotNull Argument<S> argument,
+            @NotNull String input,
+            @Nullable Object parsedValue,
+            @Nullable Throwable error
+    ) {
+        ParseResult<S> result = new ParseResult<>(argument, input, parsedValue, error);
+        result.named = true;
+        return result;
     }
 
     public static <S extends CommandSource> ParseResult<S> unacceptableParse(@NotNull Argument<S> argument, String input,
@@ -58,6 +78,15 @@ public final class ParseResult<S extends CommandSource> {
 
     public String getInput() {
         return input;
+    }
+
+    /**
+     * @return whether the source supplied something for the argument, as opposed to leaving it out
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public boolean isInputProvided() {
+        return named || input != null && !input.isEmpty();
     }
 
     public @Nullable Throwable getError() {

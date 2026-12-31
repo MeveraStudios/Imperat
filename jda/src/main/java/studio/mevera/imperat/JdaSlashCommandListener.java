@@ -7,11 +7,12 @@ import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.FlagArgument;
-import studio.mevera.imperat.util.StringUtils;
+import studio.mevera.imperat.context.NamedArgumentInput;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 final class JdaSlashCommandListener implements EventListener {
 
@@ -55,52 +56,40 @@ final class JdaSlashCommandListener implements EventListener {
             return;
         }
 
-        List<String> arguments = new ArrayList<>();
-        for (String segment : invocation.path()) {
-            if (segment.contains("-")) {
-                arguments.addAll(Arrays.asList(segment.split("-")));
-            } else {
-                arguments.add(segment);
-            }
-        }
-        // Flags go first, so that a greedy positional cannot swallow them.
-        invocation.flags().forEach((optionName, flag) -> {
-            OptionMapping option = event.getOption(optionName);
-            if (option != null) {
-                addFlag(arguments, flag, option);
-            }
-        });
+        imperat.execute(imperat.config().getContextFactory().createContext(
+                imperat, source, command, event.getName(), readOptions(event, invocation)));
+    }
+
+    /** Hands the options over by name, so no value depends on which others were filled in or on its own text. */
+    private NamedArgumentInput readOptions(SlashCommandInteractionEvent event, SlashCommandMapper.Invocation invocation) {
+        Map<String, String> values = new LinkedHashMap<>();
+        List<String> flags = new ArrayList<>();
+        List<String> positionals = new ArrayList<>();
         for (String optionName : invocation.optionOrder()) {
             OptionMapping option = event.getOption(optionName);
-            if (option != null && !invocation.flags().containsKey(optionName)) {
-                arguments.add(mapOption(option));
+            FlagArgument<JdaCommandSource> flag = invocation.flags().get(optionName);
+            boolean switchedOff = option != null && flag != null && flag.isSwitch() && !option.getAsBoolean();
+            if (option == null || switchedOff) {
+                continue;
+            }
+
+            String value = mapOption(option);
+            values.put(optionName, value);
+            if (flag == null) {
+                positionals.add(value);
+                continue;
+            }
+            flags.add("-" + flag.getName());
+            if (!flag.isSwitch()) {
+                flags.add(value);
             }
         }
 
-        imperat.execute(source, event.getName(), arguments.toArray(String[]::new));
-    }
-
-    /** Writes a flag option the way it is typed: {@code -name} for a switch, {@code -name value} otherwise. */
-    private void addFlag(List<String> arguments, FlagArgument<JdaCommandSource> flag, OptionMapping option) {
-        if (flag.isSwitch()) {
-            if (option.getAsBoolean()) {
-                arguments.add("-" + flag.getName());
-            }
-            return;
-        }
-        arguments.add("-" + flag.getName());
-        arguments.add(quoteIfNeeded(mapOption(option)));
-    }
-
-    /** Keeps a flag value that spans several words together when the line is parsed again. */
-    private static String quoteIfNeeded(String value) {
-        boolean needsQuotes = value.isEmpty()
-                                      || value.chars().anyMatch(Character::isWhitespace)
-                                      || StringUtils.isQuoteChar(value.charAt(0));
-        if (!needsQuotes) {
-            return value;
-        }
-        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+        // The same input as it would be typed; flags go first, where a greedy positional cannot swallow them.
+        List<String> typedLine = new ArrayList<>(invocation.path());
+        typedLine.addAll(flags);
+        typedLine.addAll(positionals);
+        return NamedArgumentInput.of(invocation.path(), values, typedLine);
     }
 
     private String mapOption(OptionMapping option) {

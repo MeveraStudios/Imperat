@@ -2,12 +2,14 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.ArgumentParseException;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.util.TypeWrap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -59,5 +61,11 @@ public class MapArgument<S extends CommandSource, K, V, M extends Map<K, V>> ext
         K key = keyResolver.parse(context, argument, Cursor.single(context, keyRaw));
         V value = valueResolver.parse(context, argument, Cursor.single(context, valueRaw));
         map.put(key, value);
+    }
+
+    /** One token per entry. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return ArgumentInput.parse(value);
     }
 }

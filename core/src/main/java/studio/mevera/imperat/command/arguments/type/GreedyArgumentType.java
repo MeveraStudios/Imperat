@@ -7,6 +7,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.lang.reflect.Type;
+import java.util.List;
 
 /**
  * Convenience base class for argument types that consume <b>all remaining
@@ -94,5 +95,11 @@ public abstract class GreedyArgumentType<S extends CommandSource, T> extends Arg
     @Override
     public final int getNumberOfParametersToConsume(Argument<S> argument) {
         return -1;
+    }
+
+    /** The rest of the line is the value itself, unchanged. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return List.of(value);
     }
 }
