@@ -109,7 +109,8 @@ public final class NamedTreeParser<S extends CommandSource> {
             Node<S> node = fit.nodes().get(i);
             Argument<S> main = node.getMainArgument();
             Map<String, ParseResult<S>> results = new LinkedHashMap<>();
-            if (main.isCommand() && !node.isRoot()) {
+            // Not isRoot(): if this command is a subcommand of another one too, even the root of its tree has a parent.
+            if (main.isCommand() && node != root) {
                 results.put(main.getName(), ParseResult.ofNamed(main, literals.next(), main.asCommand(), null));
             }
             for (Argument<S> argument : fit.arguments().get(i)) {
@@ -131,7 +132,7 @@ public final class NamedTreeParser<S extends CommandSource> {
                 input.size() - 1,
                 lineParser.executionCommandForPathway(fit.pathway(), fit.terminal()),
                 fit.pathway(),
-                last.isRoot() || !last.getTerminalPathways().isEmpty()
+                last == root || !last.getTerminalPathways().isEmpty()
         );
     }
 

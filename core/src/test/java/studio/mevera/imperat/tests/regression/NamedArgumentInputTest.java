@@ -12,6 +12,7 @@ import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.annotations.types.RootCommand;
@@ -392,6 +393,19 @@ class NamedArgumentInputTest {
     }
 
     @Test
+    void aSubcommandThatIsAlsoARootRunsFromBoth() {
+        imperat.registerCommand(new Market());
+
+        run("market", List.of("item"), Map.of("id", "7"));
+        run("market", List.of("item", "sell"), Map.of("price", "3"));
+        run("item", Map.of("id", "7"));
+        run("item", List.of("sell"), Map.of("price", "3"));
+
+        assertThat(received).containsExactly("item 7", "sell 3", "item 7", "sell 3");
+        assertThat(execute("item", List.of("buy"), Map.of()).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    @Test
     void onlyTheNamedSubcommandRuns() {
         imperat.registerCommand(new Rank());
 
@@ -712,6 +726,25 @@ class NamedArgumentInputTest {
         @SubCommand("list")
         public void list(TestCommandSource source, @InheritedArg @Named("owner") Tracked owner, @Named("page") int page) {
             received.add(owner.text() + " page " + page);
+        }
+    }
+
+    /** The pathway makes {@code item} a root command too, whose tree stays a part of the tree of {@code market}. */
+    @RootCommand("market")
+    public final class Market {
+
+        @SubCommand("item")
+        public final class Item {
+
+            @Execute
+            public void show(TestCommandSource source, @Named("id") int id) {
+                received.add("item " + id);
+            }
+
+            @PathwayCommand("item sell <price>")
+            public void sell(TestCommandSource source, @Named("price") int price) {
+                received.add("sell " + price);
+            }
         }
     }
 
