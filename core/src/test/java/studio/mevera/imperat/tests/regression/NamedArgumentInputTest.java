@@ -12,6 +12,8 @@ import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.ParseOrder;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.annotations.types.RootCommand;
@@ -392,6 +394,68 @@ class NamedArgumentInputTest {
     }
 
     @Test
+    void aSubcommandThatIsAlsoARootRunsFromBoth() {
+        imperat.registerCommand(new Market());
+
+        run("market", List.of("item"), Map.of("id", "7"));
+        run("market", List.of("item", "sell"), Map.of("price", "3"));
+        run("item", Map.of("id", "7"));
+        run("item", List.of("sell"), Map.of("price", "3"));
+
+        assertThat(received).containsExactly("item 7", "sell 3", "item 7", "sell 3");
+        assertThat(execute("item", List.of("buy"), Map.of()).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    /** The arguments of a pathway stay with it: no other pathway takes their values only to ignore them. */
+    @Test
+    void aValueBelongsOnlyToThePathwaysThatHaveItsArgument() {
+        imperat.registerCommand(new Stats());
+
+        for (String literal : List.of("reset", "wipe")) {
+            run("stats", List.of(literal), Map.of());
+            run("stats", List.of(literal), Map.of("player", "bob", "season", "3"));
+            for (Map<String, String> partial : List.of(Map.of("player", "bob"), Map.of("season", "3"))) {
+                assertThat(execute("stats", List.of(literal), partial).getError())
+                        .as("%s %s", literal, partial).isInstanceOf(InvalidSyntaxException.class);
+            }
+        }
+
+        assertThat(received).containsExactly("reset", "reset bob 3", "wipe", "wipe bob 3");
+    }
+
+    @Test
+    void theOverloadWithTheOptionalArgumentGetsItsValue() {
+        imperat.registerCommand(new Pages());
+        imperat.registerCommand(new MorePages());
+
+        run("pages", List.of("read"), Map.of("page", "2"));
+        run("more", List.of("read"), Map.of("page", "2"));
+
+        assertThat(received).containsExactly("page 2", "page 2");
+    }
+
+    @Test
+    void aSubcommandDoesNotTakeTheArgumentsOfAPathwayBesideIt() {
+        imperat.registerCommand(new Stats());
+
+        run("stats", List.of("list"), Map.of("top", "5"));
+        assertThat(execute("stats", List.of("list"), Map.of("player", "bob")).getError()).isInstanceOf(InvalidSyntaxException.class);
+        assertThat(received).containsExactly("list 5");
+    }
+
+    @Test
+    void aSubcommandAttachedBehindALiteralGetsTheArgumentsOnTheWay() {
+        imperat.registerCommand(new Kits());
+
+        run("kit", List.of("give", "undo"), Map.of("player", "bob"));
+        run("kit", List.of("give", "undo"), Map.of("player", "bob", "amount", "2"));
+        assertThat(execute("kit", List.of("give", "undo"), Map.of("player", "bob", "reason", "x")).getError())
+                .isInstanceOf(InvalidSyntaxException.class);
+
+        assertThat(received).containsExactly("undo bob null", "undo bob 2");
+    }
+
+    @Test
     void onlyTheNamedSubcommandRuns() {
         imperat.registerCommand(new Rank());
 
@@ -712,6 +776,118 @@ class NamedArgumentInputTest {
         @SubCommand("list")
         public void list(TestCommandSource source, @InheritedArg @Named("owner") Tracked owner, @Named("page") int page) {
             received.add(owner.text() + " page " + page);
+        }
+    }
+
+    /** The pathway makes {@code item} a root command too, whose tree stays a part of the tree of {@code market}. */
+    @RootCommand("market")
+    public final class Market {
+
+        @SubCommand("item")
+        public final class Item {
+
+            @Execute
+            public void show(TestCommandSource source, @Named("id") int id) {
+                received.add("item " + id);
+            }
+
+            @PathwayCommand("item sell <price>")
+            public void sell(TestCommandSource source, @Named("price") int price) {
+                received.add("sell " + price);
+            }
+        }
+    }
+
+    @RootCommand("stats")
+    public final class Stats {
+
+        @PathwayCommand("stats <player> show")
+        public void show(TestCommandSource source, @Named("player") String player) {
+            received.add("show " + player);
+        }
+
+        @PathwayCommand("stats reset")
+        public void reset(TestCommandSource source) {
+            received.add("reset");
+        }
+
+        @PathwayCommand("stats reset <player> <season>")
+        public void reset(TestCommandSource source, @Named("player") String player, @Named("season") int season) {
+            received.add("reset " + player + " " + season);
+        }
+
+        @PathwayCommand("stats wipe")
+        public void wipe(TestCommandSource source) {
+            received.add("wipe");
+        }
+
+        @PathwayCommand("stats wipe <player> <season>")
+        public void wipe(TestCommandSource source, @Named("player") String player, @Named("season") int season) {
+            received.add("wipe " + player + " " + season);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @Named("top") @Optional Integer top) {
+            received.add("list " + top);
+        }
+    }
+
+    public final class Pages {
+
+        @PathwayCommand("pages read")
+        @ParseOrder(1)
+        public void read(TestCommandSource source) {
+            received.add("all");
+        }
+
+        @PathwayCommand("pages read [page]")
+        @ParseOrder(2)
+        public void read(TestCommandSource source, @Named("page") @Optional Integer page) {
+            received.add("page " + page);
+        }
+    }
+
+    public final class MorePages {
+
+        @PathwayCommand("more read [page]")
+        @ParseOrder(1)
+        public void read(TestCommandSource source, @Named("page") @Optional Integer page) {
+            received.add("page " + page);
+        }
+
+        @PathwayCommand("more read")
+        @ParseOrder(2)
+        public void read(TestCommandSource source) {
+            received.add("all");
+        }
+    }
+
+    @RootCommand("kit")
+    public final class Kits {
+
+        @PathwayCommand("kit give <player> [amount]")
+        @ParseOrder(1)
+        public void give(TestCommandSource source, @Named("player") String player, @Named("amount") @Optional Integer amount) {
+            received.add("give " + player + " " + amount);
+        }
+
+        @PathwayCommand("kit take <player> <reason>")
+        @ParseOrder(2)
+        public void take(TestCommandSource source, @Named("player") String player, @Named("reason") String reason) {
+            received.add("take " + player + " " + reason);
+        }
+
+        @SubCommand(value = "undo", attachTo = "<player>")
+        public final class Undo {
+
+            @Execute
+            public void undo(
+                    TestCommandSource source,
+                    @InheritedArg @Named("player") String player,
+                    @InheritedArg @Named("amount") @Optional Integer amount
+            ) {
+                received.add("undo " + player + " " + amount);
+            }
         }
     }
 

@@ -29,6 +29,17 @@ final class WalkScoring {
         return false;
     }
 
+    /** How many subcommands the candidate goes through. */
+    static <S extends CommandSource> int commandLiterals(Candidate<S> candidate) {
+        int commandLiterals = 0;
+        for (ParsedNode<S> pn : candidate.chain()) {
+            if (!pn.isRoot() && pn.getMainArgument().isCommand()) {
+                commandLiterals++;
+            }
+        }
+        return commandLiterals;
+    }
+
     /**
      * Weighted score. Priorities (highest tier first):
      * <ol>
@@ -51,12 +62,8 @@ final class WalkScoring {
 
         int totalScore = 0;
         int failures = 0;
-        int commandLiterals = 0;
         int depth = candidate.chain().size();
         for (ParsedNode<S> pn : candidate.chain()) {
-            if (!pn.isRoot() && pn.getMainArgument().isCommand()) {
-                commandLiterals++;
-            }
             totalScore += pn.getTotalParseScore();
             for (ParseResult<S> r : pn.getParseResults().values()) {
                 if (r.isFailureScore()) {
@@ -66,7 +73,7 @@ final class WalkScoring {
         }
 
         return -failures * 100_000_000
-                       + commandLiterals * 2_000_000
+                       + commandLiterals(candidate) * 2_000_000
                        + (fullyConsumed ? 1_000_000 : 0)
                        + (candidate.endsAtTerminal() ? 500_000 : 0)
                        + totalScore * 1_000
