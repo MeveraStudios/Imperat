@@ -417,6 +417,43 @@ class AsyncSuggestionsTest {
         assertThat(threads).hasSize(2).containsOnly(Thread.currentThread());
     }
 
+    /** The command {@code cmd} with one argument, whose type adds "added" to what {@code original} suggests. */
+    private static TestImperat joined(studio.mevera.imperat.providers.SuggestionProvider<TestCommandSource> original) {
+        var type = ArgumentTypes.<TestCommandSource>string().map(Account.class, Account::new).withSuggestions(original);
+        type.addStaticSuggestions("added");
+        TestImperat imperat = TestImperatConfig.builder().build();
+        imperat.registerSimpleCommand(Command.create(imperat, "cmd").pathway(
+                CommandPathway.<TestCommandSource>builder()
+                        .arguments(Argument.required("account", type).build())
+                        .execute((source, context) -> {})).build());
+        return imperat;
+    }
+
+    @Test
+    void joinedSynchronousProvidersNeedNoOtherThreadEither() {
+        List<Thread> threads = Collections.synchronizedList(new ArrayList<>());
+        TestImperat imperat = joined((context, argument) -> {
+            threads.add(Thread.currentThread());
+            return List.of("alice");
+        });
+
+        assertThat(imperat.getCommand("cmd").tree().tabCompleteAsync(contextOf(imperat, "cmd", "")))
+                .isCompletedWithValue(List.of("alice", "added"));
+        assertThat(threads).containsExactly(Thread.currentThread());
+    }
+
+    @Test
+    void aJoinedAsynchronousProviderIsNotAwaited() {
+        Pending pending = new Pending();
+        TestImperat imperat = joined(pending);
+
+        var result = imperat.getCommand("cmd").tree().tabCompleteAsync(contextOf(imperat, "cmd", ""));
+
+        assertThat(result).isNotDone();
+        pending.answer.complete(null);
+        assertThat(result.join()).containsExactly("added");
+    }
+
     @Test
     void theBlockingMethodsOfTheTreeWaitForTheAnswer() {
         TestImperat imperat = overloads(delayed((context, argument) -> List.of("Alice", "Bob")));

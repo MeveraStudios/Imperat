@@ -92,6 +92,15 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(brigadier, "smoke color ", List.of("red", "green", "blue"), List.of()));
         report.check("suggest-from-provider-by-prefix",
                 () -> requireSuggestions(brigadier, "smoke color r", List.of("red"), List.of("green", "blue")));
+        List<String> accounts = List.of("alice", "bob");
+        report.check("suggest-from-asynchronous-provider",
+                () -> requireSuggestions(brigadier, "smoke account ", accounts, List.of("blocking")));
+        report.check("suggest-flag-value-from-asynchronous-provider",
+                () -> requireSuggestions(brigadier, "smoke account x -to ", accounts, List.of("blocking")));
+        report.check("suggest-inline-flag-value-from-asynchronous-provider",
+                () -> requireSuggestions(brigadier, "smoke account x -to=", List.of("-to=alice", "-to=bob"), List.of("-to=blocking")));
+        report.check("autocomplete-from-asynchronous-provider", () -> requireEquals(
+                accounts, imperat.autoComplete(imperat.wrapSender(Bukkit.getConsoleSender()), "smoke account x -to ").join()));
         report.check("suggest-mapped-argument",
                 () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
     }

@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.providers.DelegatingSuggestionProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
 import java.util.Collections;
@@ -16,7 +17,8 @@ import java.util.concurrent.CompletableFuture;
  *
  * <p>A provider that overrides {@link SuggestionProvider#provideAsynchronously} is asked through it and may answer
  * later, on any thread. Every other provider answers right away through {@link SuggestionProvider#provide}, on the
- * calling thread. The method it inherits would call {@code provide} as well, but on another thread each time.</p>
+ * calling thread. The method it inherits would call {@code provide} as well, but on another thread each time. The
+ * providers behind a {@link DelegatingSuggestionProvider} are asked in the same way, each on its own.</p>
  */
 final class ProviderQuery {
 
@@ -45,6 +47,9 @@ final class ProviderQuery {
     ) {
         if (provider == null) {
             return nothing();
+        }
+        if (provider instanceof DelegatingSuggestionProvider<S> delegating) {
+            return delegating.provideWith(ProviderQuery::ask, context, argument).thenApply(ProviderQuery::orNothing);
         }
         if (!ANSWERS_LATER.get(provider.getClass())) {
             return CompletableFuture.completedFuture(orNothing(provider.provide(context, argument)));

@@ -9,6 +9,7 @@ import studio.mevera.imperat.context.FlagData;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.context.internal.ParsedFlagArgument;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.providers.DelegatingSuggestionProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
 import java.util.List;
@@ -45,15 +46,17 @@ public class FlagArgumentType<S extends CommandSource> extends ArgumentType<S, P
 
     @Override
     public SuggestionProvider<S> getSuggestionProvider() {
-        return new SuggestionProvider<>() {
+        return new DelegatingSuggestionProvider<>() {
             @Override
             public List<String> provide(SuggestionContext<S> context, Argument<S> argument) {
                 return providerFor(context, argument).provide(context, argument);
             }
 
             @Override
-            public CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
-                return providerFor(context, argument).provideAsynchronously(context, argument);
+            public @NotNull CompletableFuture<List<String>> provideWith(
+                    Query<S> query, SuggestionContext<S> context, Argument<S> argument
+            ) {
+                return query.ask(providerFor(context, argument), context, argument);
             }
         };
     }

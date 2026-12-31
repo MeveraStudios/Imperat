@@ -10,6 +10,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.ArgumentParseException;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.providers.DelegatingSuggestionProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.util.TypeUtility;
@@ -149,7 +150,7 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
     private record JoinedSuggestions<S extends CommandSource>(
             SuggestionProvider<S> inherited,
             SuggestionProvider<S> added
-    ) implements SuggestionProvider<S> {
+    ) implements DelegatingSuggestionProvider<S> {
 
         @Override
         public List<String> provide(SuggestionContext<S> context, Argument<S> argument) {
@@ -157,9 +158,11 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
         }
 
         @Override
-        public CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
-            return inherited.provideAsynchronously(context, argument)
-                           .thenCombine(added.provideAsynchronously(context, argument), JoinedSuggestions::join);
+        public @NotNull CompletableFuture<List<String>> provideWith(
+                Query<S> query, SuggestionContext<S> context, Argument<S> argument
+        ) {
+            return query.ask(inherited, context, argument)
+                           .thenCombine(query.ask(added, context, argument), JoinedSuggestions::join);
         }
 
         private static List<String> join(@Nullable List<String> inherited, List<String> added) {
