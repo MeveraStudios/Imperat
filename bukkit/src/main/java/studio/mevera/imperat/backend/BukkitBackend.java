@@ -10,9 +10,9 @@ import studio.mevera.imperat.command.Command;
 /**
  * Runtime SPI that abstracts the two Bukkit/Paper integration paths:
  * <ul>
- *   <li>{@code ModernPaperBackend} — modern Paper 1.21.4+ with Paper's stable
+ *   <li>{@code ModernPaperBackend} — modern Paper 1.20.6+ with Paper's stable
  *       Brigadier API and lifecycle event registrar (no NMS, no Commodore).</li>
- *   <li>{@code LegacyBackend} — Spigot / pre-1.21 Paper with reflection-based
+ *   <li>{@code LegacyBackend} — Spigot / Paper before 1.20.6 with reflection-based
  *       command-map registration and no Brigadier integration. Tab completion
  *       flows through the {@code Command#tabComplete} path.</li>
  * </ul>

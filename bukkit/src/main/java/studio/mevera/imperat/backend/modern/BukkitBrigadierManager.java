@@ -10,7 +10,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 
 /**
  * {@link BaseBrigadierManager} subclass for the legacy Brigadier path of Paper
- * (1.13–1.21.3 event hook).
+ * (1.13–1.20.5 event hook).
  *
  * <p>That path emits raw Brigadier nodes against an opaque source class,
  * Paper's {@code BukkitBrigadierCommandSource}, and has no stable native
