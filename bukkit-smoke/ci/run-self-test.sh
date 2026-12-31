@@ -40,8 +40,12 @@ while IFS= read -r line; do
   problems+=("$line")
 done < <(grep -oE '\[IMPERAT-SMOKE\] FAIL .*' "$log")
 
-grep -qE '\[IMPERAT-SMOKE\] RESULT passed=[1-9][0-9]* failed=[0-9]+' "$log" \
-  || problems+=("The self test did not print a result.")
+result=$(grep -oE '\[IMPERAT-SMOKE\] RESULT passed=[1-9][0-9]* failed=[0-9]+' "$log")
+case "$result" in
+  "") problems+=("The self test did not print a result.") ;;
+  *" failed=0") ;;
+  *) problems+=("$result") ;;
+esac
 
 # Paper goes on without the plugin, or without its commands, after these.
 while IFS= read -r line; do
@@ -49,8 +53,9 @@ while IFS= read -r line; do
 done < <(grep -E "Could not (load|run|pass event).*ImperatSmoke|Error (occurred while (enabling|disabling)|initializing plugin).*ImperatSmoke" "$log")
 
 # A stack trace through the plugin before the first check. Later ones belong to a check, which reports them itself.
+# Paper puts its log prefix in front of a trace that was printed with printStackTrace().
 # Not a pipe into 'grep -q': grep stops at the first match, which breaks sed, and with pipefail that reads as no match.
-startup_frame=$(sed -nE '/\[IMPERAT-SMOKE\]/q; /^\s+at .*studio\.mevera\.imperat/{p;q}' "$log")
+startup_frame=$(sed -nE '/\[IMPERAT-SMOKE\]/q; /^(\[[^]]*\]:)?\s+at .*studio\.mevera\.imperat/{p;q}' "$log")
 if [ -n "$startup_frame" ]; then
   problems+=("The plugin caused an exception while the server started:" "$startup_frame")
 fi

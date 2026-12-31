@@ -63,6 +63,13 @@ class SelfTestScriptTest {
     }
 
     @Test
+    void failsWhenTheResultCountsAFailure() throws Exception {
+        String result = "[IMPERAT-SMOKE] RESULT passed=1 failed=1";
+
+        assertFails(result, runServer(STARTUP + CHECKS + "[12:00:03 INFO]: " + result + "\n"));
+    }
+
+    @Test
     void failsWhenThePluginCannotBeEnabled() throws Exception {
         String error = "[12:00:01 ERROR]: Error occurred while enabling ImperatSmoke v4.5.0 (Is it up to date?)";
 
@@ -75,6 +82,14 @@ class SelfTestScriptTest {
     void failsOnAnExceptionOfThePluginDuringTheStart(int frames) throws Exception {
         assertFails("The plugin caused an exception while the server started",
                 runServer(STARTUP + stackTrace("ImperatSmoke.jar//studio.mevera.imperat.BukkitImperat", frames) + CHECKS + RESULT));
+    }
+
+    @Test
+    void failsOnAnExceptionThatThePluginPrintsDuringTheStart() throws Exception {
+        String trace = stackTrace("ImperatSmoke.jar//studio.mevera.imperat.BukkitImperat", 20);
+
+        assertFails("The plugin caused an exception while the server started",
+                runServer(STARTUP + trace.replace("\tat ", "[12:00:01 WARN]: \tat ") + CHECKS + RESULT));
     }
 
     @Test
