@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.exception.InvalidCommandClassException;
 import studio.mevera.imperat.permissions.CommandPermissionCondition;
 import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperatConfig;
@@ -51,8 +52,10 @@ class PermissionExpressionTest {
     void anAnnotatedCommandWithAMalformedRuleIsNotRegistered() {
         var imperat = TestImperatConfig.builder().build();
 
-        // The parser reports the failure through the configured error handler instead of rethrowing.
-        imperat.registerCommand(BrokenPermission.class);
+        assertThatThrownBy(() -> imperat.registerCommand(BrokenPermission.class))
+                .isInstanceOf(InvalidCommandClassException.class)
+                .hasMessageContaining("'a|'")
+                .hasCauseInstanceOf(IllegalArgumentException.class);
 
         assertThat(imperat.getCommand("broken")).isNull();
     }

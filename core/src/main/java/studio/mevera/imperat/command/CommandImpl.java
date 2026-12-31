@@ -16,6 +16,7 @@ import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.tree.CommandTree;
 import studio.mevera.imperat.command.tree.CommandTreeMatch;
 import studio.mevera.imperat.command.tree.CommandTreeVisualizer;
+import studio.mevera.imperat.command.tree.SuperCommandTree;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -33,10 +34,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @ApiStatus.Internal
 final class CommandImpl<S extends CommandSource> implements Command<S> {
@@ -415,6 +418,39 @@ final class CommandImpl<S extends CommandSource> implements Command<S> {
             children.put(alias, subCommand);
         }
         this.tree.parseSubCommand(subCommand, attachmentNode);
+    }
+
+    /**
+     * Remembers the pathways, subcommands and shortcuts of this command and of every command below it.
+     *
+     * @return puts them back when run
+     */
+    Runnable snapshot() {
+        Command<S> knownParent = parent;
+        CommandPathway<S> knownDefault = defaultPathway;
+        List<CommandPathway<S>> knownPathways = List.copyOf(dedicatedPathways.asSortedSet());
+        Map<String, Command<S>> knownChildren = new LinkedHashMap<>(children);
+        Map<String, Command<S>> knownShortcuts = new HashMap<>(shortcuts);
+        Runnable knownNodes = tree instanceof SuperCommandTree<S> nodes ? nodes.snapshot() : () -> { };
+
+        // By identity: a command is listed once per alias, and a shortcut may be named like a subcommand.
+        Set<Command<S>> below = Collections.newSetFromMap(new IdentityHashMap<>());
+        below.addAll(knownChildren.values());
+        below.addAll(knownShortcuts.values());
+        List<CommandSnapshot> belowSnapshots = below.stream().map(CommandSnapshot::of).toList();
+
+        return () -> {
+            parent = knownParent;
+            defaultPathway = knownDefault;
+            dedicatedPathways.asSortedSet().clear();
+            dedicatedPathways.asSortedSet().addAll(knownPathways);
+            children.clear();
+            children.putAll(knownChildren);
+            shortcuts.clear();
+            shortcuts.putAll(knownShortcuts);
+            knownNodes.run();
+            belowSnapshots.forEach(CommandSnapshot::restore);
+        };
     }
 
     /**

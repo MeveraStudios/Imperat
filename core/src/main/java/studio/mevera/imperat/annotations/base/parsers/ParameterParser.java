@@ -29,7 +29,6 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.providers.SuggestionProvider;
-import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.TypeUtility;
 import studio.mevera.imperat.util.TypeWrap;
 
@@ -54,6 +53,10 @@ final class ParameterParser<S extends CommandSource> {
     }
 
     @Nullable Argument<S> parseParameter(ParameterElement param) {
+        return CommandClassParser.parsePart(param, () -> parse(param));
+    }
+
+    private @Nullable Argument<S> parse(ParameterElement param) {
         if (param.isContextResolved()) {
             return null;
         }
@@ -249,8 +252,8 @@ final class ParameterParser<S extends CommandSource> {
             return AnnotationHelper.deduceOptionalValueSupplier(
                     param, defaultAnn, providerAnn, DefaultValueProvider.empty());
         } catch (CommandException e) {
-            ImperatDebugger.error(AnnotationHelper.class, "deduceOptionalValueSupplier", e);
-            return DefaultValueProvider.empty();
+            throw new IllegalStateException(
+                    "Failed to create default value provider for parameter: " + param.getName(), e);
         }
     }
 

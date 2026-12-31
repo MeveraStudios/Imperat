@@ -10,6 +10,7 @@ import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
+import studio.mevera.imperat.exception.InvalidCommandClassException;
 
 import java.lang.annotation.Annotation;
 
@@ -40,6 +41,7 @@ public abstract class AnnotationParser<S extends CommandSource> {
      *
      * @param instance the instance of the command class
      * @param <T>      the valueType of annotated command class to parse
+     * @throws InvalidCommandClassException if a part of the class cannot be turned into a command
      */
     public abstract <T> void parseCommandClass(T instance);
 

@@ -7,6 +7,7 @@ import studio.mevera.imperat.annotations.base.element.MethodElement;
 import studio.mevera.imperat.annotations.base.element.ParameterElement;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.command.CommandSnapshot;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 
@@ -38,6 +39,8 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     private final Map<String, Command<S>> mappedCommands = new HashMap<>();
     /** The roots the class being parsed has added pathways to. */
     private final Set<String> loadedRoots = new LinkedHashSet<>();
+    /** What the roots of earlier classes held before the class being parsed added pathways to them. */
+    private final Map<String, CommandSnapshot> extendedRoots = new HashMap<>();
 
     private PathwaySyntaxParser(
             Imperat<S> imperat,
@@ -116,7 +119,11 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
         String rootName = resolveLiteralName(tokens[0]);
 
         mappedCommands.compute(rootName, (name, existing) -> {
-            Command<S> root = isStillCurrent(name, existing) ? existing
+            boolean current = isStillCurrent(name, existing);
+            if (current && !loadedRoots.contains(name)) {
+                extendedRoots.put(name, CommandSnapshot.of(existing));
+            }
+            Command<S> root = current ? existing
                                       : (providedRoot != null) ? providedRoot
                                                 : createLiteralCommand(null, tokens[0]);
             parseTokens(root, tokens, method);
@@ -128,6 +135,15 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     /** Forgets which roots the previous class loaded. */
     void beginClass() {
         loadedRoots.clear();
+        extendedRoots.clear();
+    }
+
+    /** Takes back every pathway the class being parsed has added, also to the roots of earlier classes. */
+    void discardClass() {
+        extendedRoots.values().forEach(CommandSnapshot::restore);
+        loadedRoots.removeAll(extendedRoots.keySet());
+        mappedCommands.keySet().removeAll(loadedRoots);
+        beginClass();
     }
 
     /** The roots that have to be registered for the class being parsed. */

@@ -362,7 +362,7 @@ internal object KotlinCommandParsingVisitorFactory {
         parser: AnnotationParser<S>
     ): CommandClassParser<S, Set<Command<S>>> {
         val selector = ElementSelector.create<MethodElement>()
-            .addRule(MethodRules.HAS_KNOWN_SENDER)
+            .addRule(MethodRules.IS_PUBLIC)
             .addRule(suspendFunctionRule)
 
         return if (COROUTINES_AVAILABLE) {
