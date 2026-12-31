@@ -1,6 +1,7 @@
 package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -46,6 +47,11 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
     @Override
     public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
         return List.of(value);
+    }
+
+    @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return isGreedy(argument);
     }
 
     @Override

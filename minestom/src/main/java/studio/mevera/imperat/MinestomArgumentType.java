@@ -66,6 +66,14 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
         return numberOfParametersToConsume == -1;
     }
 
+    /** The constructor declares the number of tokens, so only greedy types leave it open. */
+    @Override
+    public boolean hasVariableTokenCount(
+            @NotNull Argument<MinestomCommandSource> argument, @NotNull ImperatConfig<MinestomCommandSource> config
+    ) {
+        return isGreedy(argument);
+    }
+
     public net.minestom.server.command.builder.arguments.Argument<?> getMinestomType(String name) {
         return minestomType.apply(type, name);
     }
