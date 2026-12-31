@@ -276,7 +276,7 @@ final class SyntaxDataLoader {
 
             var inputType = parameter.asFlagParameter().inputValueType();
             var inputArgType = imperat.config().getArgumentType(inputType);
-            if(!(inputArgType instanceof MinestomArgumentType<?> minestomArgumentType)) {
+            if(inputArgType == null || !(inputArgType.unmapped() instanceof MinestomArgumentType<?> minestomArgumentType)) {
                 throw new IllegalArgumentException(
                         String.format(
                                 "Flag parameter '%s' has input type of '%s' which isn't a valid Minestom argument type",
@@ -291,8 +291,8 @@ final class SyntaxDataLoader {
             );
         }
 
-        if(parameter.type() instanceof MinestomArgumentType<?>) {
-            return ((MinestomArgumentType<?>) parameter.type()).getMinestomType(parameter.getName());
+        if(parameter.type().unmapped() instanceof MinestomArgumentType<?> minestomArgumentType) {
+            return minestomArgumentType.getMinestomType(parameter.getName());
         }
 
         return net.minestom.server.command.builder.arguments.ArgumentType.String(id);

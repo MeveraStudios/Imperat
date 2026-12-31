@@ -21,6 +21,7 @@ import studio.mevera.imperat.backend.modern.argument.PaperNativeArgumentType;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.arguments.type.MappedArgument;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -117,7 +118,8 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
      * {@link PaperNativeArgumentType}. Without this override, the base
      * class would emit Imperat-tree-derived completions; the native
      * parser already produces richer client-aware ones (selector char
-     * menu, filter keys, dimension list, etc.).
+     * menu, filter keys, dimension list, etc.). A type mapped from a native
+     * one keeps them unless it was given suggestions of its own.
      */
     @Override
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -125,7 +127,8 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
             Command<S> command,
             Argument<S> parameter
     ) {
-        ArgumentType<?> nativeType = paperNativeOf(parameter.type());
+        boolean mappedWithOwnSuggestions = parameter.type() instanceof MappedArgument<S, ?, ?> mapped && mapped.hasOwnSuggestions();
+        ArgumentType<?> nativeType = mappedWithOwnSuggestions ? null : paperNativeOf(parameter.type());
         if (nativeType != null) {
             return ((ArgumentType) nativeType)::listSuggestions;
         }
@@ -185,7 +188,7 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
     private @Nullable ArgumentType<?> paperNativeOf(
             studio.mevera.imperat.command.arguments.type.ArgumentType<S, ?> imperatType
     ) {
-        return imperatType instanceof PaperNativeArgumentType paperNative
+        return imperatType.unmapped() instanceof PaperNativeArgumentType paperNative
                        ? paperNative.nativeType()
                        : null;
     }

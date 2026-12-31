@@ -39,6 +39,7 @@ public final class ImperatSmokePlugin extends JavaPlugin {
     static BukkitImperat<BukkitCommandSource> createImperat(Plugin plugin, Answers answers) {
         BukkitImperat<BukkitCommandSource> imperat = BukkitImperat.builder(plugin)
                                                              .argType(Offset.class, new OffsetArgumentType())
+                                                             .argType(Warp.class, Warp.TYPE)
                                                              .build();
         imperat.registerCommand(new SmokeCommand(imperat, answers));
         return imperat;

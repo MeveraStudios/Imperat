@@ -11,6 +11,7 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.EnumArgument;
+import studio.mevera.imperat.command.arguments.type.NumberArgument;
 import studio.mevera.imperat.type.HytaleArgumentType;
 import studio.mevera.imperat.util.TypeUtility;
 
@@ -73,14 +74,17 @@ final class InternalHytaleCommand<S extends HytaleCommandSource> extends Command
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <S extends HytaleCommandSource> ArgumentType<?> loadArgType(Argument<S> parameter) {
-        final Type type = parameter.valueType();
-        if (parameter.type() instanceof EnumArgument EnumArgument) {
+        // A mapped type is entered like the type it was mapped from, also when only one of the two is a number.
+        var inputType = parameter.type().unmapped();
+        boolean mapped = inputType != parameter.type();
+        final Type type = inputType.type();
+        if (inputType instanceof EnumArgument EnumArgument) {
             var typeStr = type.getTypeName();
             var enumTypeName = typeStr.substring(typeStr.lastIndexOf('.') + 1);
             return ArgTypes.forEnum(enumTypeName, EnumArgument.wrappedType().getRawType());
         }
 
-        if (parameter.isNumeric()) {
+        if (mapped ? inputType instanceof NumberArgument<?, ?> : parameter.isNumeric()) {
             if (TypeUtility.matches(type, Double.class)) {
                 return ArgTypes.DOUBLE;
             } else if (TypeUtility.matches(type, Float.class)) {
@@ -89,7 +93,7 @@ final class InternalHytaleCommand<S extends HytaleCommandSource> extends Command
                 return ArgTypes.INTEGER;
             }
         } else {
-            if (parameter.type() instanceof HytaleArgumentType<?> hytaleArgumentType) {
+            if (inputType instanceof HytaleArgumentType<?> hytaleArgumentType) {
                 return hytaleArgumentType.getHytaleArgType();
             }
         }

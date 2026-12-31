@@ -169,7 +169,7 @@ final class JdaTextInvocation {
             int position = 0;
             for (Argument<JdaCommandSource> argument : pathway.getArguments()) {
                 if (argument.isCommand() || argument.isFlag()) continue;
-                Class<?> raw = argument.wrappedType().getRawType();
+                Class<?> raw = SlashCommandMapper.inputClass(argument.type());
                 if (raw != null && (User.class.isAssignableFrom(raw) || Member.class.isAssignableFrom(raw))) {
                     return position;
                 }

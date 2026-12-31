@@ -9,7 +9,10 @@ import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArrayArgument;
 import studio.mevera.imperat.command.arguments.type.CollectionArgument;
 import studio.mevera.imperat.command.arguments.type.CommandArgument;
+import studio.mevera.imperat.command.arguments.type.CompletableFutureArgument;
 import studio.mevera.imperat.command.arguments.type.MapArgument;
+import studio.mevera.imperat.command.arguments.type.MappedArgument;
+import studio.mevera.imperat.command.arguments.type.OptionalArgument;
 import studio.mevera.imperat.command.arguments.type.PrimitiveArrayArgument;
 import studio.mevera.imperat.command.arguments.validator.ArgValidator;
 import studio.mevera.imperat.context.CommandSource;
@@ -176,16 +179,31 @@ public abstract class InputArgument<S extends CommandSource> implements Argument
                 String.format("Usage parameter '%s' cannot be greedy while having value-valueType '%s'", name, valueType().getTypeName())
             );
         }*/
-        return greedy || (this.type instanceof CollectionArgument<?, ?, ?>)
-                       || (this.type instanceof ArrayArgument<?, ?>)
-                       || (this.type instanceof PrimitiveArrayArgument<?, ?>)
-                       || (this.type instanceof MapArgument<?, ?, ?, ?>);
+        ArgumentType<S, ?> inputType = this.type.unmapped();
+        return greedy || (inputType instanceof CollectionArgument<?, ?, ?>)
+                       || (inputType instanceof ArrayArgument<?, ?>)
+                       || (inputType instanceof PrimitiveArrayArgument<?, ?>)
+                       || (inputType instanceof MapArgument<?, ?, ?, ?>);
     }
 
     @Override
     public boolean isGreedyString() {
-        boolean isGreedyWrapper = (TypeUtility.isAcceptableGreedyWrapper(this.type.type()) && TypeUtility.hasGenericType(type.type(), String.class));
-        return (this.type.equalsExactly(String.class) || isGreedyWrapper) && greedy;
+        return greedy && readsString(type);
+    }
+
+    /** Whether the input is a String, or was one before {@link ArgumentType#map} turned it into something else. */
+    private static boolean readsString(ArgumentType<?, ?> type) {
+        ArgumentType<?, ?> inputType = type.unmapped();
+        if (inputType.equalsExactly(String.class)) {
+            return true;
+        }
+        if (TypeUtility.isAcceptableGreedyWrapper(inputType.type()) && TypeUtility.hasGenericType(inputType.type(), String.class)) {
+            return true;
+        }
+        ArgumentType<?, ?> wrapped = inputType instanceof OptionalArgument<?, ?> optional ? optional.getValueType()
+                                             : inputType instanceof CompletableFutureArgument<?, ?> future ? future.getValueType()
+                                             : null;
+        return wrapped instanceof MappedArgument<?, ?, ?> && readsString(wrapped);
     }
 
     @Override
