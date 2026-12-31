@@ -3,7 +3,6 @@ package studio.mevera.imperat.annotations.base.parsers;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.Imperat;
-import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.annotations.base.AnnotationParser;
 import studio.mevera.imperat.annotations.base.element.ClassElement;
 import studio.mevera.imperat.annotations.base.element.MethodElement;
@@ -29,25 +28,22 @@ final class ErrorHandlerParsingVisitor<S extends CommandSource> extends CommandC
 
     @SuppressWarnings("unchecked")
     public static <S extends CommandSource, E extends Throwable> @Nullable MethodCommandExceptionHandler<E, S> loadErrorHandler(
-            ImperatConfig<S> cfg,
             ClassElement owner,
             MethodElement methodElement
     ) {
-        try {
-            var ann = methodElement.getAnnotation(ExceptionHandler.class);
-            if (ann == null) {
-                return null;
-            }
+        var ann = methodElement.getAnnotation(ExceptionHandler.class);
+        if (ann == null) {
+            return null;
+        }
 
-            Class<E> exceptionType = (Class<E>) ann.value();
+        Class<E> exceptionType = (Class<E>) ann.value();
+        try {
             MethodCaller.BoundMethodCaller caller = DefaultMethodCallerFactory.INSTANCE.createFor(methodElement.getElement())
                                                             .bindTo(owner.getObjectInstance());
 
             return new MethodCommandExceptionHandler<>(caller, exceptionType);
         } catch (Throwable e) {
-            ImperatDebugger.warning("Failed to register throwable-method '" + methodElement.getName() + "' in class '" + owner.getChildren() + "'");
-            cfg.getThrowablePrinter().print(e);
-            return null;
+            throw new IllegalStateException("Failed to create method caller for exception handler method '" + methodElement.getName() + "'", e);
         }
     }
 
@@ -59,9 +55,15 @@ final class ErrorHandlerParsingVisitor<S extends CommandSource> extends CommandC
                 continue;
             }
             if (methodSelector.canBeSelected(imperat, parser, methodElement, false)) {
-                var resolverLoaded = loadErrorHandler(imperat.config(), clazz, methodElement);
-                if (resolverLoaded != null) {
-                    throwableResolvers.add(resolverLoaded);
+                try {
+                    MethodCommandExceptionHandler<?, S> resolverLoaded = loadErrorHandler(clazz, methodElement);
+                    if (resolverLoaded != null) {
+                        throwableResolvers.add(resolverLoaded);
+                    }
+                } catch (IllegalStateException e) {
+                    ImperatDebugger.warning(
+                            "Failed to register throwable-method '" + methodElement.getName() + "' in class '" + clazz.getChildren() + "'");
+                    imperat.config().getThrowablePrinter().print(e.getCause());
                 }
             }
         }

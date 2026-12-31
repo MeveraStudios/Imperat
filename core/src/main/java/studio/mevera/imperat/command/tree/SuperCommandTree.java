@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.ImperatConfig;
@@ -183,6 +184,22 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
             }
         }
         return null;
+    }
+
+    /**
+     * Remembers the nodes of this tree and what they hold.
+     *
+     * @return drops whatever was added since, when run
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public Runnable snapshot() {
+        int knownSize = size;
+        Runnable nodes = root.snapshot();
+        return () -> {
+            nodes.run();
+            size = knownSize;
+        };
     }
 
     // ------------------------------------------------------------------

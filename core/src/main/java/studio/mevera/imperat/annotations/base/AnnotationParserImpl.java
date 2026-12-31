@@ -9,6 +9,7 @@ import studio.mevera.imperat.annotations.base.element.selector.MethodRules;
 import studio.mevera.imperat.annotations.base.element.selector.Rule;
 import studio.mevera.imperat.annotations.base.parsers.CommandClassParser;
 import studio.mevera.imperat.annotations.base.parsers.MethodCommandExceptionHandler;
+import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
@@ -28,13 +29,14 @@ final class AnnotationParserImpl<S extends CommandSource> extends AnnotationPars
         super(dispatcher);
         this.annotationRegistry = new AnnotationRegistry();
 
+        // Selects every method that declares a part of a command. Whether it can be one is up to the
+        // command parser, which rejects the class if not.
         this.methodSelector = ElementSelector.create();
-        methodSelector.addRule(MethodRules.IS_PUBLIC);
         methodSelector.addRule(
                 Rule.buildForMethod()
                         .condition((imperat, registry, method) ->
                                            MethodRules.HAS_A_MAIN_ANNOTATION.test(imperat, registry, method)
-                                                   || MethodRules.IS_PROCESSOR.test(imperat, registry, method)
+                                                   || method.isAnnotationPresent(Processor.class)
                                                    || MethodRules.HAS_EXCEPTION_HANDLER_ANNOTATION.test(imperat, registry, method)
                         )
                         .build()
