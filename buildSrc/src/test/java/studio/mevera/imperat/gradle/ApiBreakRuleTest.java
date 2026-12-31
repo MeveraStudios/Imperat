@@ -498,6 +498,26 @@ class ApiBreakRuleTest {
     }
 
     /**
+     * Plugins saw the type argument already, so nothing changes for them.
+     */
+    @Test
+    void allowsOverridesThatReturnTheTypeArgument() throws IOException {
+        String supertypes = "public static abstract class Builder<B extends Builder<B>> { public B prefix(String prefix) { return null; }"
+                                    + " public abstract B self(); }"
+                                    + " public interface Key<K> { K key(); }";
+        assertBreaks(
+                "public class Api { " + supertypes
+                        + " public static abstract class Impl extends Builder<Impl> { } public static class Sub extends Impl { public Impl self() { return this; } }"
+                        + " public interface Name extends Key<String> { } }",
+                "public class Api { " + supertypes
+                        + " public static abstract class Impl extends Builder<Impl> { public Impl prefix(String prefix) { return this; }"
+                        + " public Impl self() { return this; } }"
+                        + " public static class Sub extends Impl { public Impl self() { return this; } public Impl prefix(String prefix) { return this; } }"
+                        + " public interface Name extends Key<String> { String key(); } }"
+        );
+    }
+
+    /**
      * The new method has a bridge with the old signature, which hides these changes from japicmp.
      */
     @Test

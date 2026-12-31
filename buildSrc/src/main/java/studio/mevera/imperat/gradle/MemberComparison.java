@@ -5,7 +5,9 @@ import javassist.CtField;
 import javassist.CtMember;
 import javassist.CtMethod;
 import javassist.Modifier;
+import javassist.bytecode.BadBytecode;
 import javassist.bytecode.Descriptor;
+import javassist.bytecode.SignatureAttribute;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -69,11 +71,28 @@ final class MemberComparison {
      * because another one can have other names for its type parameters.
      */
     private void compareTypes(String before, String now) {
-        if (!before.equals(now) && (wasOverridable || !hasBridge(newType))) {
+        if (!before.equals(now) && !(hasBridge(newType) && (!wasOverridable || returnedTypeArgument()))) {
             report(oldMember instanceof CtMethod ? "RETURN_TYPE_CHANGED" : "TYPE_CHANGED", before + " -> " + now);
         } else if (oldMember.getDeclaringClass().getName().equals(newMember.getDeclaringClass().getName())
                            && !Objects.equals(oldMember.getGenericSignature(), newMember.getGenericSignature())) {
             report("GENERICS_CHANGED");
+        }
+    }
+
+    /**
+     * Whether the old method returns a type parameter of a supertype, like {@code ConfigBuilder<S, I, B>#commandPrefix}. Plugins
+     * already saw the type argument there, so an override that returns it changes nothing for them. The new type is not compared
+     * with that argument.
+     */
+    private boolean returnedTypeArgument() {
+        if (oldMember.getGenericSignature() == null || oldMember.getDeclaringClass().getName().equals(oldType.getName())) {
+            return false;
+        }
+        try {
+            return SignatureAttribute.toMethodSignature(oldMember.getGenericSignature()).getReturnType()
+                           instanceof SignatureAttribute.TypeVariable;
+        } catch (BadBytecode e) {
+            throw new IllegalStateException("Cannot read the signature of " + oldMember.getName(), e);
         }
     }
 

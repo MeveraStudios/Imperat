@@ -17,6 +17,7 @@ import studio.mevera.imperat.gradle.ApiBreakRule
 // - an abstract method marked @ApiStatus.Internal that is added to a type that plugins can implement
 // - other type arguments of a superclass or interface, like ArgumentType<S, Integer> instead of ArgumentType<S, String>,
 //   and other generic types in a member that moves to or from a supertype
+// - an override that returns something more specific than the type argument its supertype returned before
 // - a field that gets the same name as another field that the type inherits, which makes the name ambiguous in sources
 // - a protected method that becomes public: plugins that override it as protected no longer compile
 // - a method that is added or removed while an interface of its type has a static method with the same signature
