@@ -225,12 +225,6 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
     protected void retractFromPlatform(@NotNull Command<S> command) {
     }
 
-    /**
-     * Registers a command class built by the
-     * annotations using a parser
-     *
-     * @param commandClass the annotated command instance to parse
-     */
     @Override
     public void registerCommand(Class<?> commandClass) {
         Preconditions.notNull(commandClass, "commandClass");

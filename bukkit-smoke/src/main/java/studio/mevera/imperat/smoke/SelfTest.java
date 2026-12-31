@@ -1,0 +1,236 @@
+package studio.mevera.imperat.smoke;
+
+import io.papermc.paper.event.server.ServerResourcesReloadedEvent;
+import org.bukkit.Bukkit;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.permissions.PermissionAttachment;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.backend.capability.BukkitCapability;
+import studio.mevera.imperat.smoke.CommandRoute.Outcome;
+import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
+
+import java.util.List;
+import java.util.Objects;
+
+/** Runs the test commands as the console, before and after a data reload, and reports what went wrong. */
+final class SelfTest implements Listener {
+
+    private static final long RELOAD_TIMEOUT_TICKS = 60 * 20;
+
+    private final JavaPlugin plugin;
+    private final BukkitImperat<BukkitCommandSource> imperat;
+    private final Answers answers;
+    private final SmokeReport report;
+    private final ServerRoute server;
+    private final BrigadierRoute brigadier;
+    private final List<CommandRoute> routes;
+    private final Runnable whenFinished;
+    private boolean reloading;
+
+    SelfTest(
+            JavaPlugin plugin,
+            BukkitImperat<BukkitCommandSource> imperat,
+            Answers answers,
+            SmokeReport report,
+            ServerRoute server,
+            BrigadierRoute brigadier,
+            Runnable whenFinished
+    ) {
+        this.plugin = plugin;
+        this.imperat = imperat;
+        this.answers = answers;
+        this.report = report;
+        this.server = server;
+        this.brigadier = brigadier;
+        this.routes = List.of(server, brigadier);
+        this.whenFinished = whenFinished;
+    }
+
+    void start() {
+        report.info("BACKEND " + imperat.capability() + " on Minecraft " + Bukkit.getMinecraftVersion());
+        report.check("backend", () -> requireEquals(BukkitCapability.MODERN_NATIVE_BRIGADIER, imperat.capability()));
+
+        for (CommandRoute route : routes) {
+            Scenario.SMOKE.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
+            checkScenario(route, locationScenario(), "location");
+            checkSuggestions(route);
+        }
+        // The other route has no commands but the one in the line, so it does not know /execute.
+        Scenario.EXECUTE_RUN.forEach(scenario -> checkScenario(server, scenario, scenario.name()));
+        checkProviderSuggestions();
+        checkPermission();
+        checkArgumentNamedSwitch();
+        checkLateRegistration();
+        checkCreationAfterStartup();
+        reloadData();
+    }
+
+    private void checkScenario(CommandRoute route, Scenario scenario, String name) {
+        report.check(name + "/" + route.name(), () -> requireOutcome(scenario.answer(), route.run(scenario.line())));
+    }
+
+    private static Scenario locationScenario() {
+        String world = Bukkit.getWorlds().getFirst().getName();
+        return new Scenario("location", "smoke location " + world + ";1;2.5;-3", "location " + world + " 1.0 2.5 -3.0");
+    }
+
+    private void checkSuggestions(CommandRoute route) {
+        report.check("suggest-subcommands/" + route.name(),
+                () -> requireSuggestions(route, "smoke p", List.of("ping", "player"), List.of("give")));
+        report.check("suggest-flags/" + route.name(),
+                () -> requireSuggestions(route, "smoke give apple bob -", List.of("-amount", "-silent"), List.of()));
+        report.check("suggest-flag-value/" + route.name(),
+                () -> requireSuggestions(route, "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
+    }
+
+    private void checkProviderSuggestions() {
+        report.check("suggest-from-provider",
+                () -> requireSuggestions(brigadier, "smoke color ", List.of("red", "green", "blue"), List.of()));
+        report.check("suggest-from-provider-by-prefix",
+                () -> requireSuggestions(brigadier, "smoke color r", List.of("red"), List.of("green", "blue")));
+    }
+
+    /** The scenarios already run the subcommand with its permission. */
+    private void checkPermission() {
+        report.check("permission-shows-subcommand", () -> requireEquals(true, brigadier.showsSubcommand("smoke", "secret")));
+
+        PermissionAttachment revoked = Bukkit.getConsoleSender().addAttachment(plugin, SmokeCommand.SECRET_PERMISSION, false);
+        try {
+            for (CommandRoute route : routes) {
+                report.check("permission-revoked/" + route.name(), () -> requireEquals(null, route.run("smoke secret").answer()));
+            }
+            report.check("permission-revoked-hides-subcommand",
+                    () -> requireEquals(false, brigadier.showsSubcommand("smoke", "secret")));
+        } finally {
+            revoked.remove();
+        }
+    }
+
+    private void checkArgumentNamedSwitch() {
+        report.check("argument-named-switch-registration", () -> {
+            try {
+                imperat.registerCommand(new ToggleCommand(answers));
+            } catch (RuntimeException | StackOverflowError e) {
+                // Otherwise the data reload would register it again.
+                imperat.unregisterCommand(ToggleCommand.NAME);
+                throw e;
+            }
+        });
+        for (CommandRoute route : routes) {
+            Scenario.TOGGLE.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
+        }
+    }
+
+    private void checkLateRegistration() {
+        report.check("late-registration", () -> {
+            requireOutcome("late on", server.run("smoke late on"));
+            requireOnEveryRoute("late word=hello", "smokelate hello");
+            requireOnEveryRoute("late word=hello", "smklate hello");
+        });
+        report.check("late-registration-twice", () -> {
+            requireOutcome("late off", server.run("smoke late off"));
+            requireGone("smokelate hello");
+            requireGone("smklate hello");
+            requireOutcome("late on", server.run("smoke late on"));
+            requireOnEveryRoute("late word=again", "smokelate again");
+        });
+    }
+
+    /** By now Paper does not let the plugin hook its registration event, so these commands go to the command map. */
+    private void checkCreationAfterStartup() {
+        report.check("creation-after-startup", () -> {
+            BukkitImperat<BukkitCommandSource> late = BukkitImperat.builder(plugin).build();
+            requireEquals(BukkitCapability.PLAIN_COMMAND_MAP, late.capability());
+            late.registerCommands(new KeyCommand(answers), new ModeCommand(answers));
+            requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone");
+            requireOnEveryRoute("key minecraft:stone", "smkkey minecraft:stone");
+            requireOnEveryRoute("mode CREATIVE", "smokemode creative");
+        });
+        for (CommandRoute route : routes) {
+            report.check("creation-after-startup-suggestions/" + route.name(),
+                    () -> requireSuggestions(route, "smokemode s", List.of("spectator", "survival"), List.of("creative")));
+        }
+    }
+
+    private void reloadData() {
+        Bukkit.getPluginManager().registerEvents(this, plugin);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (reloading) {
+                reloading = false;
+                report.check("reload", () -> {
+                    throw new CheckFailure("the data reload did not finish in time");
+                });
+                finish();
+            }
+        }, RELOAD_TIMEOUT_TICKS);
+        reloading = true;
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:reload");
+    }
+
+    /** Fires while the reload is still on the stack, so the commands run in the next tick. */
+    @EventHandler
+    public void onDataReloaded(ServerResourcesReloadedEvent event) {
+        if (reloading) {
+            reloading = false;
+            Bukkit.getScheduler().runTask(plugin, this::checkAfterReload);
+        }
+    }
+
+    private void checkAfterReload() {
+        for (CommandRoute route : routes) {
+            checkScenario(route, Scenario.PING, "reload");
+        }
+        report.check("late-registration-after-reload", () -> {
+            requireOnEveryRoute("late word=hello", "smokelate hello");
+            requireOutcome("late off", server.run("smoke late off"));
+            requireGone("smokelate hello");
+        });
+        report.check("creation-after-startup-after-reload",
+                () -> requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone"));
+        finish();
+    }
+
+    private void finish() {
+        report.finish();
+        whenFinished.run();
+    }
+
+    private void requireOnEveryRoute(String expectedAnswer, String line) {
+        for (CommandRoute route : routes) {
+            requireOutcome(expectedAnswer, route.run(line));
+        }
+    }
+
+    private void requireGone(String line) {
+        for (CommandRoute route : routes) {
+            Outcome outcome = route.run(line);
+            if (outcome.answer() != null || outcome.rejection() == null) {
+                throw new CheckFailure("'" + line + "' still exists for " + route.name() + " after its command was unregistered");
+            }
+        }
+    }
+
+    private static void requireOutcome(String expectedAnswer, Outcome outcome) {
+        if (outcome.rejection() != null) {
+            throw new CheckFailure("rejected: " + outcome.rejection());
+        }
+        requireEquals(expectedAnswer, outcome.answer());
+    }
+
+    private static void requireSuggestions(CommandRoute route, String line, List<String> expected, List<String> unexpected) {
+        List<String> suggestions = route.suggest(line);
+        if (!suggestions.containsAll(expected) || unexpected.stream().anyMatch(suggestions::contains)) {
+            throw new CheckFailure("'" + line + "' suggests " + suggestions + " instead of " + expected);
+        }
+    }
+
+    private static void requireEquals(Object expected, Object actual) {
+        if (!Objects.equals(expected, actual)) {
+            throw new CheckFailure("expected '" + expected + "' but got '" + actual + "'");
+        }
+    }
+}

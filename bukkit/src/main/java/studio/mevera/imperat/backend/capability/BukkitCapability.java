@@ -31,7 +31,7 @@ public enum BukkitCapability {
     BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
+            return Version.isOrOver(1, 13, 0)
                     && probe.exists("com.mojang.brigadier.tree.CommandNode");
         }
     },
@@ -39,7 +39,8 @@ public enum BukkitCapability {
     /**
      * Modern Paper's stable Brigadier API + lifecycle event registrar.
      * Backed by {@code io.papermc.paper.command.brigadier.Commands} and
-     * {@code LifecycleEvents.COMMANDS}. No NMS, no reflection.
+     * {@code LifecycleEvents.COMMANDS}. No NMS, and reflection only to
+     * register commands after that event.
      *
      * <ul>
      *   <li><b>Range:</b> Paper 1.21.4+</li>
@@ -49,7 +50,7 @@ public enum BukkitCapability {
     MODERN_NATIVE_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 21, 4)
+            return Version.isOrOver(1, 21, 4)
                     && probe.exists("io.papermc.paper.command.brigadier.Commands")
                     && probe.exists("io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents");
         }
@@ -70,7 +71,7 @@ public enum BukkitCapability {
     PAPER_LEGACY_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
+            return Version.isOrOver(1, 13, 0)
                     && Version.isBelow(1, 21, 4)
                     && probe.exists("com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent")
                     && !MODERN_NATIVE_BRIGADIER.capable(probe);
@@ -91,7 +92,7 @@ public enum BukkitCapability {
     COMMODORE_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
+            return Version.isOrOver(1, 13, 0)
                     && BRIGADIER.capable(probe)
                     && !MODERN_NATIVE_BRIGADIER.capable(probe)
                     && !PAPER_LEGACY_BRIGADIER.capable(probe)

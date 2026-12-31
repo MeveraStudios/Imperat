@@ -12,6 +12,7 @@ import studio.mevera.imperat.command.ContextArgumentProviderFactory;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.suggestions.AutoCompleterFactory;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -441,6 +442,26 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
     CommandCoordinator<S> getGlobalCommandCoordinator();
 
     void setGlobalCommandCoordinator(CommandCoordinator<S> commandCoordinator);
+
+    /**
+     * @return where cooldowns are kept, {@code null} while each pathway keeps its own in memory
+     * @since 4.5.0
+     */
+    default @Nullable CooldownStorage getCooldownStorage() {
+        return null;
+    }
+
+    /**
+     * Sets where cooldowns are kept, also for the commands that already exist. Cooldowns that are
+     * running are not copied to it.
+     *
+     * @param cooldownStorage the storage to use
+     * @see ConfigBuilder#cooldownStorage(CooldownStorage)
+     * @since 4.5.0
+     */
+    default void setCooldownStorage(@NotNull CooldownStorage cooldownStorage) {
+        throw new UnsupportedOperationException("This config has no cooldown storage");
+    }
 
     void setCoroutineScope(@NotNull Object scope);
 

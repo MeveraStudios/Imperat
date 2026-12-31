@@ -13,6 +13,7 @@ import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.command.flags.FlagExtractor;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.TypeWrap;
@@ -103,6 +104,28 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             }
         }
         terminalPathways.add(pathway);
+    }
+
+    /**
+     * Remembers what this node and everything below it holds.
+     *
+     * @return drops whatever was added since, when run
+     */
+    Runnable snapshot() {
+        int optionalCount = optionals.size();
+        int pathwayCount = terminalPathways.size();
+        List<Node<S>> knownChildren = children.toList();
+        List<Runnable> below = knownChildren.stream().map(Node::snapshot).toList();
+        return () -> {
+            optionals.subList(optionalCount, optionals.size()).clear();
+            terminalPathways.subList(pathwayCount, terminalPathways.size()).clear();
+            for (Node<S> child : children.toList()) {
+                if (!knownChildren.contains(child)) {
+                    children.remove(child);
+                }
+            }
+            below.forEach(Runnable::run);
+        };
     }
 
     public boolean isExecutable() {
@@ -270,13 +293,14 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         if (inputType == null) {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
-        try {
+        var attempt = new ParseAttempt(inputStream.getContext());
+        try (var ignored = ParseAttempt.enter(attempt)) {
             Object parsed = inputType.parse(
                     inputStream.getContext(),
                     flag,
                     FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.parsed(flag, joined, parsed, attempt);
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
@@ -361,7 +385,8 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         Cursor<S> rootCursor = Cursor.of(inputStream.getContext(), tokens);
         Cursor<S> probe = rootCursor.snapshot();
 
-        try {
+        var attempt = new ParseAttempt(inputStream.getContext());
+        try (var ignored = ParseAttempt.enter(attempt)) {
             var value = argument.type().parse(inputStream.getContext(), argument, probe);
             rootCursor.commitFrom(probe);
 
@@ -375,7 +400,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             }
 
             String consumedInput = rootCursor.slice(0, consumedTokenCount);
-            return ParseResult.of(argument, consumedInput, value, null);
+            return ParseResult.parsed(argument, consumedInput, value, attempt);
         } catch (Throwable error) {
             // Don't roll inputStream back — the budget tokens *were* allocated
             // to this argument, the type just failed to parse them. Mirrors

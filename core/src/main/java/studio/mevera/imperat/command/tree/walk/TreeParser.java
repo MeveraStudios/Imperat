@@ -14,6 +14,7 @@ import studio.mevera.imperat.command.tree.RawInputStream;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.priority.Priority;
@@ -67,7 +68,7 @@ public final class TreeParser<S extends CommandSource> {
         this.root = root;
     }
 
-    private static CommandException wrapAsCommandException(Throwable t) {
+    static CommandException wrapAsCommandException(Throwable t) {
         if (t instanceof CommandException ce) {
             return ce;
         }
@@ -108,7 +109,7 @@ public final class TreeParser<S extends CommandSource> {
         );
     }
 
-    private boolean isBetterFailure(Failed a, @Nullable Failed b) {
+    static boolean isBetterFailure(Failed a, @Nullable Failed b) {
         if (b == null) return true;
         if (a.consumedDepth() != b.consumedDepth()) {
             return a.consumedDepth() > b.consumedDepth();
@@ -266,7 +267,7 @@ public final class TreeParser<S extends CommandSource> {
         return main == null ? Priority.NORMAL : main.type().getPriority();
     }
 
-    private record Failed(CommandException error, int consumedDepth, Priority priority, int registrationIndex) {}
+    record Failed(CommandException error, int consumedDepth, Priority priority, int registrationIndex) {}
 
     private boolean allowsLeafPartialCandidate(Node<S> node) {
         if (node.isGreedy() || !node.getOptionalArguments().isEmpty()) {
@@ -311,7 +312,7 @@ public final class TreeParser<S extends CommandSource> {
         }
     }
 
-    private List<CommandPathway<S>> candidatePathwaysForNode(Node<S> node) {
+    List<CommandPathway<S>> candidatePathwaysForNode(Node<S> node) {
         List<CommandPathway<S>> pathways = new ArrayList<>();
         if (node.isRoot()) {
             CommandPathway<S> currentDefault = root.getMainArgument().asCommand().getDefaultPathway();
@@ -377,7 +378,7 @@ public final class TreeParser<S extends CommandSource> {
         return resolved;
     }
 
-    private Command<S> executionCommandForPathway(CommandPathway<S> pathway, Command<S> terminalCommand) {
+    Command<S> executionCommandForPathway(CommandPathway<S> pathway, Command<S> terminalCommand) {
         Argument<S> first = pathway.getArgumentAt(0);
         if (first != null && first.isCommand()) {
             return root.getMainArgument().asCommand();
@@ -464,13 +465,14 @@ public final class TreeParser<S extends CommandSource> {
         if (inputType == null) {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
-        try {
+        var attempt = new ParseAttempt(inputStream.getContext());
+        try (var ignored = ParseAttempt.enter(attempt)) {
             Object parsed = inputType.parse(
                     inputStream.getContext(),
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.parsed(flag, joined, parsed, attempt);
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
