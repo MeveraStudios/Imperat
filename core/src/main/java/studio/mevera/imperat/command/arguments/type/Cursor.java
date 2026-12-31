@@ -228,7 +228,8 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
      *
      * <p>If that text is unknown, the tokens are joined like in {@link #slice}. That is the case when the
      * tokens do not follow each other in the line because a flag between them was taken out, when a
-     * processor or an event changed the input, and when the value is a default or was never part of a line.</p>
+     * processor or an event changed the input, and when the value is a default. A value that a platform hands
+     * over on its own, such as the option of a Discord slash command, counts as a line of its own.</p>
      *
      * @since 4.5.0
      */

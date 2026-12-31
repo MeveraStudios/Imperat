@@ -97,7 +97,7 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     private void requireRemaining(int count) {
         if (remaining() < count) {
             throw new NoSuchElementException(
-                    "Cursor only has " + remaining() + " tokens left; cannot collect " + count
+                    "Cursor only has " + remaining() + " tokens left; cannot take " + count
             );
         }
     }
@@ -141,7 +141,7 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     private void requireRange(int from, int to) {
         if (from < 0 || to > tokens.size() || from > to) {
             throw new IndexOutOfBoundsException(
-                    "slice(" + from + ", " + to + ") out of bounds for size " + tokens.size()
+                    "Range [" + from + ", " + to + ") out of bounds for size " + tokens.size()
             );
         }
     }
