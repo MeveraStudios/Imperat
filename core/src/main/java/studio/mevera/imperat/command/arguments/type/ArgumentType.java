@@ -231,6 +231,19 @@ public abstract class ArgumentType<S extends CommandSource, T>
     }
 
     /**
+     * Whether this type reads its value with {@link Cursor#collectRemainingAsTyped()}. The raw input of the
+     * argument, which validators and error messages show, is then the text as it was typed too, instead of
+     * the tokens joined with spaces.
+     *
+     * @param argument the argument using this type
+     * @return whether the value is made of the typed text
+     * @since 4.5.0
+     */
+    public boolean readsTextAsTyped(@NotNull Argument<S> argument) {
+        return false;
+    }
+
+    /**
      * Cuts the complete text of one value into the tokens {@link #parse} reads, for platforms that hand over
      * each argument's value on its own, such as the options of a Discord slash command.
      *

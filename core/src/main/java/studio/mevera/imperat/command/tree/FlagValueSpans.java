@@ -70,7 +70,7 @@ public final class FlagValueSpans<S extends CommandSource> {
     private final CommandContext<S> context;
     private final Map<Site<S>, NavigableSet<Integer>> countsPerSite = new HashMap<>();
     /** What each argument made of the tokens it was given, so that repeated walks do not parse them again. */
-    private final Map<Argument<S>, Map<List<String>, Parsed>> parsed = new IdentityHashMap<>();
+    private final Map<Argument<S>, Map<Input, Parsed>> parsed = new IdentityHashMap<>();
     private final Map<String, Boolean> flagsOfCommand = new HashMap<>();
     /** The counts to try per flag, keyed by the position of the flag in the line. */
     private final TreeMap<Integer, NavigableSet<Integer>> choices = new TreeMap<>();
@@ -215,11 +215,7 @@ public final class FlagValueSpans<S extends CommandSource> {
     ) throws Throwable {
         Parsed result;
         if (tryingAlternatives) {
-            List<String> tokens = new ArrayList<>(cursor.size());
-            for (int offset = 0; offset < cursor.size(); offset++) {
-                tokens.add(cursor.peekAt(offset));
-            }
-            result = parseOnce(type, argument, tokens);
+            result = parseOnce(type, argument, cursor.snapshot());
             cursor.commitFromPosition(result.position());
         } else {
             result = attemptParse(type, argument, cursor);
@@ -254,7 +250,7 @@ public final class FlagValueSpans<S extends CommandSource> {
         List<String> sample = new ArrayList<>(typed);
         while (!incomplete && sample.size() < longest) {
             sample.add(typed.getLast());
-            incomplete = parseOnce(type, flag, List.copyOf(sample)).tokensUsed() > typed.size();
+            incomplete = parseOnce(type, flag, Cursor.of(context, sample)).tokensUsed() > typed.size();
         }
 
         boolean canEnd = !parsableCounts(flags, typed).isEmpty();
@@ -310,7 +306,7 @@ public final class FlagValueSpans<S extends CommandSource> {
             if (flag.isSwitch()) {
                 continue;
             }
-            int usedByFlag = parseOnce(flag.flagData().inputType(), flag, tokens).tokensUsed();
+            int usedByFlag = parseOnce(flag.flagData().inputType(), flag, Cursor.of(context, tokens)).tokensUsed();
             if (usedByFlag == 0) {
                 return 0;
             }
@@ -319,12 +315,14 @@ public final class FlagValueSpans<S extends CommandSource> {
         return used;
     }
 
-    private Parsed parseOnce(ArgumentType<S, ?> type, Argument<S> argument, List<String> tokens) {
-        Map<List<String>, Parsed> results = parsed.computeIfAbsent(argument, key -> new HashMap<>());
-        Parsed result = results.get(tokens);
+    /** @param cursor at its start; it only moves if these tokens were not parsed before */
+    private Parsed parseOnce(ArgumentType<S, ?> type, Argument<S> argument, Cursor<S> cursor) {
+        Map<Input, Parsed> results = parsed.computeIfAbsent(argument, key -> new HashMap<>());
+        Input input = Input.of(cursor);
+        Parsed result = results.get(input);
         if (result == null) {
-            result = attemptParse(type, argument, Cursor.of(context, tokens));
-            results.put(tokens, result);
+            result = attemptParse(type, argument, cursor);
+            results.put(input, result);
         }
         return result;
     }
@@ -370,6 +368,18 @@ public final class FlagValueSpans<S extends CommandSource> {
     /** One place in the line where one scope sees flags; other scopes may read the same token differently. */
     private record Site<S extends CommandSource>(int flagIndex, List<FlagData<S>> flags, Node<S> position) {
 
+    }
+
+    /** What a type can read off a cursor. The same tokens may have been typed with other spaces and quotes. */
+    private record Input(List<String> tokens, String textAsTyped) {
+
+        static Input of(Cursor<?> cursor) {
+            List<String> tokens = new ArrayList<>(cursor.size());
+            for (int offset = 0; offset < cursor.size(); offset++) {
+                tokens.add(cursor.peekAt(offset));
+            }
+            return new Input(tokens, cursor.textAsTyped(0, cursor.size()));
+        }
     }
 
     /**

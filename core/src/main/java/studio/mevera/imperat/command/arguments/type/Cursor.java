@@ -2,6 +2,7 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 
@@ -65,15 +66,12 @@ import java.util.NoSuchElementException;
  *       immediately after {@code parse} returns to know how far to advance
  *       the underlying input stream. Worker mutations would race with that
  *       read and silently steal tokens from downstream arguments.</li>
- *   <li><b>For async / off-thread work, drain into a {@code List<String>}
- *       on the calling thread first</b>, then construct a fresh cursor for
- *       the worker via {@link #of}:
+ *   <li><b>For async / off-thread work, {@link #split} off the tokens on the
+ *       calling thread first</b>, which gives the worker a cursor of its own:
  *       <pre>{@code
- *       List<String> drained = new ArrayList<>();
- *       int n = innerType.getNumberOfParametersToConsume(arg);
- *       for (int i = 0; i < n && cursor.hasNext(); i++) drained.add(cursor.next());
- *       CompletableFuture.supplyAsync(() ->
- *               innerType.parse(ctx, arg, Cursor.of(ctx, drained)));
+ *       int n = Math.min(cursor.remaining(), innerType.getNumberOfParametersToConsume(arg));
+ *       Cursor<S> own = cursor.split(n);
+ *       CompletableFuture.supplyAsync(() -> innerType.parse(ctx, arg, own));
  *       }</pre>
  *       This is exactly how {@code CompletableFutureArgument} hands work to
  *       a worker — the calling thread settles the budget commitment, the
@@ -97,7 +95,24 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
             @NotNull CommandContext<S> context,
             @NotNull List<String> tokens
     ) {
-        return new CursorImpl<>(context, List.copyOf(tokens), 0);
+        return new CursorImpl<>(context, List.copyOf(tokens), null, 0, 0);
+    }
+
+    /**
+     * Constructs a cursor over the arguments of {@code input} in the half-open range {@code [from, to)}.
+     * Unlike a cursor over a list of tokens it also knows how they were typed, see {@link #textAsTyped}.
+     * The input must not change as long as the cursor is in use. Argument types should not call this
+     * directly.
+     *
+     * @since 4.5.0
+     */
+    static <S extends CommandSource> Cursor<S> of(
+            @NotNull CommandContext<S> context,
+            @NotNull ArgumentInput input,
+            int from,
+            int to
+    ) {
+        return new CursorImpl<>(context, List.copyOf(input.subList(from, to)), input, from, 0);
     }
 
     /**
@@ -109,7 +124,7 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
             @NotNull CommandContext<S> context,
             @NotNull String token
     ) {
-        return new CursorImpl<>(context, List.of(token), 0);
+        return new CursorImpl<>(context, List.of(token), null, 0, 0);
     }
 
     /**
@@ -183,6 +198,22 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
     String collectRemaining();
 
     /**
+     * Returns the text of all remaining tokens as the source typed it and advances to end of input. Unlike
+     * {@link #collectRemaining()} it keeps the quotes, the backslashes and every space between the tokens.
+     * A type that reads its value with this method should also override {@link ArgumentType#readsTextAsTyped}.
+     *
+     * @return the text, empty if no tokens remain
+     * @see #textAsTyped(int, int)
+     * @since 4.5.0
+     */
+    @NotNull
+    default String collectRemainingAsTyped() {
+        String text = textAsTyped(position(), size());
+        commitFromPosition(size());
+        return text;
+    }
+
+    /**
      * Joins tokens in the half-open range {@code [from, to)} with a single
      * space, without changing the cursor position. Used by callers (typically
      * the tree) to build {@code ParseResult} input strings spanning the actual
@@ -190,6 +221,30 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
      */
     @NotNull
     String slice(int from, int to);
+
+    /**
+     * Returns the text that the tokens in the half-open range {@code [from, to)} come from, exactly as the
+     * source typed it, without changing the cursor position.
+     *
+     * <p>If that text is unknown, the tokens are joined like in {@link #slice}. That is the case when the
+     * tokens do not follow each other in the line because a flag between them was taken out, when a
+     * processor or an event changed the input, and when the value is a default or was never part of a line.</p>
+     *
+     * @since 4.5.0
+     */
+    @NotNull
+    String textAsTyped(int from, int to);
+
+    /**
+     * Moves the next {@code count} tokens to a cursor of their own and advances past them. The new cursor
+     * does not depend on this one, so it may be handed to another thread, and it knows how its tokens were
+     * typed, which gets lost in a list of tokens.
+     *
+     * @throws NoSuchElementException if fewer tokens remain than requested
+     * @since 4.5.0
+     */
+    @NotNull
+    Cursor<S> split(int count);
 
     /**
      * Returns a detached copy of this cursor at the current position. The
@@ -205,9 +260,8 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
      * <p><b>Threading:</b> the snapshot is bound to the calling thread for
      * the same reason the parent cursor is — see the class-level
      * "Thread-safety contract" section. Do not pass a snapshot to a worker
-     * thread; drain the tokens you need into a {@code List<String>} on the
-     * calling thread and re-build a fresh cursor via {@link #of} for the
-     * worker instead.</p>
+     * thread; {@link #split} off the tokens you need on the calling thread
+     * instead.</p>
      */
     @NotNull
     Cursor<S> snapshot();

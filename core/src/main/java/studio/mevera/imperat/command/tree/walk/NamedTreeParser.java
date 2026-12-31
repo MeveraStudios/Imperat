@@ -336,9 +336,9 @@ public final class NamedTreeParser<S extends CommandSource> {
         private List<String> greedyTokens(Argument<S> argument, ArgumentType<S, ?> type, String value) {
             int limit = argument.greedyLimit();
             if (limit > 0) {
-                List<String> words = ArgumentInput.parse(value);
+                ArgumentInput words = ArgumentInput.parse(value);
                 if (words.size() > limit) {
-                    return words.subList(0, limit);
+                    return type.readsTextAsTyped(argument) ? List.of(words.textAsTyped(0, limit)) : words.subList(0, limit);
                 }
             }
             return type.tokenizeValue(argument, value);

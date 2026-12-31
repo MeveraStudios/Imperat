@@ -365,8 +365,11 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         boolean greedy = isGreedyArgument(argument);
         boolean complex = !greedy && isComplexArgument(argument);
         List<String> tokens;
+        boolean followEachOther = true;
         if (greedy) {
-            tokens = collectGreedyTokens(argument, inputStream, flagSink);
+            GreedyTokens collected = collectGreedyTokens(argument, inputStream, flagSink);
+            tokens = collected.tokens();
+            followEachOther = collected.followEachOther();
         } else if (complex) {
             tokens = collectComplexTokens(inputStream);
         } else {
@@ -381,7 +384,9 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             return ParseResult.failedParse(argument, "", null);
         }
 
-        Cursor<S> rootCursor = Cursor.of(inputStream.getContext(), tokens);
+        Cursor<S> rootCursor = followEachOther
+                                       ? inputStream.cursor(beforeIndex + 1, beforeIndex + 1 + tokens.size())
+                                       : Cursor.of(inputStream.getContext(), tokens);
         Cursor<S> probe = rootCursor.snapshot();
 
         try {
@@ -401,7 +406,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                 inputStream.setRawIndex(beforeIndex + consumedTokenCount);
             }
 
-            String consumedInput = rootCursor.slice(0, consumedTokenCount);
+            String consumedInput = inputOf(argument, rootCursor, consumedTokenCount);
             return ParseResult.parsed(argument, consumedInput, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
             // Don't roll inputStream back — the budget tokens *were* allocated
@@ -410,12 +415,27 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             // pre-joined input span; the candidate is admitted with a failure
             // ParseResult and the drain re-throws the typed error so users
             // can register exception handlers for it.
-            String attemptedInput = rootCursor.slice(0, tokens.size());
+            String attemptedInput = inputOf(argument, rootCursor, tokens.size());
             if (argument.isCommand()) {
                 return ParseResult.unacceptableParse(argument, attemptedInput, error);
             }
             return ParseResult.of(argument, attemptedInput, null, error);
         }
+    }
+
+    /** The first {@code tokenCount} tokens of {@code cursor} the way the type of {@code argument} reads them. */
+    private String inputOf(Argument<S> argument, Cursor<S> cursor, int tokenCount) {
+        return argument.type().readsTextAsTyped(argument) ? cursor.textAsTyped(0, tokenCount) : cursor.slice(0, tokenCount);
+    }
+
+    /**
+     * What a greedy argument gets of the line.
+     *
+     * @param followEachOther whether these are the next tokens of the line, without a flag that was taken out before or
+     *                        between them
+     */
+    private record GreedyTokens(List<String> tokens, boolean followEachOther) {
+
     }
 
     /**
@@ -432,7 +452,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      *       greedy budget.</li>
      * </ul>
      */
-    List<String> collectGreedyTokens(
+    private GreedyTokens collectGreedyTokens(
             Argument<S> argument,
             RawInputStream<S> inputStream,
             @Nullable Map<String, ParseResult<S>> flagSink
@@ -449,6 +469,8 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             effectiveLimit = Math.max(effectiveLimit, 1);
         }
 
+        int expectedIndex = inputStream.getRawIndex() + 1;
+        boolean followEachOther = true;
         List<String> collected = new ArrayList<>();
         while (inputStream.hasNext()) {
             if (effectiveLimit > 0 && collected.size() >= effectiveLimit) {
@@ -465,9 +487,10 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                 inputStream.backward();
                 break;
             }
+            followEachOther &= inputStream.getRawIndex() == expectedIndex++;
             collected.add(peek);
         }
-        return collected;
+        return new GreedyTokens(collected, followEachOther);
     }
 
     /**

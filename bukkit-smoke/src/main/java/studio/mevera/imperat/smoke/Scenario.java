@@ -23,6 +23,7 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("overload-text", "smoke overload five", "overload text=five"),
             new Scenario("greedy-omitted", "smoke say", "say silent=false message=null"),
             new Scenario("greedy", "smoke say hello big world", "say silent=false message=hello big world"),
+            new Scenario("greedy-as-typed", "smoke say \"hello world\" it's \\o/", "say silent=false message=\"hello world\" it's \\o/"),
             new Scenario("greedy-after-switch", "smoke say -silent hello world", "say silent=true message=hello world"),
             new Scenario("greedy-omitted-after-switch", "smoke say -silent", "say silent=true message=null"),
             new Scenario("flags-omitted", "smoke give apple", "give item=apple receiver=null amount=null silent=false"),
@@ -36,6 +37,10 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("unknown-player", "smoke player NobodyIsOnline", null),
             new Scenario("permission-granted", "smoke secret", "secret")
     );
+
+    /** The command map of Paper drops additional spaces before any command sees them, so only Brigadier passes these. */
+    static final Scenario GREEDY_SPACES =
+            new Scenario("greedy-spaces", "smoke say -silent  hello   big  world", "say silent=true message=hello   big  world");
 
     /** Lines that another command hands to {@link SmokeCommand}. */
     static final List<Scenario> EXECUTE_RUN = List.of(

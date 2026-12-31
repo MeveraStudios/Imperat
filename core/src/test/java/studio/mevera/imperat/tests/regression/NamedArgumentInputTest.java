@@ -171,8 +171,10 @@ class NamedArgumentInputTest {
         run("say", Map.of("text", " a  \"b\" -loud "));
         run("title", Map.of("text", "a  \"b\""));
         run("title", Map.of("text", "one two three four"));
+        run("title", Map.of("text", " one  \"two  and\"  three   four"));
 
-        assertThat(received).containsExactly(" a  \"b\" -loud ", "a  \"b\"", "one two three");
+        assertThat(received).containsExactly(
+                " a  \"b\" -loud ", "a  \"b\"", "one two three", "one  \"two  and\"  three");
     }
 
     // ---------------------------------------------------------------- empty values

@@ -60,6 +60,11 @@ public final class OptionalArgument<S extends CommandSource, T> extends Argument
     }
 
     @Override
+    public boolean readsTextAsTyped(@NotNull Argument<S> argument) {
+        return typeResolver.readsTextAsTyped(argument);
+    }
+
+    @Override
     public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
         return typeResolver.tokenizeValue(argument, value);
     }

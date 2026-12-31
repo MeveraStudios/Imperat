@@ -3,7 +3,10 @@ package studio.mevera.imperat.util;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.TypedToken;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,7 +59,7 @@ public final class StringUtils {
             return !autoCompletion ? ArgumentInput.of(argumentsInOneLine) : ArgumentInput.parse(" ");
         }
 
-        ArgumentInput toCollect = ArgumentInput.of(argumentsInOneLine);
+        List<TypedToken> toCollect = new ArrayList<>();
         char[] chars = argumentsInOneLine.toCharArray();
         StringBuilder builder = new StringBuilder();
 
@@ -86,8 +89,8 @@ public final class StringUtils {
                         builder.append(ch);
                         j++;
                     }
+                    toCollect.add(new TypedToken(builder.toString(), i, endQuoteIndex + 1));
                     i = endQuoteIndex;
-                    toCollect.add(builder.toString());
                     builder = new StringBuilder();
                     continue;
                 }
@@ -97,9 +100,9 @@ public final class StringUtils {
             if (Character.isWhitespace(c)) {
 
                 if (!builder.isEmpty()) {
-                    toCollect.add(builder.toString());
+                    toCollect.add(new TypedToken(builder.toString(), i - builder.length(), i));
                     if (autoCompletion && i == chars.length - 1) {
-                        toCollect.add(String.valueOf(c));
+                        toCollect.add(new TypedToken(String.valueOf(c), i, i + 1));
                     }
                     builder = new StringBuilder();
                 }
@@ -112,14 +115,14 @@ public final class StringUtils {
 
         // Don't forget to add any remaining content
         if (!builder.isEmpty()) {
-            toCollect.add(builder.toString());
+            toCollect.add(new TypedToken(builder.toString(), chars.length - builder.length(), chars.length));
         }
 
         if (autoCompletion && extraSpace) {
-            toCollect.add(" ");
+            toCollect.add(new TypedToken(" ", chars.length, chars.length));
         }
 
-        return toCollect;
+        return ArgumentInput.of(argumentsInOneLine, toCollect);
     }
 
     /**
