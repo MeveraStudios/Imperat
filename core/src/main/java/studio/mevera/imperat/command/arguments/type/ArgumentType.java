@@ -19,6 +19,7 @@ import studio.mevera.imperat.util.priority.Priority;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -302,6 +303,7 @@ public abstract class ArgumentType<S extends CommandSource, T>
      * @since 4.5.0
      */
     public <R> @NotNull MappedArgument<S, T, R> map(@NotNull Class<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
         return map(type, (context, value) -> mapper.apply(value));
     }
 
@@ -311,6 +313,7 @@ public abstract class ArgumentType<S extends CommandSource, T>
      * @since 4.5.0
      */
     public <R> @NotNull MappedArgument<S, T, R> map(@NotNull TypeWrap<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
         return map(type, (context, value) -> mapper.apply(value));
     }
 

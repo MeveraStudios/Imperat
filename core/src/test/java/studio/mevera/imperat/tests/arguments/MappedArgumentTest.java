@@ -1,6 +1,7 @@
 package studio.mevera.imperat.tests.arguments;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
@@ -25,6 +26,7 @@ import studio.mevera.imperat.command.Description;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
 import studio.mevera.imperat.command.arguments.Either;
+import studio.mevera.imperat.command.arguments.type.ArgumentMapper;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
 import studio.mevera.imperat.command.arguments.type.Cursor;
@@ -60,6 +62,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /** A type derived with {@code map} reads its input like the original type and only changes the value. */
@@ -484,6 +487,26 @@ class MappedArgumentTest {
         assertThat(complete(imperat(Arena.class, original.map(Arena.class, Arena::new)), "arena join ")).containsExactly("a", "b");
         assertThat(complete(imperat(Arena.class, original.map(Arena.class, Arena::new)), "arena flagged -to ")).containsExactly("a", "b");
         assertThat(complete(imperat(Arena.class, original.map(Arena.class, Arena::new)), "arena maybe ")).containsExactly("a", "b");
+    }
+
+    @Test
+    void replacedSuggestionsAlsoReplaceTheStaticOnes() {
+        var mapped = new Suggesting(new RecordingProvider("a")).map(Arena.class, Arena::new);
+        mapped.addStaticSuggestions("b");
+        var replaced = mapped.withSuggestions((context, argument) -> List.of("c"));
+        replaced.addStaticSuggestions("d");
+
+        assertThat(complete(imperat(Arena.class, mapped), "arena join ")).containsExactly("a", "b");
+        assertThat(complete(imperat(Arena.class, replaced), "arena join ")).containsExactly("c", "d");
+    }
+
+    @Test
+    void aMissingMapperOrProviderFailsAtOnce() {
+        var original = new Suggesting(new RecordingProvider("a"));
+
+        assertThatNullPointerException().isThrownBy(() -> original.map(Arena.class, (ArgumentMapper<TestCommandSource, String, Arena>) null));
+        assertThatNullPointerException().isThrownBy(() -> original.map(Arena.class, (Function<String, Arena>) null));
+        assertThatNullPointerException().isThrownBy(() -> original.map(Arena.class, Arena::new).withSuggestions(null));
     }
 
     @Test

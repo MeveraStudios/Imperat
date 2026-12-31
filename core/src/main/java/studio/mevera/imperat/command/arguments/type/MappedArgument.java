@@ -18,6 +18,7 @@ import studio.mevera.imperat.util.priority.Priority;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.SortedSet;
 import java.util.concurrent.CompletableFuture;
 
@@ -39,7 +40,7 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
     private final @Nullable SuggestionProvider<S> replacedSuggestions;
 
     MappedArgument(Type type, ArgumentType<S, T> original, ArgumentMapper<S, ? super T, ? extends R> mapper) {
-        this(TypeUtility.primitiveToBoxed(type), original, mapper, null);
+        this(TypeUtility.primitiveToBoxed(type), original, Objects.requireNonNull(mapper, "mapper"), null);
     }
 
     private MappedArgument(
@@ -56,6 +57,7 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
 
     /**
      * Creates the same type with other suggestions. They have to be texts that the original type can parse.
+     * They also replace what {@link #addStaticSuggestions} has added to this type, but not what it adds to the new one.
      *
      * <pre>{@code
      * ArgumentTypes.<BukkitCommandSource>string()
@@ -67,7 +69,7 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
      * @return a new type, this one stays as it is
      */
     public @NotNull MappedArgument<S, T, R> withSuggestions(@NotNull SuggestionProvider<S> suggestions) {
-        return new MappedArgument<>(type, original, mapper, suggestions);
+        return new MappedArgument<>(type, original, mapper, Objects.requireNonNull(suggestions, "suggestions"));
     }
 
     /** @return whether this type suggests anything that the type which {@linkplain #unmapped() reads the input} does not */
