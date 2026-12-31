@@ -16,8 +16,8 @@ import studio.mevera.imperat.command.arguments.Argument;
  * Paper's {@code BukkitBrigadierCommandSource}, and has no stable native
  * Java→Brigadier argument mapping. This class is the home of that
  * "string-everywhere, sender-routes-through-active-backend" tree builder.
- * Spigot can send fewer argument types, so the Commodore path has a builder of
- * its own.</p>
+ * The Commodore path has a builder of its own, because Spigot does not read
+ * lines with the tree.</p>
  *
  * <p>The trees only have argument types that Minecraft can describe to the
  * client: subcommands stay literals, and the arguments and flags beside them

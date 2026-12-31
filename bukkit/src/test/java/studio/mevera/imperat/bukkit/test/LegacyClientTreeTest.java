@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
@@ -30,6 +31,7 @@ import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Secret;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.SuggestionProvider;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.bukkit.test.commands.EitherCoordCmd;
 import studio.mevera.imperat.bukkit.test.commands.FlagBrigadierCmd;
@@ -53,6 +55,9 @@ import studio.mevera.imperat.bukkit.test.commands.SameNamedOverloadsCmd;
 import studio.mevera.imperat.bukkit.test.commands.SwitchAndFlagCmd;
 import studio.mevera.imperat.bukkit.test.commands.TellCmd;
 import studio.mevera.imperat.bukkit.test.commands.TestCmd;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.Either;
+import studio.mevera.imperat.context.SuggestionContext;
 
 import java.time.Duration;
 import java.util.HashSet;
@@ -60,10 +65,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
-/** What a client before 1.20.5 gets to know about a command, and what it can do with that. */
-abstract class LegacyClientTreeTest {
+/**
+ * What a client gets to know about a command on Paper 1.13 to 1.20.4, and what it can do with that. The backend builds
+ * its trees when the server asks for them in an event.
+ */
+class LegacyClientTreeTest {
 
     private static final List<String> WORDS = List.of(
             "minecraft:stone", "@p", "@a[name=x,distance=..5]", "~", "^1", "*", "50%", "\"two words\"", "'it is'", "ünï✔", "5", "-5",
@@ -172,37 +181,29 @@ abstract class LegacyClientTreeTest {
     }
 
     private final Kit kit = new Kit();
+    private LegacyPaperServer paper;
     private BukkitImperat<BukkitCommandSource> imperat;
     private PlayerMock player;
-
-    /** Makes {@code server} one that Imperat has the backend for. */
-    protected abstract BukkitImperat<BukkitCommandSource> start(ServerMock server);
-
-    protected abstract void stop();
-
-    /** The nodes in the server's dispatcher, which gets those of all commands that are registered by now. */
-    protected abstract RootCommandNode<PlayerMock> tree();
-
-    /** Whether the server hands the line over to Imperat. */
-    protected abstract boolean serverAccepts(PlayerMock player, String line);
-
-    protected abstract void run(PlayerMock player, String line);
 
     @BeforeEach
     void setUp() {
         ServerMock server = MockBukkit.mock();
-        imperat = start(server);
+        paper = new LegacyPaperServer(server);
+        imperat = paper.imperat("Shop");
         player = server.addPlayer("Steve");
         List.of(kit, new Menu(), new Vault(), new Mail(), new NamedLikeTheRest()).forEach(imperat::registerCommand);
-        tree();
+        paper.syncCommands();
     }
 
-    protected final PlayerMock player() {
-        return player;
+    /** The nodes in the server's dispatcher, which gets those of all commands that are registered by now. */
+    private RootCommandNode<PlayerMock> tree() {
+        paper.syncCommands();
+        return paper.root();
     }
 
-    protected final BukkitImperat<BukkitCommandSource> imperat() {
-        return imperat;
+    /** Whether the server hands the line over to Imperat. Since 1.19 it parses the line with its own tree first. */
+    private boolean serverAccepts(String line) {
+        return paper.dispatcher().accepts(player, line.substring(1));
     }
 
     private LegacyClient client() {
@@ -211,7 +212,7 @@ abstract class LegacyClientTreeTest {
 
     @AfterEach
     void tearDown() {
-        stop();
+        paper.close();
         MockBukkit.unmock();
     }
 
@@ -284,19 +285,19 @@ abstract class LegacyClientTreeTest {
     })
     void theServerRunsTheLineAsItIs(String line, String call) {
         grant("kit.edit");
-        run(player, line);
+        paper.dispatcher().run(player, line.substring(1));
         assertEquals(call, kit.lastCall);
     }
 
     /** Imperat answers such a line itself: with the reason, or because an overload takes the word as an argument. */
     @Test
     void theServerHandsOverALineWithADeniedSubcommand() {
-        assertTrue(serverAccepts(player, "/kit edit"));
+        assertTrue(serverAccepts("/kit edit"));
         assertFalse(client().usageAfter("kit").contains("edit"));
 
         grant("kit.edit");
         assertTrue(client().usageAfter("kit").contains("edit"));
-        assertTrue(serverAccepts(player, "/kit edit starter"));
+        assertTrue(serverAccepts("/kit edit starter"));
     }
 
     @ParameterizedTest
@@ -342,8 +343,166 @@ abstract class LegacyClientTreeTest {
         assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line));
     }
 
-    protected final Set<String> completions(String line) {
+    private Set<String> completions(String line) {
         return Set.copyOf(client().complete(line));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "@p", "@p -urgent", "@p -color red", "@p -color=red -urgent", "-urgent @p", "-color \"dark red\" @p",
+            "\"two words\"", "'a b c'", "'a b c' -urgent", "\"it\\\" is\"", "it's", "\"open", "-5", "-unknown"
+    })
+    void greedyTextIsCompletedAsAWhole(String before) {
+        String line = "/mail send " + before + " ";
+
+        assertEquals(Set.of(line + "good day", line + "good night"), completions(line + "good"));
+        assertTrue(completions(line + "good ").containsAll(Set.of(line + "good day", line + "good night")));
+        assertEquals(Set.of(line + "good night"), completions(line + "good n"));
+        assertEquals(Set.of(), completions(line + "very good n"));
+    }
+
+    @RootCommand("mark")
+    public static class Mark {
+
+        @Execute
+        public void place(
+                BukkitCommandSource source,
+                @Named("where") QuadCoord where,
+                @Named("text") @Suggest("good view") @Greedy String text
+        ) {
+        }
+
+        @SubCommand("either")
+        public void placeOrName(
+                BukkitCommandSource source,
+                @Named("where") Either<QuadCoord, String> where,
+                @Named("text") @Suggest("good view") @Greedy String text
+        ) {
+        }
+
+        @SubCommand("flag")
+        public void flag(
+                BukkitCommandSource source,
+                @Named("name") String name,
+                @Flag("at") QuadCoord at,
+                @Named("text") @Suggest("good view") @Greedy String text
+        ) {
+        }
+
+        @SubCommand("flagor")
+        public void flagWithPlaceOrName(
+                BukkitCommandSource source,
+                @Named("name") String name,
+                @Flag("at") Either<QuadCoord, String> at,
+                @Named("text") @Suggest("good view") @Greedy String text
+        ) {
+        }
+    }
+
+    @RootCommand("warn")
+    public static class Warn {
+
+        @Execute
+        public void twoNumbers(
+                BukkitCommandSource source,
+                @Named("points") Integer points,
+                @Named("days") Integer days,
+                @Named("reason") @Suggest("bad words") @Greedy String reason
+        ) {
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source,
+                @Named("name") String name,
+                @Named("text") @Suggest("bad manners") @Greedy String text
+        ) {
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '^', value = {
+            "/mark 1 2 3 4 good v               | /mark 1 2 3 4 good view",
+            "/mark either 1 2 3 4 good v        | /mark either 1 2 3 4 good view",
+            "/mark either \"my home\" good v      | /mark either \"my home\" good view",
+            "/mark flag home -at 1 2 3 4 good v | /mark flag home -at 1 2 3 4 good view",
+            "/mark flagor home -at 1 2 3 4 good v | /mark flagor home -at 1 2 3 4 good view",
+            "/mark flagor home -at spawn good v | /mark flagor home -at spawn good view",
+            "/mark flagor -at spawn home good v | /mark flagor -at spawn home good view",
+            "/mark flagor home -at=spawn good v | /mark flagor home -at=spawn good view",
+            "/warn Steve bad m                  | /warn Steve bad manners",
+            "/warn 5 6 bad w                    | /warn 5 6 bad words"
+    })
+    void greedyTextStartsBehindAllValuesOfItsOverload(String typed, String expected) {
+        imperat.config().registerArgType(QuadCoord.class, new QuadCoordArgumentType());
+        imperat.registerCommand(new Mark());
+        imperat.registerCommand(new Warn());
+
+        assertEquals(Set.of(expected), completions(typed));
+    }
+
+    /** Player names are the default, whose provider compares them with the typed value itself. */
+    /** Every flag here can end in two places, so there would be text to complete all over the line. */
+    @ParameterizedTest
+    @ValueSource(strings = {" -at a", " -at a a a a", " -at a a a a a"})
+    void aVeryLongLineOfFlagsWithVaryingLengthIsCompletedInTime(String words) {
+        imperat.config().registerArgType(QuadCoord.class, new QuadCoordArgumentType());
+        imperat.registerCommand(new Mark());
+        String line = "/mark flagor" + words.repeat(32_000 / words.length()) + " good v";
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '^', value = {
+            "/chat send ~             | /chat send Steve, /chat send -scenario, /chat send -sc",
+            "/chat send -sc castle ~  | /chat send -sc castle Steve",
+            "/chat send St            | /chat send Steve"
+    })
+    void greedyTextIsCompletedBeforeItsFirstLetter(String typed, String expected) {
+        imperat.registerCommand(new GreedyAliasBrigadierCmd());
+
+        assertEquals(Set.of(expected.split(", ")), completions(typed.replace("~", "")));
+    }
+
+    @RootCommand("fail")
+    public static class FailsForText {
+
+        @Execute
+        public void run(BukkitCommandSource source, @Named("text") @SuggestionProvider(OnlyWords.class) @Greedy String text) {
+        }
+    }
+
+    public static class OnlyWords implements studio.mevera.imperat.providers.SuggestionProvider<BukkitCommandSource> {
+
+        @Override
+        public List<String> provide(SuggestionContext<BukkitCommandSource> context, Argument<BukkitCommandSource> argument) {
+            if (context.getArgToComplete().value().contains(" ")) {
+                throw new IllegalStateException("only single words");
+            }
+            return List.of("night");
+        }
+    }
+
+    @Test
+    void aFailingCompletionOfTheTextIsReportedAndKeepsTheWords() {
+        List<Throwable> reported = new CopyOnWriteArrayList<>();
+        imperat.config().setThrowablePrinter(reported::add);
+        imperat.registerCommand(new FailsForText());
+
+        assertEquals(Set.of("/fail good night"), assertTimeoutPreemptively(Duration.ofSeconds(30), () -> completions("/fail good n")));
+        assertEquals(1, reported.size(), reported.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"mail send @p good n", "shop:mail send @p -urgent good n"})
+    void completionsReplaceTheRightPartBehindExecute(String typed) {
+        RootCommandNode<PlayerMock> tree = tree();
+        tree.addChild(LiteralArgumentBuilder.<PlayerMock>literal("execute")
+                              .then(LiteralArgumentBuilder.<PlayerMock>literal("run").redirect(tree))
+                              .build());
+
+        assertEquals(List.of("/execute run " + typed + "ight"), new LegacyClient(tree, player).complete("/execute run " + typed));
     }
 
     /** Both overloads are behind one node, which the first of them must not take away. */
@@ -420,7 +579,7 @@ abstract class LegacyClientTreeTest {
 
     private void assertAccepted(LegacyClient client, String line) {
         assertTrue(client.accepts(line), "client: " + line);
-        assertTrue(serverAccepts(player, line), "server: " + line);
+        assertTrue(serverAccepts(line), "server: " + line);
     }
 
     /** Greedy text can have more completions than Imperat has for the word under the cursor. They continue the line. */
