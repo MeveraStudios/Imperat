@@ -143,10 +143,15 @@ final class SelfTest implements Listener {
         report.check("creation-after-startup", () -> {
             BukkitImperat<BukkitCommandSource> late = BukkitImperat.builder(plugin).build();
             requireEquals(BukkitCapability.PLAIN_COMMAND_MAP, late.capability());
-            late.registerCommand(new KeyCommand(answers));
+            late.registerCommands(new KeyCommand(answers), new ModeCommand(answers));
             requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone");
             requireOnEveryRoute("key minecraft:stone", "smkkey minecraft:stone");
+            requireOnEveryRoute("mode CREATIVE", "smokemode creative");
         });
+        for (CommandRoute route : routes) {
+            report.check("creation-after-startup-suggestions/" + route.name(),
+                    () -> requireSuggestions(route, "smokemode s", List.of("spectator", "survival"), List.of("creative")));
+        }
     }
 
     private void reloadData() {

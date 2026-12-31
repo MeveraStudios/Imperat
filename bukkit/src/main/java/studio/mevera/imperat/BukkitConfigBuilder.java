@@ -175,7 +175,8 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
     /**
      * Creates the {@link BukkitImperat}. This belongs into {@code onEnable()}: Paper only offers its Brigadier
      * integration until that method has returned. Later on the commands are registered in the server's
-     * command map, and a warning says so.
+     * command map, and a warning says so. That happens on the calling thread: after loading data
+     * asynchronously, go back to the server's main thread first.
      *
      * @throws IllegalPluginAccessException if the plugin is not enabled, for example in a constructor, a
      *         bootstrapper, {@code onLoad()} or {@code onDisable()}

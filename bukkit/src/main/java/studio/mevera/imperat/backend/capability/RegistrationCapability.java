@@ -5,6 +5,7 @@ import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.BukkitBackend;
 
@@ -33,6 +34,17 @@ public interface RegistrationCapability<S extends BukkitCommandSource> extends B
     void initialize(@NotNull Plugin plugin,
             @NotNull BukkitImperat<S> imperat,
             @NotNull AdventureProvider<CommandSender> adventureProvider);
+
+    /**
+     * Applies the argument types that this server has and {@link BukkitCapability#PLAIN_COMMAND_MAP} lacks. Called
+     * instead of {@link #applyArgumentTypeDefaults} after {@link #initialize} threw a
+     * {@link CapabilityUnavailableException}, when the commands of the plugin go to the command map. The types
+     * therefore have to parse and complete without this capability.
+     *
+     * @since 4.5.0
+     */
+    default void applyCommandMapArgumentTypes(@NotNull ImperatConfig<S> config) {
+    }
 
     /** Identifies the capability this impl satisfies — for diagnostics. */
     @NotNull BukkitCapability kind();

@@ -7,12 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.brigadier.suggestion.Suggestion;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEvent;
+import org.bukkit.GameMode;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.defaults.BukkitCommand;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +46,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.stream.Stream;
 
@@ -57,6 +66,28 @@ class ModernPaperHookFailureTest {
         @SubCommand("visit")
         public void visit(BukkitCommandSource source, @Named("world") World world) {
             calls.add("visit " + world.getName());
+        }
+    }
+
+    /** Paper has the argument types of these parameters, and the command map backend does not. */
+    @RootCommand("kit")
+    public static class Kit {
+
+        private final List<String> calls = new ArrayList<>();
+
+        @SubCommand("mode")
+        public void mode(BukkitCommandSource source, @Named("mode") GameMode mode) {
+            calls.add("mode " + mode);
+        }
+
+        @SubCommand("item")
+        public void item(BukkitCommandSource source, @Named("item") ItemStack item) {
+            calls.add("item " + item.getType());
+        }
+
+        @SubCommand("key")
+        public void key(BukkitCommandSource source, @Named("key") NamespacedKey key) {
+            calls.add("key " + key);
         }
     }
 
@@ -167,8 +198,8 @@ class ModernPaperHookFailureTest {
         imperat.registerCommand(new Shop());
         server.addSimpleWorld("market");
 
-        assertEquals(List.of("buy", "visit"), completionsOf("shop "));
-        assertEquals(List.of("market"), completionsOf("shop visit "));
+        assertEquals(List.of("buy", "visit"), completionsOf("shop ", server.getConsoleSender()));
+        assertEquals(List.of("market"), completionsOf("shop visit ", server.getConsoleSender()));
     }
 
     /** Paper's types only complete through Brigadier, which the command map does not use. */
@@ -181,8 +212,77 @@ class ModernPaperHookFailureTest {
         assertEquals(TargetSelectorArgument.class, late.config().getArgumentType(TargetSelector.class).getClass());
     }
 
-    private List<String> completionsOf(String line) {
-        return server.getCommandMap().tabComplete(server.getConsoleSender(), line).stream().sorted().toList();
+    /** The owner of the name may be a command of another plugin. */
+    @Test
+    void theWarningSaysHowToRunACommandWhoseNameIsTaken() {
+        server.getCommandMap().register("other", new BukkitCommand("shop") {
+            @Override
+            public boolean execute(@NotNull CommandSender sender, @NotNull String label, String @NotNull [] args) {
+                return true;
+            }
+        });
+        var plugin = MockBukkit.createMockPlugin("Late");
+        var log = LogRecorder.on(plugin.getLogger());
+        var imperat = BukkitImperat.builder(plugin).build();
+        var shop = new Shop();
+        imperat.registerCommand(shop);
+
+        server.dispatchCommand(server.getConsoleSender(), "shop buy 1");
+        assertEquals(List.of(), shop.calls);
+        server.dispatchCommand(server.getConsoleSender(), "late:shop buy 2");
+        assertEquals(List.of("buy 2"), shop.calls);
+        assertTrue(log.problems().getFirst().getMessage().contains("'/late:<command>'"), log.problems().getFirst().getMessage());
+    }
+
+    @Test
+    void theCommandMapTakesTheArgumentTypesThatOnlyPaperHas() {
+        var imperat = BukkitImperat.builder(MockBukkit.createMockPlugin("Late")).build();
+        var kit = new Kit();
+        imperat.registerCommand(kit);
+
+        for (String line : List.of("kit mode creative", "kit item minecraft:stone", "kit key late:starter")) {
+            server.dispatchCommand(server.getConsoleSender(), line);
+        }
+
+        assertEquals(List.of("mode CREATIVE", "item STONE", "key late:starter"), kit.calls);
+    }
+
+    @Test
+    void theCommandMapCompletesGameModes() {
+        BukkitImperat.builder(MockBukkit.createMockPlugin("Late")).build().registerCommand(new Kit());
+        var steve = server.addPlayer("steve");
+
+        assertEquals(List.of("adventure", "creative", "spectator", "survival"), completionsOf("kit mode ", steve));
+        assertEquals(List.of("spectator", "survival"), completionsOf("kit mode s", steve));
+    }
+
+    @Test
+    void theCommandMapDoesNotOfferPlayersForItemsAndKeys() {
+        BukkitImperat.builder(MockBukkit.createMockPlugin("Late")).build().registerCommand(new Kit());
+        var steve = server.addPlayer("steve");
+
+        assertEquals(List.of(), completionsOf("kit item s", steve));
+        assertEquals(List.of(), completionsOf("kit key s", steve));
+    }
+
+    private List<String> completionsOf(String line, CommandSender sender) {
+        return server.getCommandMap().tabComplete(sender, line).stream().sorted().toList();
+    }
+
+    @Test
+    void onTimePaperCompletesItsArgumentTypes() {
+        MockBukkit.load(ReloadTestPlugin.class).getImperat().registerCommand(new Kit());
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.INITIAL);
+        var console = (CommandSourceStack) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{CommandSourceStack.class},
+                (proxy, method, args) -> method.getName().equals("getSender") ? server.getConsoleSender() : null);
+        var dispatcher = PaperCommandsMock.INSTANCE.getDispatcherInternal();
+
+        Function<String, List<String>> completions = line -> dispatcher.getCompletionSuggestions(dispatcher.parse(line, console))
+                                                                     .join().getList().stream().map(Suggestion::getText).toList();
+
+        assertEquals(List.of("spectator", "survival"), completions.apply("kit mode s"));
+        assertEquals(List.of("minecraft:stone"), completions.apply("kit item m"));
+        assertEquals(List.of(), completions.apply("kit key m"));
     }
 
     @Test

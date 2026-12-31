@@ -167,6 +167,12 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     }
 
     @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void applyCommandMapArgumentTypes(@NotNull ImperatConfig<S> config) {
+        PaperArgumentMappings.applyCommandMapDefaults((ImperatConfig) config);
+    }
+
+    @Override
     public void shutdown() {
         commandTree.flushPlayerUpdate();
         if (adventureProvider != null) {

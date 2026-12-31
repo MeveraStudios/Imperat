@@ -22,6 +22,7 @@ import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.reflection.Reflections;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 
@@ -124,20 +125,22 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      *         command map takes commands at any time, and Paper keeps them on a data reload.
      */
     private RegistrationCapability<S> startBackend(RegistrationCapability<S> preferred) {
-        RegistrationCapability<S> started = preferred;
         try {
             preferred.initialize(plugin, this, adventureProvider);
         } catch (CapabilityUnavailableException e) {
             plugin.getLogger().log(Level.WARNING, e.getMessage()
-                                                          + " The commands are registered in the server's command map instead. They work, "
-                                                          + "but the client cannot highlight or complete their arguments on its own.", e.getCause());
-            started = new PlainCommandMapRegistration<>();
-            started.initialize(plugin, this, adventureProvider);
-            started.applyArgumentTypeDefaults(config);
+                                                          + " The commands are registered in the server's command map instead. "
+                                                          + "There, a command whose name is already taken only runs as '/"
+                                                          + plugin.getName().toLowerCase(Locale.ROOT) + ":<command>', "
+                                                          + "and the client cannot highlight or complete arguments on its own.", e.getCause());
+            RegistrationCapability<S> commandMap = new PlainCommandMapRegistration<>();
+            commandMap.initialize(plugin, this, adventureProvider);
+            commandMap.applyArgumentTypeDefaults(config);
+            preferred.applyCommandMapArgumentTypes(config);
+            return commandMap;
         }
-        // Of two defaults for one type the first wins, so this only adds the types the command map backend lacks.
         preferred.applyArgumentTypeDefaults(config);
-        return started;
+        return preferred;
     }
 
     /**
@@ -219,7 +222,10 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend;
     }
 
-    /** @return the capability that satisfied the runtime probe — for diagnostics. */
+    /**
+     * @return the capability of the active backend — for diagnostics. {@link BukkitCapability#PLAIN_COMMAND_MAP} also
+     *         when the server did not let the plugin use the one that satisfied the runtime probe.
+     */
     public BukkitCapability capability() {
         return backend.kind();
     }
