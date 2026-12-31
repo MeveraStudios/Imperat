@@ -42,6 +42,8 @@ class BukkitBrigadierMultiTokenEitherTest {
             "either opt home red",
             "either opt 1 2 3 4",
             "either opt 1 2 3 4 red",
+            "either wrap home red",
+            "either wrap 1 2 3 4 red",
     })
     void acceptsEveryTokenCountOfEither(String line) {
         assertTrue(tree.accepts(player, line), line);

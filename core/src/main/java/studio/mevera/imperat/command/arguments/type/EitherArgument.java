@@ -72,4 +72,17 @@ public class EitherArgument<S extends CommandSource, A, B> extends ArgumentType<
         return counts.isEmpty() ? super.getTokenCounts(argument, config) : counts;
     }
 
+    /** Whether one of the alternatives reads a number of tokens it does not declare. */
+    @Override
+    @SuppressWarnings("unchecked")
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        for (TypeWrap<?> alternative : List.of(primaryType, fallbackType)) {
+            var type = (ArgumentType<S, ?>) config.getArgumentType(alternative.getType());
+            if (type != null && type.hasVariableTokenCount(argument, config)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 }
