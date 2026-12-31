@@ -372,7 +372,7 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
             return;
         }
 
-        boolean inputProvided = result.getInput() != null && !result.getInput().isEmpty();
+        boolean inputProvided = result.isInputProvided();
         if (result.getError() != null) {
             // Required arg with a captured error → always surface.
             // Optional arg → surface only if the user actually supplied

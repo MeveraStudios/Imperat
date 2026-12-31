@@ -11,7 +11,7 @@ import java.util.NoSuchElementException;
 import java.util.StringJoiner;
 
 @ApiStatus.Internal
-final class ArgumentInputImpl extends ArrayList<String> implements ArgumentInput {
+class ArgumentInputImpl extends ArrayList<String> implements ArgumentInput {
 
     private final String originalRaw;
 

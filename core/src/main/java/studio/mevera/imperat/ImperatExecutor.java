@@ -250,7 +250,6 @@ final class ImperatExecutor<S extends CommandSource> {
             // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
             cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
-            FutureFailures.reportFromNowOn(executionContext);
             return new Ready<>(detectedPathway, executionContext);
         }
         ImperatDebugger.debug("Execution of command '%s' was cancelled by a CommandPostProcessEvent.", command.getName());

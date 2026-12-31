@@ -68,7 +68,7 @@ public final class TreeParser<S extends CommandSource> {
         this.root = root;
     }
 
-    private static CommandException wrapAsCommandException(Throwable t) {
+    static CommandException wrapAsCommandException(Throwable t) {
         if (t instanceof CommandException ce) {
             return ce;
         }
@@ -109,7 +109,7 @@ public final class TreeParser<S extends CommandSource> {
         );
     }
 
-    private boolean isBetterFailure(Failed a, @Nullable Failed b) {
+    static boolean isBetterFailure(Failed a, @Nullable Failed b) {
         if (b == null) return true;
         if (a.consumedDepth() != b.consumedDepth()) {
             return a.consumedDepth() > b.consumedDepth();
@@ -267,7 +267,7 @@ public final class TreeParser<S extends CommandSource> {
         return main == null ? Priority.NORMAL : main.type().getPriority();
     }
 
-    private record Failed(CommandException error, int consumedDepth, Priority priority, int registrationIndex) {}
+    record Failed(CommandException error, int consumedDepth, Priority priority, int registrationIndex) {}
 
     private boolean allowsLeafPartialCandidate(Node<S> node) {
         if (node.isGreedy() || !node.getOptionalArguments().isEmpty()) {
@@ -312,7 +312,7 @@ public final class TreeParser<S extends CommandSource> {
         }
     }
 
-    private List<CommandPathway<S>> candidatePathwaysForNode(Node<S> node) {
+    List<CommandPathway<S>> candidatePathwaysForNode(Node<S> node) {
         List<CommandPathway<S>> pathways = new ArrayList<>();
         if (node.isRoot()) {
             CommandPathway<S> currentDefault = root.getMainArgument().asCommand().getDefaultPathway();
@@ -378,7 +378,7 @@ public final class TreeParser<S extends CommandSource> {
         return resolved;
     }
 
-    private Command<S> executionCommandForPathway(CommandPathway<S> pathway, Command<S> terminalCommand) {
+    Command<S> executionCommandForPathway(CommandPathway<S> pathway, Command<S> terminalCommand) {
         Argument<S> first = pathway.getArgumentAt(0);
         if (first != null && first.isCommand()) {
             return root.getMainArgument().asCommand();

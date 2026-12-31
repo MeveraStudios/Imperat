@@ -20,6 +20,7 @@ public final class ParseResult<S extends CommandSource> {
     final @Nullable ParseAttempt attempt;
 
     int parseScore = FAILED_PARSE_SCORE;
+    private boolean named;
 
     private ParseResult(@NotNull Argument<S> argument, String input, @Nullable Object parsedValue, @Nullable Throwable error) {
         this(argument, input, parsedValue, error, null);
@@ -56,6 +57,26 @@ public final class ParseResult<S extends CommandSource> {
         return new ParseResult<>(argument, input, parsedValue, null, attempt);
     }
 
+    /**
+     * The result for a value the platform supplied under the argument's name, which is therefore input
+     * even when it is empty.
+     *
+     * @param attempt the call that returned the value, or {@code null} if no type returned one
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public static <S extends CommandSource> ParseResult<S> ofNamed(
+            @NotNull Argument<S> argument,
+            @NotNull String input,
+            @Nullable Object parsedValue,
+            @Nullable Throwable error,
+            @Nullable ParseAttempt attempt
+    ) {
+        ParseResult<S> result = new ParseResult<>(argument, input, parsedValue, error, attempt);
+        result.named = true;
+        return result;
+    }
+
     public static <S extends CommandSource> ParseResult<S> unacceptableParse(@NotNull Argument<S> argument, String input,
             @NotNull Throwable error) {
         ParseResult<S> result = new ParseResult<>(argument, input, null, error);
@@ -83,6 +104,15 @@ public final class ParseResult<S extends CommandSource> {
 
     public String getInput() {
         return input;
+    }
+
+    /**
+     * @return whether the source supplied something for the argument, as opposed to leaving it out
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public boolean isInputProvided() {
+        return named || input != null && !input.isEmpty();
     }
 
     public @Nullable Throwable getError() {

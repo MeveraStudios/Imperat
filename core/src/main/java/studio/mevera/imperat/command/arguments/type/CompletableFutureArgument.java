@@ -122,4 +122,11 @@ public final class CompletableFutureArgument<S extends CommandSource, T> extends
         return typeResolver.getNumberOfParametersToConsume(argument);
     }
 
+    /** {@link #parse} takes a fixed number of tokens, so a type of one token has to find the whole text in it. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        List<String> tokens = typeResolver.tokenizeValue(argument, value);
+        return getNumberOfParametersToConsume(argument) == 1 && tokens.size() > 1 ? List.of(value) : tokens;
+    }
+
 }

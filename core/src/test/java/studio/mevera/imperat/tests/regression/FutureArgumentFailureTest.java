@@ -1236,4 +1236,25 @@ class FutureArgumentFailureTest {
         assertThat(messages).containsExactly("no result for missing", "no result for missing");
         assertThat(printed).isEmpty();
     }
+
+    /** Some callers run the stages of an execution themselves. */
+    @Test
+    void anExecutionThatIsDrivenByHand() throws Throwable {
+        var contexts = imperat.config().getContextFactory();
+        var command = imperat.getCommand("lookup");
+        var context = contexts.createExecutionContext(
+                contexts.createContext(imperat, sender, command, "lookup", ArgumentInput.parse("missing")), null, command);
+        var match = command.execute(context);
+        context.setTreeMatch(match);
+        context.setDetectedPathway(match.pathway());
+        context.parse(match.parsedNodes());
+        settle();
+        assertThat(messages).isEmpty();
+
+        match.pathway().execute(imperat, sender, context);
+
+        settle(received);
+        assertThat(received).isCompletedExceptionally();
+        assertReportedOnce("missing");
+    }
 }

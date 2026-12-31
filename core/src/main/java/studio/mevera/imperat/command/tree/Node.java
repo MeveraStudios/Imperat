@@ -106,6 +106,28 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         terminalPathways.add(pathway);
     }
 
+    /**
+     * Remembers what this node and everything below it holds.
+     *
+     * @return drops whatever was added since, when run
+     */
+    Runnable snapshot() {
+        int optionalCount = optionals.size();
+        int pathwayCount = terminalPathways.size();
+        List<Node<S>> knownChildren = children.toList();
+        List<Runnable> below = knownChildren.stream().map(Node::snapshot).toList();
+        return () -> {
+            optionals.subList(optionalCount, optionals.size()).clear();
+            terminalPathways.subList(pathwayCount, terminalPathways.size()).clear();
+            for (Node<S> child : children.toList()) {
+                if (!knownChildren.contains(child)) {
+                    children.remove(child);
+                }
+            }
+            below.forEach(Runnable::run);
+        };
+    }
+
     public boolean isExecutable() {
         return !terminalPathways.isEmpty();
     }

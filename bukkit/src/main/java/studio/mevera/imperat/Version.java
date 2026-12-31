@@ -5,7 +5,8 @@ import studio.mevera.imperat.util.reflection.Reflections;
 
 public final class Version {
 
-    public static final String VERSION_EXACT = Bukkit.getBukkitVersion().split("-")[0].replaceAll("\\.build\\.\\d+", "");
+    // Since 26.1 Paper appends its build: "26.4.build.12-alpha", or "26.4.local-SNAPSHOT" when self-built.
+    public static final String VERSION_EXACT = Bukkit.getBukkitVersion().split("-")[0].replaceAll("\\.(build\\.\\d+|local)", "");
     public static final boolean IS_FOLIA = Reflections.findClass("io.papermc.paper.threadedregions.RegionizedServer");
     public static final boolean IS_PAPER =
             Reflections.findClass("com.destroystokyo.paper.PaperConfig", "io.papermc.paper.configuration.Configuration");

@@ -2,6 +2,7 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
@@ -37,5 +38,11 @@ public abstract class ArrayArgument<S extends CommandSource, E> extends GreedyAr
 
         E[] array = (E[]) initializer.apply(elements.size());
         return elements.toArray(array);
+    }
+
+    /** One token per element. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return ArgumentInput.parse(value);
     }
 }
