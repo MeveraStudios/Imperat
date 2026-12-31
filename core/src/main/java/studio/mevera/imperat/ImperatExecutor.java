@@ -12,6 +12,7 @@ import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.ExecutionResult;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.events.types.CommandPostProcessEvent;
 import studio.mevera.imperat.events.types.CommandPreProcessEvent;
 import studio.mevera.imperat.exception.InvalidSyntaxException;
@@ -226,6 +227,7 @@ final class ImperatExecutor<S extends CommandSource> {
             // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
             cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
+            FutureFailures.reportFromNowOn(executionContext);
             return new Ready<>(detectedPathway, executionContext);
         }
         ImperatDebugger.debug("Execution of command '%s' was cancelled by a CommandPostProcessEvent.", command.getName());

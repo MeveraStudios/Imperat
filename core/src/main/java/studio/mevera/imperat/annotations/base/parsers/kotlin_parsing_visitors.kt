@@ -17,6 +17,7 @@ import studio.mevera.imperat.command.CoroutineCommandCoordinator
 import studio.mevera.imperat.command.arguments.Argument
 import studio.mevera.imperat.context.CommandSource
 import studio.mevera.imperat.context.ExecutionContext
+import studio.mevera.imperat.context.internal.FutureFailures
 import studio.mevera.imperat.util.ImperatDebugger
 import kotlin.coroutines.Continuation
 import kotlin.reflect.KFunction
@@ -245,8 +246,16 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
                 val scope = coroutineScope
                     ?: throw IllegalStateException("Suspend function found but no coroutine scope")
                 scope.launch {
-                    val returned = kFunction.callSuspendBy(paramMap)
-                    handleReturnValue(context, returned)
+                    try {
+                        val returned = kFunction.callSuspendBy(paramMap)
+                        handleReturnValue(context, returned)
+                    } catch (error: Throwable) {
+                        // Letting a failure that the source knows about escape would print it, and
+                        // cancel every later command of a scope without a supervisor.
+                        if (!FutureFailures.isReported(context, error)) {
+                            throw error
+                        }
+                    }
                 }
             } else {
                 val returned = kFunction.callBy(paramMap)

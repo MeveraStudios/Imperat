@@ -1,6 +1,7 @@
 package studio.mevera.imperat.context.internal;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.Imperat;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.Command;
@@ -17,6 +18,7 @@ class ContextImpl<S extends CommandSource> implements CommandContext<S> {
     private final S source;
     private final String label;
     private final ArgumentInput raw;
+    private volatile @Nullable FutureFailures<S> latestExecution;
 
     public ContextImpl(Imperat<S> imperat, Command<S> commandUsed, S source, String label, ArgumentInput raw) {
         this.imperat = imperat;
@@ -61,6 +63,17 @@ class ContextImpl<S extends CommandSource> implements CommandContext<S> {
         return raw;
     }
 
+
+    /** Links the execution that starts from this context, whose errors may be handled with either context. */
+    final void executedWith(FutureFailures<S> failures) {
+        this.latestExecution = failures;
+    }
+
+    /** @see FutureFailures#isReported */
+    boolean hasReported(Throwable error) {
+        FutureFailures<S> failures = latestExecution;
+        return failures != null && failures.contains(error);
+    }
 
     public Command<S> getCommandUsed() {
         return this.commandUsed;

@@ -43,6 +43,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
     //all resolved arguments EXCEPT for subcommands and flags.
     private final Registry<String, ParsedArgument<S>> allResolvedArgs = new Registry<>(LinkedHashMap::new);
 
+    private final FutureFailures<S> futureFailures = new FutureFailures<>();
+
     private CommandTreeMatch<S> treeMatch = null;
     //last command used
     private Command<S> lastCommand;
@@ -55,6 +57,18 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         super(context.imperat(), context.command(), context.source(), context.getRootCommandLabelUsed(), context.arguments());
         this.lastCommand = lastCommand;
         this.pathway = pathway;
+        if (context instanceof ContextImpl<S> plainContext) {
+            plainContext.executedWith(futureFailures);
+        }
+    }
+
+    FutureFailures<S> futureFailures() {
+        return futureFailures;
+    }
+
+    @Override
+    boolean hasReported(Throwable error) {
+        return futureFailures.contains(error) || super.hasReported(error);
     }
 
     /**

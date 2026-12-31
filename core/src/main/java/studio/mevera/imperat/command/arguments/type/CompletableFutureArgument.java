@@ -5,6 +5,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.util.TypeWrap;
 
@@ -12,6 +13,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+/**
+ * Parses the inner type on another thread. The handler starts without waiting for it.
+ *
+ * <p>When the inner type fails, the future completes exceptionally with what it threw, which is the
+ * cause of the exception that {@link CompletableFuture#join()} and {@link CompletableFuture#get()}
+ * throw. The source sees the error message once, whatever the handler does with the future.</p>
+ */
 public final class CompletableFutureArgument<S extends CommandSource, T> extends ArgumentType<S, CompletableFuture<T>> {
 
     private final ArgumentType<S, T> typeResolver;
@@ -38,14 +46,27 @@ public final class CompletableFutureArgument<S extends CommandSource, T> extends
         if (drained.isEmpty()) {
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.supplyAsync(() -> {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        CompletableFuture.runAsync(() -> {
+            T value;
             try {
-                return typeResolver.parse(context, argument, Cursor.of(context, drained));
-            } catch (Exception ex) {
-                context.imperatConfig().handleExecutionError(ex, context, CompletableFutureArgument.class, "parse");
-                return null;
+                value = typeResolver.parse(context, argument, Cursor.of(context, drained));
+            } catch (Throwable failure) {
+                fail(future, failure, context, argument, drained);
+                return;
             }
+            future.complete(value);
         });
+        return future;
+    }
+
+    /** Reports the failure before the future exposes it, so that a handler which lets it escape does not repeat it. */
+    private void fail(CompletableFuture<T> future, Throwable failure, CommandContext<S> context, Argument<S> argument, List<String> input) {
+        try {
+            FutureFailures.add(context, argument, input, failure);
+        } finally {
+            future.completeExceptionally(failure);
+        }
     }
 
     /**
