@@ -72,10 +72,6 @@ final class BrigadierRoute implements CommandRoute {
      */
     boolean showsSubcommand(@NotNull String command, @NotNull String subcommand) {
         CommandNode<CommandSourceStack> parent = serverDispatcher().getRoot().getChild(command);
-        if (parent != null && parent.getRedirect() != null) {
-            // Up to 1.21.3 every label of a command redirects to the one with the name of the plugin.
-            parent = parent.getRedirect();
-        }
         CommandNode<CommandSourceStack> node = parent != null ? parent.getChild(subcommand) : null;
         if (node == null) {
             throw new CheckFailure("the server has no command '" + command + " " + subcommand + "'");

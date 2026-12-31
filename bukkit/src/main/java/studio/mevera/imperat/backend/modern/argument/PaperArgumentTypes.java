@@ -142,12 +142,12 @@ public final class PaperArgumentTypes {
         });
     }
 
-    /** Needs Paper 1.21 or later. */
+    /** Needs Paper 1.21 or later. The call throws a {@link LinkageError} on 1.20.6. */
     public static PaperArgumentType<FinePositionResolver, io.papermc.paper.math.FinePosition> finePosition() {
         return finePosition(false);
     }
 
-    /** Needs Paper 1.21 or later. */
+    /** Needs Paper 1.21 or later. The call throws a {@link LinkageError} on 1.20.6. */
     public static PaperArgumentType<FinePositionResolver, io.papermc.paper.math.FinePosition>
     finePosition(boolean centerIntegers) {
         return PaperArgumentType.of(ArgumentTypes.finePosition(centerIntegers), (resolver, stack) -> {
@@ -159,7 +159,7 @@ public final class PaperArgumentTypes {
         });
     }
 
-    /** Needs Paper 1.21.4 or later. */
+    /** Needs Paper 1.21.4 or later. The call throws a {@link LinkageError} on older versions. */
     public static PaperArgumentType<RotationResolver, io.papermc.paper.math.Rotation> rotation() {
         return PaperArgumentType.of(ArgumentTypes.rotation(), (resolver, stack) -> {
             try {
