@@ -135,14 +135,15 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
     /**
      * Builds the Brigadier node tree for {@code command} and registers it
      * with Paper's {@link Commands} registrar (captured during the
-     * {@code COMMANDS} lifecycle event).
+     * {@code COMMANDS} lifecycle event). The plugin is passed along, because
+     * the registrar only knows it by itself while it fires the event.
      */
     public void register(@NotNull Commands registrar, @NotNull Command<S> command) {
         LiteralCommandNode<CommandSourceStack> node = this.parseCommandIntoNode(command);
         command.getDescription();
         String description = command.getDescription().getValueOrElse("");
         List<String> aliases = new ArrayList<>(command.aliases());
-        registrar.register(node, description.isEmpty() ? null : description, aliases);
+        registrar.register(bukkitImperat.getPlatform().getPluginMeta(), node, description.isEmpty() ? null : description, aliases);
     }
 
     /**
