@@ -33,6 +33,15 @@ public final class CompletableFutureArgument<S extends CommandSource, T> extends
         this.typeResolver = typeResolver;
     }
 
+    /**
+     * The type of the value that completes the future.
+     *
+     * @since 4.5.0
+     */
+    public ArgumentType<S, T> getValueType() {
+        return typeResolver;
+    }
+
     @Override
     public CompletableFuture<T> parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor) {
         if (typeResolver == null) {

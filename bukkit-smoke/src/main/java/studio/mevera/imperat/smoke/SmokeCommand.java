@@ -81,6 +81,11 @@ public final class SmokeCommand {
         answers.answer(source, "offset " + offset.x() + " " + offset.y() + " " + offset.z() + " label=" + label);
     }
 
+    @SubCommand("warp")
+    public void warp(BukkitCommandSource source, @Named("warp") Warp warp) {
+        answers.answer(source, "warp " + warp.name());
+    }
+
     @SubCommand("player")
     public void player(BukkitCommandSource source, @Named("player") Player player) {
         answers.answer(source, "player " + player.getName());

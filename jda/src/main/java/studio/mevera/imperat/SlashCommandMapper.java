@@ -19,6 +19,7 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -154,8 +155,13 @@ final class SlashCommandMapper {
         return paths;
     }
 
+    /** The class that tells what the member enters. For a mapped type that is not the class of its value. */
+    static Class<?> inputClass(ArgumentType<JdaCommandSource, ?> type) {
+        return type.unmapped().wrappedType().getRawType();
+    }
+
     private OptionType mapOptionType(Argument<JdaCommandSource> parameter) {
-        Class<?> raw = parameter.wrappedType().getRawType();
+        Class<?> raw = inputClass(parameter.type());
         if (raw == null) {
             return OptionType.STRING;
         }
@@ -180,7 +186,7 @@ final class SlashCommandMapper {
     }
 
     private static List<ChannelType> mapChannelTypes(Argument<JdaCommandSource> parameter) {
-        return mapChannelTypes(parameter.wrappedType().getRawType());
+        return mapChannelTypes(inputClass(parameter.type()));
     }
 
     private static List<ChannelType> mapChannelTypes(Class<?> raw) {
@@ -204,7 +210,7 @@ final class SlashCommandMapper {
         if (flag.flagData().inputType() == null) {
             return List.of();
         }
-        return mapChannelTypes(flag.flagData().inputType().wrappedType().getRawType());
+        return mapChannelTypes(inputClass(flag.flagData().inputType()));
     }
 
     /**
@@ -222,7 +228,7 @@ final class SlashCommandMapper {
         }
         Class<?> raw;
         try {
-            raw = inputType.wrappedType().getRawType();
+            raw = inputClass(inputType);
         } catch (Exception ex) {
             return OptionType.STRING;
         }
