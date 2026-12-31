@@ -11,10 +11,7 @@ import java.util.regex.Pattern;
  */
 final class KnownFailures {
 
-    static final List<KnownFailure> UNTIL_FIXED = List.of(
-            new KnownFailure("argument-named-switch.*",
-                    "an argument named 'switch' beside a switch and a value flag overflows the stack, fixed by pull request #61")
-    );
+    static final List<KnownFailure> UNTIL_FIXED = List.of();
 
     /**
      * @param checks matches the whole name of the check
