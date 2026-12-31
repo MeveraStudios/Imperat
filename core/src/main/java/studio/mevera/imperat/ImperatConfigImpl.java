@@ -13,6 +13,7 @@ import studio.mevera.imperat.command.ContextArgumentProviderRegistry;
 import studio.mevera.imperat.command.ReturnResolverRegistry;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
+import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.returns.ReturnResolver;
 import studio.mevera.imperat.command.suggestions.AutoCompleterFactory;
 import studio.mevera.imperat.command.suggestions.NativeAutoCompleterFactory;
@@ -105,6 +106,7 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
 
     // --- Optional ------------------------------------------------------
     private @Nullable Object coroutineScope;
+    private @Nullable CooldownStorage cooldownStorage;
 
     /**
      * Class token for the canonical source type. Required so that
@@ -280,6 +282,17 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     @Override
     public void setGlobalCommandCoordinator(CommandCoordinator<S> commandCoordinator) {
         this.commandCoordinator = commandCoordinator;
+    }
+
+    @Override
+    public @Nullable CooldownStorage getCooldownStorage() {
+        return cooldownStorage;
+    }
+
+    @Override
+    public void setCooldownStorage(@NotNull CooldownStorage cooldownStorage) {
+        Preconditions.notNull(cooldownStorage, "cooldownStorage");
+        this.cooldownStorage = cooldownStorage;
     }
 
     @Override

@@ -9,6 +9,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Applies a per-invocation cooldown to a command method.
  * Prevents repeated execution until the specified duration elapses.
+ *
+ * <p>Cooldowns are kept in memory, or in the
+ * {@linkplain studio.mevera.imperat.ConfigBuilder#cooldownStorage storage} of the config.</p>
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)
