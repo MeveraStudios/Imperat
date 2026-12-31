@@ -10,6 +10,7 @@ import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.FlagData;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 
@@ -206,23 +207,27 @@ public final class FlagValueSpans<S extends CommandSource> {
     /**
      * Lets {@code argument} read its value off the start of {@code cursor}. Once alternatives are
      * tried, an argument that is given the same tokens again gets the same result without parsing.
+     *
+     * @return the value, together with the call of the type that returned it
      */
-    public Object parse(
+    public @NotNull Parsed parse(
             @NotNull ArgumentType<S, ?> type, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor
     ) throws Throwable {
-        if (!tryingAlternatives) {
-            return type.parse(context, argument, cursor);
+        Parsed result;
+        if (tryingAlternatives) {
+            List<String> tokens = new ArrayList<>(cursor.size());
+            for (int offset = 0; offset < cursor.size(); offset++) {
+                tokens.add(cursor.peekAt(offset));
+            }
+            result = parseOnce(type, argument, tokens);
+            cursor.commitFromPosition(result.position());
+        } else {
+            result = attemptParse(type, argument, cursor);
         }
-        List<String> tokens = new ArrayList<>(cursor.size());
-        for (int offset = 0; offset < cursor.size(); offset++) {
-            tokens.add(cursor.peekAt(offset));
-        }
-        Parsed result = parseOnce(type, argument, tokens);
-        cursor.commitFromPosition(result.position());
         if (result.error() != null) {
             throw result.error();
         }
-        return result.value();
+        return result;
     }
 
     /**
@@ -319,16 +324,20 @@ public final class FlagValueSpans<S extends CommandSource> {
         Map<List<String>, Parsed> results = parsed.computeIfAbsent(argument, key -> new HashMap<>());
         Parsed result = results.get(tokens);
         if (result == null) {
-            Cursor<S> cursor = Cursor.of(context, tokens);
-            try {
-                Object value = type.parse(context, argument, cursor);
-                result = new Parsed(value, null, cursor.position());
-            } catch (Throwable rejected) {
-                result = new Parsed(null, rejected, cursor.position());
-            }
+            result = attemptParse(type, argument, Cursor.of(context, tokens));
             results.put(tokens, result);
         }
         return result;
+    }
+
+    private Parsed attemptParse(ArgumentType<S, ?> type, Argument<S> argument, Cursor<S> cursor) {
+        ParseAttempt attempt = new ParseAttempt(context);
+        try (var ignored = ParseAttempt.enter(attempt)) {
+            Object value = type.parse(context, argument, cursor);
+            return new Parsed(value, null, cursor.position(), attempt);
+        } catch (Throwable rejected) {
+            return new Parsed(null, rejected, cursor.position(), attempt);
+        }
     }
 
     /** The tokens after the current one of {@code stream} that a flag value may take. */
@@ -364,7 +373,12 @@ public final class FlagValueSpans<S extends CommandSource> {
 
     }
 
-    private record Parsed(@Nullable Object value, @Nullable Throwable error, int position) {
+    /**
+     * What a type made of some tokens.
+     *
+     * @param attempt the call that parsed them, which stays the same if the result is used again
+     */
+    public record Parsed(@Nullable Object value, @Nullable Throwable error, int position, @NotNull ParseAttempt attempt) {
 
         int tokensUsed() {
             return error == null ? position : 0;

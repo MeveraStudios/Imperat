@@ -294,12 +294,12 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
         try {
-            Object parsed = inputStream.flagValueSpans().parse(
+            var parsed = inputStream.flagValueSpans().parse(
                     inputType,
                     flag,
                     FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.parsed(flag, joined, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
@@ -386,7 +386,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
 
         try {
             inputStream.flagValueSpans().rejectSubcommandName(inputStream, beforeIndex + 1, this, argument);
-            var value = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
+            var parsed = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
 
             int consumedTokenCount = probe.position();
@@ -402,7 +402,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             }
 
             String consumedInput = rootCursor.slice(0, consumedTokenCount);
-            return ParseResult.of(argument, consumedInput, value, null);
+            return ParseResult.parsed(argument, consumedInput, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
             // Don't roll inputStream back — the budget tokens *were* allocated
             // to this argument, the type just failed to parse them. Mirrors

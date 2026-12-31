@@ -43,6 +43,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
     //all resolved arguments EXCEPT for subcommands and flags.
     private final Registry<String, ParsedArgument<S>> allResolvedArgs = new Registry<>(LinkedHashMap::new);
 
+    private final FutureFailures<S> futureFailures = new FutureFailures<>();
+
     private CommandTreeMatch<S> treeMatch = null;
     //last command used
     private Command<S> lastCommand;
@@ -55,6 +57,10 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         super(context.imperat(), context.command(), context.source(), context.getRootCommandLabelUsed(), context.arguments());
         this.lastCommand = lastCommand;
         this.pathway = pathway;
+    }
+
+    FutureFailures<S> futureFailures() {
+        return futureFailures;
     }
 
     /**
@@ -383,6 +389,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         Object value = result.getParsedValue();
         if (value == null && arg.isOptional()) {
             value = getDefaultValue(arg);
+        } else {
+            futureFailures.receive(arg, result.getAttempt());
         }
         var parsedArgument = new ParsedArgument<>(result.getInput(), arg, value);
         if (arg.isOptional() && !inputProvided) {
@@ -408,6 +416,7 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         if (result.getError() != null) {
             throw result.getError();
         }
+        futureFailures.receive(flag, result.getAttempt());
         Object value = flag.isSwitch() ? Boolean.TRUE : result.getParsedValue();
         resolveFlag(ParsedFlagArgument.forFlag(
                 flag,

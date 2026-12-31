@@ -533,12 +533,12 @@ public final class TreeSuggester<S extends CommandSource> {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
         try {
-            Object parsed = inputStream.flagValueSpans().parse(
+            var parsed = inputStream.flagValueSpans().parse(
                     inputType,
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.of(flag, joined, parsed.value(), null);
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
@@ -568,14 +568,14 @@ public final class TreeSuggester<S extends CommandSource> {
 
         try {
             inputStream.flagValueSpans().rejectSubcommandName(inputStream, beforeIndex + 1, node, argument);
-            var result = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
+            var parsed = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
             int consumedTokenCount = probe.position();
             if (!isGreedyArgument(argument)) {
                 inputStream.setRawIndex(beforeIndex + consumedTokenCount);
             }
             String consumedInput = rootCursor.slice(0, consumedTokenCount);
-            return ParseResult.of(argument, consumedInput, result, null);
+            return ParseResult.of(argument, consumedInput, parsed.value(), null);
         } catch (Throwable error) {
             inputStream.setRawIndex(beforeIndex);
             String attemptedInput = rootCursor.slice(0, tokens.size());

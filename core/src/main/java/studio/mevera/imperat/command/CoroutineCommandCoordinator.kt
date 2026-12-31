@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import studio.mevera.imperat.context.CommandSource
 import studio.mevera.imperat.context.ExecutionContext
+import studio.mevera.imperat.context.internal.FutureFailures
 import studio.mevera.imperat.util.ImperatDebugger
 
 /**
@@ -18,6 +19,9 @@ class CoroutineCommandCoordinator<S : CommandSource>(
             try {
                 execution.execute(context.source(), context)
             } catch (e: Exception) {
+                if (FutureFailures.isReported(context, e)) {
+                    return@launch
+                }
                 ImperatDebugger.error(
                     CoroutineCommandCoordinator::class.java,
                     "execute",

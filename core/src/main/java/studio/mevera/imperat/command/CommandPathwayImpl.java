@@ -15,6 +15,7 @@ import studio.mevera.imperat.command.flags.FlagExtractor;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.FlagData;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.Patterns;
@@ -331,11 +332,13 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
 
     @Override
     public void execute(Imperat<S> imperat, S source, ExecutionContext<S> context) throws CommandException {
+        FutureFailures.reportFromNowOn(context);
         effectiveCoordinator(imperat).coordinate(context, this.execution);
     }
 
     @Override
     public CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context) {
+        FutureFailures.reportFromNowOn(context);
         return effectiveCoordinator(imperat).coordinateAsync(context, this.execution);
     }
 

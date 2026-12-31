@@ -13,14 +13,18 @@ import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.BukkitBackend;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.capability.CapabilityResolver;
+import studio.mevera.imperat.backend.capability.CapabilityUnavailableException;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
+import studio.mevera.imperat.backend.capability.impl.PlainCommandMapRegistration;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.reflection.Reflections;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
 
 /**
  * Main Imperat implementation for Bukkit/Spigot/Paper servers.
@@ -80,11 +84,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // runtime class probes (modern Paper > legacy Paper Brigadier event >
         // Commodore > plain CommandMap). Impl class is loaded reflectively
         // — probed-but-unselected impls never hit the classloader.
-        this.backend = CapabilityResolver.resolve(plugin);
-        this.backend.initialize(plugin, this, adventureProvider);
-
-        // Argument-type defaults are registered LATE — backend-specific.
-        backend.applyArgumentTypeDefaults(config);
+        this.backend = startBackend(CapabilityResolver.resolve(plugin));
 
         // Permission-denied rewrite via UnknownCommandEvent is independent
         // of registration backend — wired here so all Bukkit-flavoured
@@ -115,6 +115,32 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         }
 
         registerAutoCleanupListener();
+    }
+
+    /**
+     * Initializes {@code preferred} and applies its argument-type defaults, which are backend-specific
+     * and therefore registered LATE.
+     *
+     * @return {@code preferred}, or the command map when the server does not let the plugin use it. The
+     *         command map takes commands at any time, and Paper keeps them on a data reload.
+     */
+    private RegistrationCapability<S> startBackend(RegistrationCapability<S> preferred) {
+        try {
+            preferred.initialize(plugin, this, adventureProvider);
+        } catch (CapabilityUnavailableException e) {
+            plugin.getLogger().log(Level.WARNING, e.getMessage()
+                                                          + " The commands are registered in the server's command map instead. "
+                                                          + "There, a command whose name is already taken only runs as '/"
+                                                          + plugin.getName().toLowerCase(Locale.ROOT) + ":<command>', "
+                                                          + "and the client cannot highlight or complete arguments on its own.", e.getCause());
+            RegistrationCapability<S> commandMap = new PlainCommandMapRegistration<>();
+            commandMap.initialize(plugin, this, adventureProvider);
+            commandMap.applyArgumentTypeDefaults(config);
+            preferred.applyCommandMapArgumentTypes(config);
+            return commandMap;
+        }
+        preferred.applyArgumentTypeDefaults(config);
+        return preferred;
     }
 
     /**
@@ -196,7 +222,10 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend;
     }
 
-    /** @return the capability that satisfied the runtime probe — for diagnostics. */
+    /**
+     * @return the capability of the active backend — for diagnostics. {@link BukkitCapability#PLAIN_COMMAND_MAP} also
+     *         when the server did not let the plugin use the one that satisfied the runtime probe.
+     */
     public BukkitCapability capability() {
         return backend.kind();
     }

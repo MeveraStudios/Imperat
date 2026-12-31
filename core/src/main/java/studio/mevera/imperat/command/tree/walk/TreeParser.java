@@ -547,12 +547,12 @@ public final class TreeParser<S extends CommandSource> {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
         try {
-            Object parsed = inputStream.flagValueSpans().parse(
+            var parsed = inputStream.flagValueSpans().parse(
                     inputType,
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.parsed(flag, joined, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
