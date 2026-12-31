@@ -101,6 +101,30 @@ class PaperLegacyLabelNodesTest {
         }
     }
 
+    /** All greedy text is in subcommands: nothing else suggests it when the subcommand is not recognized. */
+    @RootCommand({"mail", "m"})
+    public static class Mail {
+        @Execute
+        public void open(BukkitCommandSource source) {
+        }
+
+        @SubCommand({"send", "s"})
+        public void send(
+                BukkitCommandSource source,
+                @Named("message") @Suggest({"good day", "good night", "bye now"}) @Greedy String message
+        ) {
+        }
+
+        @SubCommand("to")
+        public void to(
+                BukkitCommandSource source,
+                @Named("who") @Suggest({"Alex", "Steve"}) String who,
+                @Flag({"color", "co"}) @Suggest({"red", "blue"}) String color,
+                @Named("text") @Suggest({"hello world", "hello there"}) @Greedy String text
+        ) {
+        }
+    }
+
     @RootCommand({"island", "is"})
     public static class Island {
         @SubCommand("home")
@@ -201,9 +225,26 @@ class PaperLegacyLabelNodesTest {
     void everyLabelCompletesLikeTheName(String arguments) {
         register(new Chat());
 
-        List<String> expected = paper.dispatcher().suggest(player, "chat " + arguments);
+        assertCompletesLikeTheName("chat", "c", arguments);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "", "s", "send ", "send g", "send good ", "send good n", "send bye n",
+            "s good ", "s good n",
+            "to ", "to A", "to Alex ", "to Alex h", "to Alex hello ", "to Alex hello w",
+            "to Alex -co ", "to Alex -co=", "to Alex hello -co "
+    })
+    void everyLabelCompletesTheTextOfASubcommandLikeTheName(String arguments) {
+        register(new Mail());
+
+        assertCompletesLikeTheName("mail", "m", arguments);
+    }
+
+    private void assertCompletesLikeTheName(String name, String alias, String arguments) {
+        List<String> expected = paper.dispatcher().suggest(player, name + " " + arguments);
         assertFalse(expected.isEmpty());
-        for (String label : List.of("c", "shop:chat", "shop:c")) {
+        for (String label : List.of(alias, "shop:" + name, "shop:" + alias)) {
             assertEquals(expected, paper.dispatcher().suggest(player, label + " " + arguments), "/" + label);
         }
     }

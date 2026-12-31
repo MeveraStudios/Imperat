@@ -28,6 +28,7 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
+import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -1134,6 +1135,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         });
     }
 
+    /** Whether a line that starts with {@code word} runs {@code command}. Platforms also accept {@code namespace:name}. */
+    private boolean isLabelOf(Command<S> command, String word) {
+        return command.hasName(word) || command.hasName(StringUtils.stripNamespace(word));
+    }
 
     /**
      * Argument type for the {@code <switch>} and {@code <flag>} nodes — consumes a
@@ -1289,7 +1294,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         while (pos < length && !Character.isWhitespace(input.charAt(pos))) {
             pos++;
         }
-        if (!rootCommand.hasName(input.substring(labelStart, pos))) {
+        if (!isLabelOf(rootCommand, input.substring(labelStart, pos))) {
             // Input doesn't lead with the command label — treat every token
             // as an argument of the root scope.
             return new ActiveScope<>(rootCommand, labelStart);
