@@ -84,7 +84,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * <p>Keys are {@link ProjectedNode} instances (identity — the projection
      * is built once per registration). Sharing is safe because the duplicate
      * subtrees were structurally identical: same requirement closures, same
-     * suggestion providers.</p>
+     * suggestion providers. Nodes of greedy arguments are not shared: they
+     * have nothing below them, and what they suggest depends on the optional
+     * argument beside them.</p>
      */
     private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
@@ -141,6 +143,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private <BS> CommandNode<BS> convertProjectedNode(
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
+            int optionalIndex,
             ProjectedNode<S> projected,
             BuildCache<S, BS> cache
     ) {
@@ -160,14 +163,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return chainMultiTokenNode(rootCommand, parentScope, projected, tokenCounts, cache);
         }
 
-        boolean isGreedy = main.isGreedy() || main.type().isGreedy(main);
+        boolean isGreedy = isGreedyArgument(main);
 
         ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
         executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
             ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
                     isGreedy
-                            ? createGreedyDelegateProvider(rootCommand, argumentsBeside(parentScope, projected))
+                            ? createGreedyDelegateProvider(rootCommand, argumentsBeside(parentScope, optionalIndex, projected))
                             : positionalSuggestions(rootCommand, parentScope, main)
             );
         }
@@ -445,7 +448,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (optionalIndex < scope.optionalArguments().size()) {
             continuations.add(createOptionalContinuation(rootCommand, scope, optionalIndex, cache));
         }
-        continuations.addAll(createChildContinuations(rootCommand, scope, cache));
+        continuations.addAll(createChildContinuations(rootCommand, scope, optionalIndex, cache));
         return continuations;
     }
 
@@ -742,9 +745,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return false;
     }
 
+    private boolean isGreedyArgument(Argument<S> argument) {
+        return !argument.isCommand() && (argument.isGreedy() || argument.type().isGreedy(argument));
+    }
+
     private boolean isOrHasGreedy(ProjectedNode<S> node) {
         Argument<S> main = node.mainArgument();
-        if (!main.isCommand() && (main.isGreedy() || main.type().isGreedy(main))) {
+        if (isGreedyArgument(main)) {
             return true;
         }
         if (main.isCommand()) {
@@ -762,16 +769,20 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * The arguments that are suggested by nodes beside that of {@code child}. Subcommands are not among them.
+     * The arguments that are suggested by nodes beside that of {@code child}, where the next optional argument is the
+     * one at {@code optionalIndex}. Subcommands are not among them.
+     *
+     * <p>The other optional arguments have no node there, but Imperat may still suggest one of them. Brigadier takes
+     * a flag for the value of an optional argument, for example, and is then one argument ahead.</p>
      */
-    private Set<Argument<S>> argumentsBeside(ProjectedNode<S> scope, ProjectedNode<S> child) {
+    private Set<Argument<S>> argumentsBeside(ProjectedNode<S> scope, int optionalIndex, ProjectedNode<S> child) {
         Set<Argument<S>> beside = Collections.newSetFromMap(new IdentityHashMap<>());
         scope.children().stream()
                 .filter(sibling -> sibling != child && !sibling.mainArgument().isCommand())
                 .forEach(sibling -> beside.add(sibling.mainArgument()));
-        // With overlapping suggestions the core suggests the later ones too, while only the first one has a node here.
-        boolean overlapping = dispatcher.config().isOptionalParameterSuggestionOverlappingEnabled();
-        scope.optionalArguments().stream().limit(overlapping ? 1 : Long.MAX_VALUE).forEach(beside::add);
+        if (optionalIndex < scope.optionalArguments().size()) {
+            beside.add(scope.optionalArguments().get(optionalIndex));
+        }
         return beside;
     }
 
@@ -818,19 +829,25 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * Each child scope's node (plus its alias clones). Built nodes are
      * memoized in {@code cache} so every attach point — the scope anchor
      * and each optional-argument depth — shares the SAME node instances
-     * instead of rebuilding the subtree per attach point.
+     * instead of rebuilding the subtree per attach point. Only the node of a
+     * greedy argument is built for each of them, see {@link #argumentsBeside}.
      */
     private <BS> List<CommandNode<BS>> createChildContinuations(
             Command<S> rootCommand,
             ProjectedNode<S> scope,
+            int optionalIndex,
             BuildCache<S, BS> cache
     ) {
         List<CommandNode<BS>> continuations = new ArrayList<>();
         for (ProjectedNode<S> child : scope.children()) {
+            if (isGreedyArgument(child.mainArgument())) {
+                continuations.add(convertProjectedNode(rootCommand, scope, optionalIndex, child, cache));
+                continue;
+            }
             java.util.List<CommandNode<BS>> built = cache.childNodes.get(child);
             if (built == null) {
                 built = new java.util.ArrayList<>();
-                CommandNode<BS> childBrigNode = this.convertProjectedNode(rootCommand, scope, child, cache);
+                CommandNode<BS> childBrigNode = this.convertProjectedNode(rootCommand, scope, optionalIndex, child, cache);
                 built.add(childBrigNode);
 
                 Argument<S> childArgument = child.mainArgument();
@@ -1078,6 +1095,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return suggestions;
         }
         return (context, builder) -> {
+            if (context.getInput().indexOf('=') < 0) {
+                return suggestions.getSuggestions(context, builder);
+            }
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, argument);
             return isInlineFlag(ctx.getArgToComplete().value())
                            ? builder.buildFuture()
