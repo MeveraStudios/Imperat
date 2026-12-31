@@ -1,9 +1,11 @@
 package studio.mevera.imperat.backend.modern;
 
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
 
 /**
@@ -25,6 +27,9 @@ import studio.mevera.imperat.command.arguments.Argument;
  * so this class is backend-agnostic by design and works under both
  * legacy paths without per-path subclasses.</p>
  *
+ * <p>The client is told that every argument of our own types is a {@code string()}, see
+ * {@link ServerParsedArgumentNode}.</p>
+ *
  * @since 4.0.0
  */
 public final class BukkitBrigadierManager<S extends BukkitCommandSource> extends BaseBrigadierManager<S> {
@@ -34,6 +39,11 @@ public final class BukkitBrigadierManager<S extends BukkitCommandSource> extends
     public BukkitBrigadierManager(@NotNull BukkitImperat<S> bukkitImperat) {
         super(bukkitImperat);
         this.bukkitImperat = bukkitImperat;
+    }
+
+    @Override
+    public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
+        return ServerParsedArgumentNode.copyOf(super.parseCommandIntoNode(command, label));
     }
 
     @Override

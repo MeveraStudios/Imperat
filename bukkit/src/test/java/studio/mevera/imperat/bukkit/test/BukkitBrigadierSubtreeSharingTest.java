@@ -21,6 +21,7 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.backend.modern.BukkitBrigadierManager;
 import studio.mevera.imperat.bukkit.test.commands.OptionalDuplicationCmd;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -86,6 +87,19 @@ class BukkitBrigadierSubtreeSharingTest {
         assertNotNull(aliasUnderFirst);
 
         assertSame(aliasDirect, aliasUnderFirst, "alias clone duplicated under optional");
+    }
+
+    @Test
+    @DisplayName("Should share the same nodes in the tree of the legacy backends, which is a copy")
+    void testCopyForTheClientSharesNodesToo() {
+        LiteralCommandNode<PlayerMock> root = new BukkitBrigadierManager<>(imperat)
+                                                      .parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand("dup")));
+
+        for (String subcommand : List.of("sub", "sb")) {
+            assertNotNull(root.getChild(subcommand));
+            assertSame(root.getChild(subcommand), root.getChild("first").getChild(subcommand));
+            assertSame(root.getChild(subcommand), root.getChild("first").getChild("second").getChild(subcommand));
+        }
     }
 
     @Test
