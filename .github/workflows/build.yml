@@ -101,8 +101,17 @@ jobs:
           chmod +x ./gradlew
           ./gradlew test --info
 
+      # Compares every module with its last release, see gradle/api-compatibility.gradle.kts
+      - name: 🧬 API Compatibility
+        id: api_compatibility
+        run: |
+          ./gradlew :buildSrc:test checkApiCompatibility --continue || {
+            cat */build/reports/api-compatibility/breaks.md >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
       - name: 📝 Summarize Failed Tests
-        if: failure()
+        if: ${{ failure() && steps.api_compatibility.outcome != 'failure' }}
         run: |
           echo "## ❌ Failed Tests Summary" >> $GITHUB_STEP_SUMMARY
           # Check if any test result XML files exist
