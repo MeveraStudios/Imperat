@@ -59,11 +59,12 @@ public sealed interface CommandRegistrar<S extends CommandSource> permits Impera
      * Registers some commands into the dispatcher
      * annotations using a parser
      *
-     * <p>Stops at the first class that cannot be registered, with the exception of
-     * {@link #registerCommand(Class)}. The classes before it stay registered, the ones after it are
-     * not registered.</p>
+     * <p>Stops at the first class that cannot be registered, and throws what
+     * {@link #registerCommand(Class)} throws for it. The classes before it stay registered, the ones
+     * after it are not registered.</p>
      *
      * @param commands the commands to register
+     * @throws InvalidCommandClassException if a part of a class cannot be turned into a command
      */
 
     default void registerCommands(Class<?>... commands) {
@@ -87,11 +88,12 @@ public sealed interface CommandRegistrar<S extends CommandSource> permits Impera
      * Registers some command instances built by the
      * annotations using a parser
      *
-     * <p>Stops at the first instance that cannot be registered, with the exception of
-     * {@link #registerCommand(Object)}. The instances before it stay registered, the ones after it are
-     * not registered.</p>
+     * <p>Stops at the first instance that cannot be registered, and throws what
+     * {@link #registerCommand(Object)} throws for it. The instances before it stay registered, the ones
+     * after it are not registered.</p>
      *
      * @param commandInstances the annotated command instances to parse
+     * @throws InvalidCommandClassException if a part of a class cannot be turned into a command
      */
     default void registerCommands(Object... commandInstances) {
         for (var obj : commandInstances) {
