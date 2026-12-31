@@ -1,6 +1,7 @@
 package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -36,6 +37,11 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
     @Override
     public int getNumberOfParametersToConsume(Argument<S> argument) {
         return isGreedy(argument) ? -1 : 1;
+    }
+
+    @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return isGreedy(argument);
     }
 
     @Override

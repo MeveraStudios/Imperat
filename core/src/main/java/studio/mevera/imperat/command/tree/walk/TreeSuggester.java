@@ -8,6 +8,7 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.tree.FlagValueSpans;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.ParseResult;
 import studio.mevera.imperat.command.tree.ParsedNode;
@@ -24,6 +25,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -83,37 +85,17 @@ public final class TreeSuggester<S extends CommandSource> {
             consumedInput.add(fullInput.get(i));
         }
 
-        RawInputStream<S> stream = RawInputStream.newStream(context, consumedInput);
-        int totalTokens = stream.size();
-        List<Candidate<S>> candidates = new ArrayList<>();
-        List<ParsedNode<S>> path = new ArrayList<>();
-
-        try {
-            traverseForCompletion(root, stream, path, candidates);
-        } catch (CommandException ignored) {
-            return Collections.emptyList();
+        List<Candidate<S>> readings = readTypedInput(context, consumedInput);
+        if (readings.isEmpty()) {
+            List<String> flagValues = suggestUnfinishedFlagValue(context, consumedInput);
+            return applyPrefixFilter ? filterByPrefix(flagValues, prefix) : flagValues;
         }
 
-        if (candidates.isEmpty()) {
+        Candidate<S> best = readings.getFirst();
+        if (isClosedForSuggestions(context, best)) {
             return Collections.emptyList();
         }
-
-        Candidate<S> best = candidates.stream()
-                                    .filter(c -> !WalkScoring.hasUnacceptable(c.chain()))
-                                    .max(Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens)))
-                                    .orElse(null);
-        if (best == null || best.chain().isEmpty()) {
-            return Collections.emptyList();
-        }
-        if (isInsideSecretPath(best.chain())) {
-            return Collections.emptyList();
-        }
-
-        ParsedNode<S> currentParsed = best.chain().get(best.chain().size() - 1);
-        Node<S> currentNode = currentParsed.getDelegate();
-        if (!hasSuggestionPermission(context, currentNode.getOriginalPathway())) {
-            return Collections.emptyList();
-        }
+        Node<S> currentNode = currentNode(best).getDelegate();
 
         // Inline assignment partial: user typed `-name=` or `-name=partial`
         // — suggest the flag's value-token completions formatted as
@@ -129,16 +111,132 @@ public final class TreeSuggester<S extends CommandSource> {
             return inlineSuggestions;
         }
 
-        FlagArgument<S> flagValueTarget = findFlagValueTarget(context, best.chain());
-        if (flagValueTarget != null) {
-            List<String> flagValues = collectFlagValueSuggestions(context, flagValueTarget);
+        FlagValueTarget<S> flagValueTarget = findFlagValueTarget(context, best.chain());
+        List<String> flagValues = flagValueTarget == null
+                                          ? Collections.emptyList()
+                                          : collectFlagValueSuggestions(context, flagValueTarget.flag());
+        if (flagValueTarget != null && !flagValueTarget.canEnd()) {
             return applyPrefixFilter ? filterByPrefix(flagValues, prefix) : flagValues;
         }
 
         List<String> suggestions = new ArrayList<>();
-        addArgumentSuggestions(context, currentParsed, currentNode, suggestions);
-        addFlagNameSuggestions(context, currentNode, commandChain, resolveUsedFlags(best.chain()), suggestions);
+        addSuggestionsAfter(context, best, suggestions);
+        if (readings.size() > 1 || !flagValues.isEmpty()) {
+            Set<String> others = new LinkedHashSet<>();
+            for (Candidate<S> reading : readings.subList(1, readings.size())) {
+                if (!isClosedForSuggestions(context, reading)) {
+                    List<String> after = new ArrayList<>();
+                    addSuggestionsAfter(context, reading, after);
+                    others.addAll(after);
+                }
+            }
+            others.addAll(flagValues);
+            others.removeIf(suggestion -> suggestion == null || suggestion.isEmpty());
+            suggestions.forEach(others::remove);
+            suggestions.addAll(others);
+        }
         return applyPrefixFilter ? filterByPrefix(suggestions, prefix) : suggestions;
+    }
+
+    /**
+     * The ways to read the typed tokens, best one first. There is more than one only if a flag value
+     * can span different numbers of tokens: {@code -at 1 2 } may continue after the position
+     * {@code 1 2}, or after the place {@code 1} followed by the argument {@code 2}. The token under
+     * the cursor decides between them, so completion has to offer what any of them allows.
+     */
+    private List<Candidate<S>> readTypedInput(SuggestionContext<S> context, ArgumentInput typedInput) {
+        RawInputStream<S> stream = RawInputStream.newStream(context, typedInput);
+        FlagValueSpans<S> spans = stream.flagValueSpans();
+        Candidate<S> declared = findBestCandidate(stream);
+        if (!spans.hasAlternatives()) {
+            return declared == null ? List.of() : List.of(declared);
+        }
+
+        Map<Object, Candidate<S>> readings = new LinkedHashMap<>();
+        if (declared != null && isCleanReading(declared, stream.size())) {
+            readings.put(positionOf(declared), declared);
+        }
+        spans.tryAlternatives();
+        do {
+            Candidate<S> alternative = findBestCandidate(stream.copyAndSetAtIndex(-1));
+            if (alternative != null && isCleanReading(alternative, stream.size())) {
+                readings.putIfAbsent(positionOf(alternative), alternative);
+            }
+        } while (spans.next());
+
+        if (readings.isEmpty() && declared != null) {
+            return List.of(declared);
+        }
+        return List.copyOf(readings.values());
+    }
+
+    private @Nullable Candidate<S> findBestCandidate(RawInputStream<S> stream) {
+        int totalTokens = stream.size();
+        List<Candidate<S>> candidates = new ArrayList<>();
+        try {
+            traverseForCompletion(root, stream, new ArrayList<>(), candidates);
+        } catch (CommandException ignored) {
+            return null;
+        }
+        return candidates.stream()
+                       .filter(c -> !WalkScoring.hasUnacceptable(c.chain()))
+                       .max(Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens)))
+                       .orElse(null);
+    }
+
+    private boolean isCleanReading(Candidate<S> candidate, int totalTokens) {
+        return candidate.consumedIndex() + 1 >= totalTokens
+                       && candidate.chain().stream()
+                                  .flatMap(node -> node.getParseResults().values().stream())
+                                  .noneMatch(ParseResult::isFailureScore);
+    }
+
+    /** Readings that are equal here offer the same suggestions. */
+    private Object positionOf(Candidate<S> candidate) {
+        ParsedNode<S> current = currentNode(candidate);
+        return List.of(current.getDelegate(), Set.copyOf(current.getParseResults().keySet()), resolveUsedFlags(candidate.chain()));
+    }
+
+    private ParsedNode<S> currentNode(Candidate<S> candidate) {
+        return candidate.chain().getLast();
+    }
+
+    private boolean isClosedForSuggestions(SuggestionContext<S> context, Candidate<S> candidate) {
+        return isInsideSecretPath(candidate.chain())
+                       || !hasSuggestionPermission(context, currentNode(candidate).getDelegate().getOriginalPathway());
+    }
+
+    private void addSuggestionsAfter(SuggestionContext<S> context, Candidate<S> candidate, List<String> target) {
+        ParsedNode<S> currentParsed = currentNode(candidate);
+        Node<S> currentNode = currentParsed.getDelegate();
+        addArgumentSuggestions(context, currentParsed, currentNode, target);
+        addFlagNameSuggestions(
+                context, currentNode, commandChainFromParsedPath(candidate.chain()), resolveUsedFlags(candidate.chain()), target
+        );
+    }
+
+    /**
+     * Completes a flag value whose typed tokens match nothing yet, e.g. {@code -at 1 2 } for a
+     * position of three tokens on a command that otherwise only has subcommands. The tokens
+     * before the flag tell which flags are known there.
+     */
+    private List<String> suggestUnfinishedFlagValue(SuggestionContext<S> context, ArgumentInput typedInput) {
+        for (int flagIndex = typedInput.size() - 1; flagIndex >= 0; flagIndex--) {
+            if (!Patterns.isInputFlag(typedInput.get(flagIndex))) {
+                continue;
+            }
+            ArgumentInput beforeFlag = ArgumentInput.empty();
+            beforeFlag.addAll(typedInput.subList(0, flagIndex));
+            List<Candidate<S>> readings = readTypedInput(context, beforeFlag);
+            if (readings.isEmpty() || isClosedForSuggestions(context, readings.getFirst())) {
+                return Collections.emptyList();
+            }
+            FlagValueTarget<S> target = findFlagValueTarget(context, readings.getFirst().chain());
+            if (target != null) {
+                return target.canEnd() ? Collections.emptyList() : collectFlagValueSuggestions(context, target.flag());
+            }
+        }
+        return Collections.emptyList();
     }
 
     /**
@@ -256,8 +354,12 @@ public final class TreeSuggester<S extends CommandSource> {
             String peek = inputStream.next();
             Set<FlagArgument<S>> extracted = extractFlagsForNode(node, peek, commandChain);
             if (!extracted.isEmpty()) {
-                int needed = studio.mevera.imperat.command.tree.FlagValueDrain.requiredTokenCount(extracted);
-                List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(inputStream, needed);
+                List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
+                        inputStream,
+                        inputStream.flagValueSpans().tokenCount(
+                                inputStream, extracted, token -> !extractFlagsForNode(node, token, commandChain).isEmpty()
+                        )
+                );
                 for (var extractedFlag : extracted) {
                     parseResultMap.put(
                             extractedFlag.getName(),
@@ -750,16 +852,25 @@ public final class TreeSuggester<S extends CommandSource> {
     }
 
     /**
+     * The flag whose value may contain the token under the cursor.
+     *
+     * @param canEnd whether that value may also have ended before the cursor
+     */
+    private record FlagValueTarget<S extends CommandSource>(FlagArgument<S> flag, boolean canEnd) {
+
+    }
+
+    /**
      * Finds the flag whose value-position the cursor is currently sitting in
      * (so its value-suggestion provider can fire). Walks BACKWARDS from the
      * current completion index to the most recent flag form, checking that
-     * the offset between them is within the flag's declared value-token
-     * arity. This generalises the legacy "previous token must be a flag"
+     * the tokens between them leave room for one more in the flag's value.
+     * This generalises the legacy "previous token must be a flag"
      * check so that multi-token value flags (e.g. a 3-token coordinate
      * triple bound to {@code -coords}) light up at every value position
      * within the span, not just the first.
      */
-    private @Nullable FlagArgument<S> findFlagValueTarget(
+    private @Nullable FlagValueTarget<S> findFlagValueTarget(
             SuggestionContext<S> context,
             List<ParsedNode<S>> chain
     ) {
@@ -772,26 +883,25 @@ public final class TreeSuggester<S extends CommandSource> {
         List<String> commandChain = commandChainFromParsedPath(chain);
         List<CommandPathway<S>> pathways = effectivePathways(currentNode, commandChain);
 
-        // Walk backwards looking for the nearest flag form. The completion
-        // position is INSIDE that flag's value span iff the offset is < the
-        // flag's declared value-token arity.
-        for (int back = 1; back <= completionIndex; back++) {
-            int candidateIndex = completionIndex - back;
+        for (int candidateIndex = completionIndex - 1; candidateIndex >= 0; candidateIndex--) {
             String token = context.arguments().getOr(candidateIndex, null);
             if (token == null || !Patterns.isInputFlag(token)) {
                 continue;
             }
             FlagArgument<S> flag = resolveFlagInScopes(context, pathways, token);
+            if (flag == null && extractFlagsForNode(currentNode, token, commandChain).isEmpty()) {
+                // Not a flag but a value that looks like one, e.g. the coordinate -5.
+                continue;
+            }
             if (flag == null || flag.isSwitch()) {
                 return null;
             }
-            int valueArity = valueArityOf(flag);
-            // back == 1 means we're at offset 0 inside the value span; back == valueArity means offset (valueArity-1).
-            if (back <= valueArity) {
-                return flag;
+            List<String> typedValue = context.arguments().subList(candidateIndex + 1, completionIndex);
+            if (!FlagValueSpans.canContinue(context, flag, typedValue)) {
+                // Found a flag, but completion has moved past its value span.
+                return null;
             }
-            // Found a flag, but completion has moved past its value span.
-            return null;
+            return new FlagValueTarget<>(flag, FlagValueSpans.canEnd(context, flag, typedValue));
         }
         return null;
     }
@@ -812,14 +922,6 @@ public final class TreeSuggester<S extends CommandSource> {
             }
         }
         return null;
-    }
-
-    private int valueArityOf(FlagArgument<S> flag) {
-        var inputType = flag.flagData().inputType();
-        if (inputType == null) {
-            return 1;
-        }
-        return Math.max(1, inputType.getNumberOfParametersToConsume(flag));
     }
 
     private List<String> collectFlagValueSuggestions(

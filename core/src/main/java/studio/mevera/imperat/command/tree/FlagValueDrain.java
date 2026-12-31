@@ -26,7 +26,8 @@ import java.util.function.Predicate;
  * {@link ArgumentType#getNumberOfParametersToConsume} across the extracted
  * value-flag set (taking the max so multi-flag spans share a span large
  * enough for any of them) and packages the resulting tokens for handoff to
- * each flag's inner-type parse.</p>
+ * each flag's inner-type parse. For types that read a varying number of tokens,
+ * {@link FlagValueSpans} picks the count.</p>
  *
  * <p>Used by all three flag-value entry points: the in-pathway
  * {@link Node#parseOptionalsAndFlags}, the trailing-flag
@@ -62,6 +63,21 @@ public final class FlagValueDrain {
     /** Drains without looking for flags among the values; used by completion, which tolerates partial input. */
     public static <S extends CommandSource> @NotNull List<String> drain(@NotNull RawInputStream<S> stream, int count) {
         return drain(stream, count, token -> false);
+    }
+
+    /**
+     * Pulls the value of {@code flags} off {@code stream}, which has just read their token, taking
+     * as many tokens as {@link FlagValueSpans} grants them in the current walk.
+     *
+     * @return the tokens, or an empty list if the value is missing
+     * @since 4.5.0
+     */
+    public static <S extends CommandSource> @NotNull List<String> drain(
+            @NotNull RawInputStream<S> stream,
+            @NotNull Collection<FlagArgument<S>> flags,
+            @NotNull Predicate<String> isRegisteredFlag
+    ) {
+        return drain(stream, stream.flagValueSpans().tokenCount(stream, flags, isRegisteredFlag), isRegisteredFlag);
     }
 
     /**

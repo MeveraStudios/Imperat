@@ -463,28 +463,9 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
     }
 
     private void validateNoTrailingInput(CommandPathway<S> usage) throws InvalidSyntaxException {
-        if (treeMatch == null) {
-            return;
+        if (treeMatch != null && treeMatch.leavesInput(arguments().size())) {
+            throw invalidSyntax(usage);
         }
-        int consumedIndex = treeMatch.consumedIndex();
-        if (consumedIndex + 1 >= arguments().size()) {
-            return;
-        }
-        if (canIgnoreTrailingRawAfterLimitedGreedy(usage)) {
-            return;
-        }
-        throw invalidSyntax(usage);
-    }
-
-    private boolean canIgnoreTrailingRawAfterLimitedGreedy(CommandPathway<S> usage) {
-        for (int index = usage.size() - 1; index >= 0; index--) {
-            Argument<S> argument = usage.getArgumentAt(index);
-            if (argument == null || argument.isFlag() || argument.isCommand()) {
-                continue;
-            }
-            return (argument.isGreedy() || argument.type().isGreedy(argument)) && argument.greedyLimit() > 0;
-        }
-        return false;
     }
 
     private Object getDefaultValue(Argument<S> argument) throws CommandException {

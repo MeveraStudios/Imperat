@@ -7,6 +7,7 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.tree.CommandTreeMatch;
+import studio.mevera.imperat.command.tree.FlagValueSpans;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.ParseResult;
 import studio.mevera.imperat.command.tree.ParsedNode;
@@ -58,6 +59,9 @@ import java.util.Set;
  * <p>The "no siblings" case is just the degenerate "all siblings failed"
  * with N=1 — the only failure trivially wins. Same code path; no special
  * branching.</p>
+ *
+ * <p>A line with a flag whose value can span different numbers of tokens is walked again when the
+ * declared counts leave no complete match; see {@link FlagValueSpans} for the order.</p>
  */
 public final class TreeParser<S extends CommandSource> {
 
@@ -78,6 +82,54 @@ public final class TreeParser<S extends CommandSource> {
     public @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input)
             throws CommandException {
         RawInputStream<S> stream = RawInputStream.newStream(context, input);
+        FlagValueSpans<S> spans = stream.flagValueSpans();
+
+        CommandTreeMatch<S> match = null;
+        CommandException failure = null;
+        try {
+            match = walk(stream);
+        } catch (studio.mevera.imperat.exception.DuplicateFlagException dup) {
+            throw dup;
+        } catch (CommandException ce) {
+            failure = ce;
+        }
+
+        if (spans.hasAlternatives() && (match == null || !match.isComplete(stream.size()))) {
+            CommandTreeMatch<S> alternative = walkAlternatives(stream);
+            if (alternative != null) {
+                return alternative;
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        return match;
+    }
+
+    /**
+     * Repeats the walk with other token counts for the flag values. Returns the first match for the
+     * whole line, or {@code null} to keep the outcome of the declared counts, error included.
+     */
+    private @Nullable CommandTreeMatch<S> walkAlternatives(RawInputStream<S> stream) throws CommandException {
+        FlagValueSpans<S> spans = stream.flagValueSpans();
+        spans.tryAlternatives();
+        do {
+            try {
+                CommandTreeMatch<S> match = walk(stream.copyAndSetAtIndex(-1));
+                if (match.isComplete(stream.size())) {
+                    return match;
+                }
+            } catch (studio.mevera.imperat.exception.DuplicateFlagException dup) {
+                // A value never contains a flag, so no other count hides the repetition.
+                throw dup;
+            } catch (CommandException ignored) {
+                // This combination does not match; the next one may.
+            }
+        } while (spans.next());
+        return null;
+    }
+
+    private @NotNull CommandTreeMatch<S> walk(RawInputStream<S> stream) throws CommandException {
         int totalTokens = stream.size();
 
         List<Candidate<S>> candidates = new ArrayList<>();
@@ -425,10 +477,9 @@ public final class TreeParser<S extends CommandSource> {
                 break;
             }
 
-            int needed = studio.mevera.imperat.command.tree.FlagValueDrain.requiredTokenCount(extracted);
             // An empty result for a value flag means "value missing"; parseFlagArgument reports it.
             List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
-                    remaining, needed, token -> isRegisteredFlag(pathway, token));
+                    remaining, extracted, token -> isRegisteredFlag(pathway, token));
 
             if (results == null) {
                 results = new LinkedHashMap<>();

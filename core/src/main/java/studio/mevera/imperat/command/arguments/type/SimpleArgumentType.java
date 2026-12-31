@@ -1,6 +1,7 @@
 package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -134,6 +135,12 @@ public abstract class SimpleArgumentType<S extends CommandSource, T> extends Arg
 
     @Override
     public final boolean isGreedy(Argument<S> parameter) {
+        return false;
+    }
+
+    /** Always {@code false}: the number of tokens is fixed. */
+    @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
         return false;
     }
 }

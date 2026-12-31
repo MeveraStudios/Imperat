@@ -4,11 +4,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The result of resolving an input against a command tree. Carries everything
@@ -52,6 +55,66 @@ public record CommandTreeMatch<S extends CommandSource>(
             @Nullable CommandPathway<S> pathway
     ) {
         this(parsedNodes, Collections.emptyMap(), command, pathway, -1);
+    }
+
+    /**
+     * Whether an execution can use this match as it is: no value was rejected, every required
+     * argument has one, and no input is left over.
+     *
+     * @param inputSize the number of tokens in the input
+     * @since 4.5.0
+     */
+    public boolean isComplete(int inputSize) {
+        if (pathway == null || leavesInput(inputSize)) {
+            return false;
+        }
+        Set<String> matched = new HashSet<>();
+        for (ParsedNode<S> node : parsedNodes) {
+            for (ParseResult<S> result : node.getParseResults().values()) {
+                if (result.getError() != null) {
+                    return false;
+                }
+                if (!result.isFailureScore()) {
+                    matched.add(result.getArgument().getName());
+                }
+            }
+        }
+        for (ParseResult<S> result : trailingFlagResults.values()) {
+            if (result.getError() != null) {
+                return false;
+            }
+        }
+        for (Argument<S> argument : pathway) {
+            if (argument.isRequired() && !argument.isCommand() && !argument.isFlag() && !matched.contains(argument.getName())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether some of the input belongs to no argument. Input after a greedy argument that reached
+     * its {@code @Greedy(limit = N)} is ignored on purpose and does not count.
+     *
+     * @param inputSize the number of tokens in the input
+     * @since 4.5.0
+     */
+    public boolean leavesInput(int inputSize) {
+        return consumedIndex + 1 < inputSize && !endsWithLimitedGreedy();
+    }
+
+    private boolean endsWithLimitedGreedy() {
+        if (pathway == null) {
+            return false;
+        }
+        for (int index = pathway.size() - 1; index >= 0; index--) {
+            Argument<S> argument = pathway.getArgumentAt(index);
+            if (argument == null || argument.isFlag() || argument.isCommand()) {
+                continue;
+            }
+            return (argument.isGreedy() || argument.type().isGreedy(argument)) && argument.greedyLimit() > 0;
+        }
+        return false;
     }
 
     public static <S extends CommandSource> CommandTreeMatch<S> empty(@NotNull Command<S> command) {

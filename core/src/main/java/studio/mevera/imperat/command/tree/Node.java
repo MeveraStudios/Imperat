@@ -196,8 +196,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                             // already in the flag token, no stream drain needed.
                             valueTokens = List.of(inline);
                         } else {
-                            int needed = FlagValueDrain.requiredTokenCount(extracted);
-                            valueTokens = FlagValueDrain.drain(inputStream, needed, this::isRegisteredFlag);
+                            valueTokens = FlagValueDrain.drain(inputStream, extracted, this::isRegisteredFlag);
                         }
                         for (var extractedFlag : extracted) {
                             String key = extractedFlag.getName();
@@ -515,8 +514,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             if (inline != null) {
                 valueTokens = List.of(inline);
             } else {
-                int needed = FlagValueDrain.requiredTokenCount(extracted);
-                valueTokens = FlagValueDrain.drain(inputStream, needed, this::isRegisteredFlag);
+                valueTokens = FlagValueDrain.drain(inputStream, extracted, this::isRegisteredFlag);
             }
             for (var extractedFlag : extracted) {
                 String key = extractedFlag.getName();

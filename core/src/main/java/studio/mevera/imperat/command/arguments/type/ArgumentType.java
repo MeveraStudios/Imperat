@@ -209,6 +209,25 @@ public abstract class ArgumentType<S extends CommandSource, T>
     }
 
     /**
+     * Whether only parsing tells how many tokens a value of this type spans, so that
+     * {@link #getTokenCounts} does not name every count. A flag value of such a type is then
+     * parsed with different numbers of tokens to find the one that fits the command line.
+     *
+     * <p>By default this holds for greedy types, and for types that leave
+     * {@link #getNumberOfParametersToConsume} at 1 and may read more from the {@link Cursor}
+     * nevertheless. Override it to return {@code false} if parsing is expensive or has side
+     * effects.</p>
+     *
+     * @param argument the argument using this type
+     * @param config the configuration that resolves any type this one delegates to
+     * @return whether the type may span a number of tokens it does not declare
+     * @since 4.5.0
+     */
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return isGreedy(argument) || getNumberOfParametersToConsume(argument) == 1;
+    }
+
+    /**
      * Adds the provided suggestions to the current list of suggestions for this parameter type.
      *
      * @param suggestions The array of suggestions to be added.
