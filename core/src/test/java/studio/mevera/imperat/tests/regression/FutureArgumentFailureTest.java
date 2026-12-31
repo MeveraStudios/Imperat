@@ -2,6 +2,7 @@ package studio.mevera.imperat.tests.regression;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,13 +19,18 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import studio.mevera.imperat.Imperat;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.annotations.types.Default;
 import studio.mevera.imperat.annotations.types.ExceptionHandler;
 import studio.mevera.imperat.annotations.types.Execute;
@@ -34,7 +40,9 @@ import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
+import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandCoordinator;
+import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.Either;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
@@ -43,7 +51,10 @@ import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
+import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.ExecutionResult;
+import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.context.internal.ContextFactory;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
 import studio.mevera.imperat.tests.TestCommandSource;
@@ -557,15 +568,43 @@ class FutureArgumentFailureTest {
 
     }
 
-    private final class HolderType extends SimpleArgumentType<TestCommandSource, Holder> {
+    private class HolderType extends SimpleArgumentType<TestCommandSource, Holder> {
 
-        private final ArgumentType<TestCommandSource, CompletableFuture<Lookup>> futures = ArgumentTypes.future(new TypeWrap<>() {
+        final ArgumentType<TestCommandSource, CompletableFuture<Lookup>> futures = ArgumentTypes.future(new TypeWrap<>() {
         }, new LookupType());
 
         @Override
         public Holder parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
                 @NotNull String input) throws CommandException {
             return new Holder(futures.parse(context, argument, Cursor.single(context, input)));
+        }
+    }
+
+    /** Parses its future as an argument that no command knows. */
+    private final class PrivateArgumentHolderType extends HolderType {
+
+        private final Argument<TestCommandSource> own = Argument.required("own", futures).build();
+
+        @Override
+        public Holder parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) throws CommandException {
+            return super.parse(context, own, input);
+        }
+    }
+
+    /** Creates its future on a thread of its own. */
+    private final class ThreadedHolderType extends HolderType {
+
+        @Override
+        public Holder parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return super.parse(context, argument, input);
+                } catch (CommandException e) {
+                    throw new CompletionException(e);
+                }
+            }, executor).join();
         }
     }
 
@@ -578,15 +617,61 @@ class FutureArgumentFailureTest {
         }
     }
 
-    @Test
-    void aFutureInsideACustomTypeIsReported() {
-        imperat.config().registerArgType(Holder.class, new HolderType());
-        imperat.registerCommand(new Held());
+    private Stream<ArgumentType<TestCommandSource, Holder>> holderTypes() {
+        return Stream.of(new HolderType(), new PrivateArgumentHolderType(), new ThreadedHolderType());
+    }
 
-        run("held missing");
+    @TestFactory
+    Stream<DynamicTest> aFutureInsideACustomTypeIsReported() {
+        return holderTypes().map(type -> dynamicTest(type.getClass().getSimpleName(), () -> {
+            messages.clear();
+            imperat = imperat(TestImperatConfig.builder().argType(Holder.class, type));
+            imperat.registerCommand(new Held());
+
+            assertThat(run("held missing").hasFailed()).isFalse();
+
+            settle(received);
+            assertThat(received).isCompletedExceptionally();
+            assertReportedOnce("missing");
+        }));
+    }
+
+    @RootCommand("nested")
+    public final class Nested {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("value") CompletableFuture<Holder> value) {
+            received = value.join().future();
+        }
+
+        @SubCommand("sub")
+        public void number(TestCommandSource source, @Named("number") int number) {
+            receivedOther = number;
+        }
+    }
+
+    @Test
+    void aFutureThatAnotherFutureHoldsIsReported() {
+        imperat.config().registerArgType(Holder.class, new PrivateArgumentHolderType());
+        imperat.registerCommand(new Nested());
+
+        assertThat(run("nested missing").hasFailed()).isFalse();
 
         settle(received);
+        assertThat(received).isCompletedExceptionally();
         assertReportedOnce("missing");
+    }
+
+    @Test
+    void aFutureThatAnotherFutureHoldsIsNotReportedForAnotherPathway() {
+        imperat.config().registerArgType(Holder.class, new PrivateArgumentHolderType());
+        imperat.registerCommand(new Nested());
+
+        assertThat(run("nested sub 5").hasFailed()).isFalse();
+
+        settle();
+        assertThat(receivedOther).isEqualTo(5);
+        assertThat(messages).isEmpty();
     }
 
     @RootCommand("inherited")
@@ -741,6 +826,220 @@ class FutureArgumentFailureTest {
         assertReportedOnce("missing");
     }
 
+    /** An inner type that takes every remaining token, so that the one-token probe of a greedy argument sees other input. */
+    record Words(List<String> words) {
+
+    }
+
+    private static final class WordsType extends ArgumentType<TestCommandSource, Words> {
+
+        WordsType() {
+            super(Words.class);
+        }
+
+        @Override
+        public Words parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) throws CommandException {
+            List<String> words = new ArrayList<>();
+            while (cursor.hasNext()) {
+                words.add(cursor.next());
+            }
+            if (words.size() < 2 || words.contains("bad")) {
+                throw new LookupException(String.join(" ", words));
+            }
+            return new Words(words);
+        }
+
+        @Override
+        public boolean isGreedy(Argument<TestCommandSource> argument) {
+            return true;
+        }
+    }
+
+    @RootCommand("greedy")
+    public final class GreedyThenGreedyFuture {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("text") @Greedy(limit = 3) String text, @Named("words") CompletableFuture<Words> words) {
+            receivedOther = words;
+        }
+    }
+
+    @Test
+    void theProbeOfAGreedyArgumentIsNotReported() {
+        imperat.config().registerArgType(Words.class, new WordsType());
+        imperat.registerCommand(new GreedyThenGreedyFuture());
+
+        assertThat(run("greedy hello one two").hasFailed()).isFalse();
+
+        settle();
+        assertThat(((CompletableFuture<?>) receivedOther).join()).isEqualTo(new Words(List.of("one", "two")));
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    void onlyTheParseAfterTheProbeOfAGreedyArgumentIsReported() {
+        imperat.config().registerArgType(Words.class, new WordsType());
+        imperat.registerCommand(new GreedyThenGreedyFuture());
+
+        assertThat(run("greedy hello one bad").hasFailed()).isFalse();
+
+        assertThat((CompletableFuture<?>) receivedOther).isNotNull();
+        assertReportedOnce("one bad");
+    }
+
+    // A command whose root has an optional argument is parsed twice: with that argument, and without it.
+
+    @RootCommand("item")
+    public final class NumberAfterAnOptionalPage {
+
+        @Execute
+        public void list(TestCommandSource source, @Named("page") @studio.mevera.imperat.annotations.types.Optional Integer page) {
+        }
+
+        @Execute
+        public void rename(TestCommandSource source, @Named("id") CompletableFuture<Integer> id, @Named("name") String name) {
+            receivedOther = "rename " + id.join() + " to " + name;
+        }
+    }
+
+    @Test
+    void aValidCommandReportsNothingForTheOtherPosition() {
+        imperat.registerCommand(new NumberAfterAnOptionalPage());
+
+        assertThat(run("item 5 sword").hasFailed()).isFalse();
+
+        settle();
+        assertThat(receivedOther).isEqualTo("rename 5 to sword");
+        assertThat(messages).isEmpty();
+        assertThat(printed).isEmpty();
+    }
+
+    private void registerWithAnOptionalPage(String name, List<Argument<TestCommandSource>> arguments) {
+        Argument<TestCommandSource> page = Argument.<TestCommandSource>optionalInt("page").build();
+        imperat.registerSimpleCommand(
+                Command.create(imperat, name)
+                        .pathway(CommandPathway.<TestCommandSource>builder().arguments(page).execute((source, context) -> {
+                        }))
+                        .pathway(CommandPathway.<TestCommandSource>builder().arguments(arguments)
+                                         .execute((source, context) -> receivedOther = context.getArgument("value")))
+                        .build()
+        );
+    }
+
+    private Map<String, ArgumentType<TestCommandSource, ?>> typesWithAFuture() {
+        return Map.of(
+                "future", ArgumentTypes.future(new TypeWrap<CompletableFuture<Lookup>>() {
+                }, new LookupType()),
+                "optional", ArgumentTypes.optional(new TypeWrap<Optional<CompletableFuture<Lookup>>>() {
+                }, ArgumentTypes.future(new TypeWrap<>() {
+                }, new LookupType())),
+                "either", ArgumentTypes.either(new TypeWrap<Either<CompletableFuture<Lookup>, Integer>>() {
+                }, new TypeWrap<>() {
+                }, new TypeWrap<>() {
+                }),
+                "holder", new HolderType(),
+                "private", new PrivateArgumentHolderType()
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"future", "optional", "either", "holder", "private"})
+    void onlyTheFailureAtThePositionTheHandlerReceivesIsReported(String type) {
+        Argument<TestCommandSource> value = Argument.required("value", typesWithAFuture().get(type)).build();
+        Argument<TestCommandSource> text = Argument.<TestCommandSource>requiredText("text").build();
+        registerWithAnOptionalPage("first", List.of(value, text));
+        registerWithAnOptionalPage("second", List.of(value));
+
+        assertThat(run("first 5 missing").hasFailed()).isFalse();
+        assertThat(receivedOther).isNotNull();
+        assertReportedOnce("5");
+
+        messages.clear();
+        receivedOther = null;
+        assertThat(run("second 5 missing").hasFailed()).isFalse();
+        assertThat(receivedOther).isNotNull();
+        assertReportedOnce("missing");
+    }
+
+    @RootCommand("repeated")
+    public final class RepeatedFlag {
+
+        @Execute
+        public void parent(TestCommandSource source, @Flag("value") CompletableFuture<Lookup> value) {
+        }
+
+        @SubCommand("sub")
+        public void sub(TestCommandSource source, @Named("number") int number, @Flag("value") CompletableFuture<Lookup> value) {
+            received = value;
+        }
+    }
+
+    @Test
+    void aFlagValueThatALaterOneReplacesIsNotReported() {
+        imperat.registerCommand(new RepeatedFlag());
+
+        assertThat(run("repeated -value missing sub 5 -value ok").hasFailed()).isFalse();
+        settle();
+        assertThat(received.join()).isEqualTo(new Lookup("ok"));
+        assertThat(messages).isEmpty();
+
+        assertThat(run("repeated -value ok sub 5 -value missing").hasFailed()).isFalse();
+        settle(received);
+        assertThat(received).isCompletedExceptionally();
+        assertReportedOnce("missing");
+    }
+
+    @RootCommand("samename")
+    public final class FlagAndArgumentWithTheSameName {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("value") CompletableFuture<Lookup> value, @Named("number") int number,
+                @Flag("value") CompletableFuture<Lookup> flag) {
+            received = value;
+            receivedOther = flag;
+        }
+    }
+
+    @Test
+    void aFlagWithTheNameOfAnArgumentDoesNotReplaceIt() {
+        imperat.registerCommand(new FlagAndArgumentWithTheSameName());
+
+        assertThat(run("samename first 5 -value second").hasFailed()).isFalse();
+
+        settle();
+        assertThat(received).isNotSameAs(receivedOther);
+        assertThat(messages).containsExactlyInAnyOrder("no result for first", "no result for second");
+    }
+
+    /** Runs another command while its own argument is parsed. */
+    private final class NestedCommandType extends SimpleArgumentType<TestCommandSource, Integer> {
+
+        @Override
+        public Integer parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) {
+            run("lookup " + input);
+            return 1;
+        }
+    }
+
+    @Test
+    void aCommandThatRunsWhileAnotherIsParsedReportsItsFailure() {
+        imperat.registerSimpleCommand(
+                Command.create(imperat, "outer")
+                        .pathway(CommandPathway.<TestCommandSource>builder()
+                                         .arguments(Argument.required("value", new NestedCommandType()).build())
+                                         .execute((source, context) -> receivedOther = context.getArgument("value")))
+                        .build()
+        );
+        handler = CompletableFuture::join;
+
+        assertThat(run("outer missing").hasFailed()).isFalse();
+
+        assertThat(receivedOther).isEqualTo(1);
+        assertReportedOnce("missing");
+    }
+
     @Test
     void anInvocationThatNeverReachesItsHandlerReportsOnlyItsOwnError() {
         imperat.registerCommand(new FutureAndNumber());
@@ -804,6 +1103,124 @@ class FutureArgumentFailureTest {
 
         settle();
         assertThat(messages).containsExactly("shared", "shared");
+    }
+
+    /** Each of them failed, although an exception that its type reuses cannot tell them apart. */
+    @Test
+    void argumentsThatFailWithTheSameExceptionAreEachReported() {
+        sharedFailure = new IllegalStateException("shared");
+        imperat.config().setErrorHandler(IllegalStateException.class, (error, context) -> context.source().error(error.getMessage()));
+        imperat.registerCommand(new Wrapped());
+
+        assertThat(run("wrapped list shared shared shared").hasFailed()).isTrue();
+
+        settle();
+        assertThat(messages).containsExactly("shared", "shared", "shared");
+        assertThat(printed).isEmpty();
+    }
+
+    /** A plugin may bring its own class for the context that a command is executed with. */
+    private static final class CustomContextFactory extends ContextFactory<TestCommandSource> {
+
+        private final ContextFactory<TestCommandSource> defaults = ContextFactory.defaultFactory();
+
+        private record CustomContext(CommandContext<TestCommandSource> context) implements CommandContext<TestCommandSource> {
+
+            @Override
+            public Imperat<TestCommandSource> imperat() {
+                return context.imperat();
+            }
+
+            @Override
+            public ImperatConfig<TestCommandSource> imperatConfig() {
+                return context.imperatConfig();
+            }
+
+            @Override
+            public @NotNull Command<TestCommandSource> command() {
+                return context.command();
+            }
+
+            @Override
+            public @NotNull TestCommandSource source() {
+                return context.source();
+            }
+
+            @Override
+            public String getRootCommandLabelUsed() {
+                return context.getRootCommandLabelUsed();
+            }
+
+            @Override
+            public ArgumentInput arguments() {
+                return context.arguments();
+            }
+        }
+
+        @Override
+        public @NotNull CommandContext<TestCommandSource> createContext(@NotNull Imperat<TestCommandSource> imperat,
+                @NotNull TestCommandSource source, Command<TestCommandSource> command, @NotNull String label, @NotNull ArgumentInput queue) {
+            return new CustomContext(defaults.createContext(imperat, source, command, label, queue));
+        }
+
+        @Override
+        public SuggestionContext<TestCommandSource> createSuggestionContext(@NotNull Imperat<TestCommandSource> imperat,
+                @NotNull TestCommandSource source, @NotNull Command<TestCommandSource> command, @NotNull String label,
+                @NotNull ArgumentInput queue) {
+            return defaults.createSuggestionContext(imperat, source, command, label, queue);
+        }
+
+        @Override
+        public ExecutionContext<TestCommandSource> createExecutionContext(@NotNull CommandContext<TestCommandSource> plainContext,
+                CommandPathway<TestCommandSource> pathway, @NotNull Command<TestCommandSource> lastCommand) {
+            return defaults.createExecutionContext(plainContext, pathway, lastCommand);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aContextOfAPluginReportsOnce(boolean async) throws Exception {
+        imperat = imperat(TestImperatConfig.builder().contextFactory(new CustomContextFactory()));
+        handler = CompletableFuture::join;
+
+        var result = async
+                             ? imperat.executeAsync(sender, "lookup missing").toCompletableFuture().get(10, TimeUnit.SECONDS)
+                             : run("lookup missing");
+
+        assertThat(result.hasFailed()).isTrue();
+        assertReportedOnce("missing");
+    }
+
+    @Test
+    void aContextOfAPluginReportsOnceIfTheHandlerWrapsTheFailure() {
+        imperat = imperat(TestImperatConfig.builder().contextFactory(new CustomContextFactory()));
+        handler = value -> {
+            try {
+                value.join();
+            } catch (CompletionException e) {
+                throw new IllegalStateException("lookup failed", e);
+            }
+        };
+
+        assertThat(run("lookup missing").getError()).isInstanceOf(IllegalStateException.class);
+
+        assertReportedOnce("missing");
+    }
+
+    @Test
+    void anErrorHandlerThatThrowsForAHandlerErrorIsCalledOnce() {
+        List<Throwable> handled = new CopyOnWriteArrayList<>();
+        imperat.config().setErrorHandler(HandlerException.class, (error, context) -> {
+            handled.add(error);
+            throw new IllegalStateException("broken error handler");
+        });
+        handler = value -> {
+            throw new HandlerException(null);
+        };
+
+        assertThat(catchThrowable(() -> run("lookup ok"))).hasMessage("broken error handler");
+
+        assertThat(handled).hasSize(1);
     }
 
     @Test

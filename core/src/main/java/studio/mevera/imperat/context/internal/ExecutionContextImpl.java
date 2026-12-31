@@ -57,18 +57,10 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         super(context.imperat(), context.command(), context.source(), context.getRootCommandLabelUsed(), context.arguments());
         this.lastCommand = lastCommand;
         this.pathway = pathway;
-        if (context instanceof ContextImpl<S> plainContext) {
-            plainContext.executedWith(futureFailures);
-        }
     }
 
     FutureFailures<S> futureFailures() {
         return futureFailures;
-    }
-
-    @Override
-    boolean hasReported(Throwable error) {
-        return futureFailures.contains(error) || super.hasReported(error);
     }
 
     /**
@@ -397,6 +389,8 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         Object value = result.getParsedValue();
         if (value == null && arg.isOptional()) {
             value = getDefaultValue(arg);
+        } else {
+            futureFailures.receive(arg, result.getAttempt());
         }
         var parsedArgument = new ParsedArgument<>(result.getInput(), arg, value);
         if (arg.isOptional() && !inputProvided) {
@@ -422,6 +416,7 @@ final class ExecutionContextImpl<S extends CommandSource> extends ContextImpl<S>
         if (result.getError() != null) {
             throw result.getError();
         }
+        futureFailures.receive(flag, result.getAttempt());
         Object value = flag.isSwitch() ? Boolean.TRUE : result.getParsedValue();
         resolveFlag(ParsedFlagArgument.forFlag(
                 flag,

@@ -47,34 +47,57 @@ final class ImperatExecutor<S extends CommandSource> {
     }
 
     @NotNull ExecutionResult<S> execute(@NotNull CommandContext<S> context) {
+        Preparation<S> preparation;
         try {
             context.command().visualizeTree();
-            return switch (prepare(context)) {
-                case Aborted<S> aborted -> aborted.result();
-                case Ready<S> ready -> {
-                    ready.pathway().execute(imperat, context.source(), ready.executionContext());
-                    yield ExecutionResult.of(ready.executionContext(), context);
-                }
-            };
+            preparation = prepare(context);
         } catch (Throwable ex) {
             return failed(ex, context);
         }
+        return switch (preparation) {
+            case Aborted<S> aborted -> aborted.result();
+            case Ready<S> ready -> runHandler(ready, context);
+        };
+    }
+
+    private ExecutionResult<S> runHandler(Ready<S> ready, CommandContext<S> context) {
+        try {
+            ready.pathway().execute(imperat, context.source(), ready.executionContext());
+        } catch (Throwable ex) {
+            return handlerFailed(ex, ready, context);
+        }
+        return ExecutionResult.of(ready.executionContext(), context);
     }
 
     @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull CommandContext<S> context) {
+        Preparation<S> preparation;
         try {
             context.command().visualizeTree();
-            return switch (prepare(context)) {
-                case Aborted<S> aborted -> CompletableFuture.completedFuture(aborted.result());
-                case Ready<S> ready -> ready.pathway()
-                                               .executeAsync(imperat, context.source(), ready.executionContext())
-                                               .handle((ignored, error) -> error == null
-                                                                                   ? ExecutionResult.of(ready.executionContext(), context)
-                                                                                   : failed(unwrap(error), context));
-            };
+            preparation = prepare(context);
         } catch (Throwable ex) {
             return CompletableFuture.completedFuture(failed(ex, context));
         }
+        return switch (preparation) {
+            case Aborted<S> aborted -> CompletableFuture.completedFuture(aborted.result());
+            case Ready<S> ready -> runHandlerAsync(ready, context);
+        };
+    }
+
+    private CompletionStage<ExecutionResult<S>> runHandlerAsync(Ready<S> ready, CommandContext<S> context) {
+        try {
+            return ready.pathway()
+                           .executeAsync(imperat, context.source(), ready.executionContext())
+                           .handle((ignored, error) -> error == null
+                                                               ? ExecutionResult.of(ready.executionContext(), context)
+                                                               : handlerFailed(unwrap(error), ready, context));
+        } catch (Throwable ex) {
+            return CompletableFuture.completedFuture(handlerFailed(ex, ready, context));
+        }
+    }
+
+    /** The handler may have let a failure escape that the source has already been told about. */
+    private ExecutionResult<S> handlerFailed(Throwable error, Ready<S> ready, CommandContext<S> context) {
+        return FutureFailures.handlingErrorOf(ready.executionContext(), () -> failed(error, context));
     }
 
     private ExecutionResult<S> failed(Throwable error, CommandContext<S> context) {

@@ -12,20 +12,22 @@ import studio.mevera.imperat.context.SuggestionContext;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
-import java.util.stream.Stream;
+import java.util.function.Supplier;
 
 /**
  * The parse failures of the {@code CompletableFuture} arguments of one execution, each of which its
  * source is told about exactly once.
  *
- * <p>Such a parse fails on another thread and at any time. It may also belong to a pathway that lost
- * to another one, or to an execution that stops before its handler. A failure is therefore held until
- * the handler is about to start. From then on, it is reported as soon as it happens, provided that the
- * handler receives the argument.</p>
+ * <p>Such a parse fails on another thread and at any time. It may also belong to a {@link ParseAttempt}
+ * that the tree gave up, or to an execution that stops before its handler. A failure is therefore held
+ * until the handler is about to start. From then on, it is reported as soon as it happens, unless the
+ * handler receives the outcome of another attempt.</p>
  *
  * <p>The handler gets the same failure from its future and may let it escape. The error handling asks
  * {@link #isReported} to leave out what the source already knows.</p>
@@ -38,8 +40,14 @@ import java.util.stream.Stream;
 @ApiStatus.Internal
 public final class FutureFailures<S extends CommandSource> {
 
-    private final List<Failure<S>> held = new ArrayList<>();
-    private final List<Failure<S>> announced = new ArrayList<>();
+    /** The failures of the execution whose handler threw what the current thread handles. */
+    private static final ThreadLocal<FutureFailures<?>> HANDLED_EXECUTION = new ThreadLocal<>();
+
+    /** What the current thread is reporting. A type may throw the same exception for several arguments, which all count. */
+    private static final ThreadLocal<Throwable> BEING_REPORTED = new ThreadLocal<>();
+
+    private final Map<Binding, ParseAttempt> received = new HashMap<>();
+    private final List<Failure> held = new ArrayList<>();
     private final List<Throwable> reported = new ArrayList<>();
     private @Nullable ExecutionContext<S> started;
 
@@ -50,15 +58,13 @@ public final class FutureFailures<S extends CommandSource> {
      * Takes note of a failed parse. Call this before failing the future: whoever sees the future
      * fail can then rely on {@link #isReported}.
      *
-     * @param context  the context the argument was parsed with
-     * @param argument the argument that holds the future
-     * @param input    the tokens that were parsed
-     * @param cause    what the parse threw
+     * @param context the context the argument was parsed with
+     * @param attempt the attempt that the parse was {@linkplain ParseAttempt#current() started} in
+     * @param cause   what the parse threw
      */
     public static <S extends CommandSource> void add(
             @NotNull CommandContext<S> context,
-            @NotNull Argument<S> argument,
-            @NotNull List<String> input,
+            @Nullable ParseAttempt attempt,
             @NotNull Throwable cause
     ) {
         if (context instanceof SuggestionContext<S>) {
@@ -66,7 +72,7 @@ public final class FutureFailures<S extends CommandSource> {
             return;
         }
         if (context instanceof ExecutionContextImpl<S> execution) {
-            execution.futureFailures().add(new Failure<>(argument, input, cause));
+            execution.futureFailures().add(new Failure(attempt, cause));
             return;
         }
         // The context of a custom ContextFactory cannot hold the failure back.
@@ -94,10 +100,50 @@ public final class FutureFailures<S extends CommandSource> {
      * @return whether reporting the error would repeat an earlier message
      */
     public static boolean isReported(@Nullable CommandContext<?> context, @NotNull Throwable error) {
-        return context instanceof ContextImpl<?> impl && impl.hasReported(error);
+        FutureFailures<?> failures = context instanceof ExecutionContextImpl<?> execution
+                                             ? execution.futureFailures()
+                                             : HANDLED_EXECUTION.get();
+        return failures != null && failures.contains(unwrap(error));
     }
 
-    private void add(Failure<S> failure) {
+    /**
+     * Handles what a handler threw with the context that its execution was started from. That context
+     * does not know the execution, so {@link #isReported} looks at the execution instead.
+     *
+     * @param context  the execution whose handler threw
+     * @param handling handles the error on the current thread
+     * @return the result of the handling
+     */
+    public static <T> T handlingErrorOf(@NotNull ExecutionContext<?> context, @NotNull Supplier<T> handling) {
+        FutureFailures<?> outer = HANDLED_EXECUTION.get();
+        set(HANDLED_EXECUTION, context instanceof ExecutionContextImpl<?> execution ? execution.futureFailures() : null);
+        try {
+            return handling.get();
+        } finally {
+            set(HANDLED_EXECUTION, outer);
+        }
+    }
+
+    private static <T> void set(ThreadLocal<T> local, @Nullable T value) {
+        if (value == null) {
+            local.remove();
+        } else {
+            local.set(value);
+        }
+    }
+
+    /**
+     * Notes that the handler receives the outcome of an attempt, instead of an earlier one that was
+     * bound to the same name.
+     *
+     * @param argument the argument that was parsed
+     * @param attempt  the attempt, or {@code null} if the value did not come from a type
+     */
+    synchronized void receive(Argument<S> argument, @Nullable ParseAttempt attempt) {
+        received.put(new Binding(argument.getName(), argument.isFlag()), attempt);
+    }
+
+    private void add(Failure failure) {
         ExecutionContext<S> context;
         synchronized (this) {
             if (started == null) {
@@ -110,7 +156,7 @@ public final class FutureFailures<S extends CommandSource> {
     }
 
     private void start(ExecutionContext<S> context) {
-        List<Failure<S>> early;
+        List<Failure> early;
         synchronized (this) {
             started = context;
             early = List.copyOf(held);
@@ -119,43 +165,39 @@ public final class FutureFailures<S extends CommandSource> {
         early.forEach(failure -> report(context, failure));
     }
 
-    private void report(ExecutionContext<S> context, Failure<S> failure) {
-        if (!receives(context, failure.argument())) {
+    private void report(ExecutionContext<S> context, Failure failure) {
+        if (isGivenUp(context, failure.attempt())) {
             return;
         }
-        if (announce(failure)) {
-            report(context, failure.cause());
-        }
+        report(context, failure.cause());
         synchronized (this) {
             reported.add(unwrap(failure.cause()));
         }
     }
 
-    /** Whether the handler can see the argument, rather than one of a pathway that was not chosen. */
-    private boolean receives(ExecutionContext<S> context, Argument<S> argument) {
-        return Stream.concat(context.getParsedArguments().stream(), context.getResolvedFlags().stream())
-                       .anyMatch(parsed -> parsed.getOriginalArgument() == argument);
+    /**
+     * Whether the handler does not receive the outcome of an attempt. That is only known of what the
+     * tree parsed for this execution. A default value, or a future that a processor or a type creates
+     * in its own way, has no such attempt and is never left out.
+     */
+    private synchronized boolean isGivenUp(ExecutionContext<S> context, @Nullable ParseAttempt attempt) {
+        return attempt != null && attempt.isPartOf(context) && !received.containsValue(attempt);
     }
 
-    /** @return {@code false} for input that failed before: a greedy argument probes the one after it. */
-    private synchronized boolean announce(Failure<S> failure) {
-        if (announced.stream().anyMatch(failure::repeats)) {
-            return false;
-        }
-        return announced.add(failure);
-    }
-
-    synchronized boolean contains(Throwable error) {
-        Throwable failure = unwrap(error);
-        return reported.stream().anyMatch(known -> known == failure);
+    private synchronized boolean contains(Throwable failure) {
+        return failure != BEING_REPORTED.get() && reported.stream().anyMatch(known -> known == failure);
     }
 
     private static <S extends CommandSource> void report(CommandContext<S> context, Throwable cause) {
         var config = context.imperatConfig();
+        Throwable outer = BEING_REPORTED.get();
+        set(BEING_REPORTED, unwrap(cause));
         try {
             config.handleExecutionError(cause, context, CompletableFutureArgument.class, "parse");
         } catch (Throwable brokenHandler) {
             config.getThrowablePrinter().print(brokenHandler);
+        } finally {
+            set(BEING_REPORTED, outer);
         }
     }
 
@@ -178,10 +220,12 @@ public final class FutureFailures<S extends CommandSource> {
                        || error.getClass() == cause.getClass() && Objects.equals(error.getMessage(), cause.getMessage());
     }
 
-    private record Failure<S extends CommandSource>(Argument<S> argument, List<String> input, Throwable cause) {
+    private record Failure(@Nullable ParseAttempt attempt, Throwable cause) {
 
-        boolean repeats(Failure<S> other) {
-            return argument == other.argument && input.equals(other.input);
-        }
+    }
+
+    /** How a handler looks up a value. A flag may have the name of another argument. */
+    private record Binding(String name, boolean flag) {
+
     }
 }
