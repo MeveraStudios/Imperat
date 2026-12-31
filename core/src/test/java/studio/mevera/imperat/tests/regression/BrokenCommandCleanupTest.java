@@ -175,6 +175,34 @@ class BrokenCommandCleanupTest {
         assertThat(platform.published).containsOnlyKeys("alpha", "aone", "taken", "tk");
     }
 
+    /** Both names lead to one root, whichever of them the broken class uses first. */
+    @ParameterizedTest
+    @ValueSource(classes = {BrokenAliasFirst.class, BrokenNameFirst.class, TakenShortcutUnderAlias.class})
+    void aRootExtendedUnderSeveralOfItsNamesKeepsWhatItHad(Class<?> broken) {
+        platform.registerCommand(new Aliased());
+        var shared = platform.getCommand("home");
+        String before = describe(shared);
+        var publishedBefore = Map.copyOf(platform.published);
+
+        assertThatThrownBy(() -> platform.registerCommand(broken));
+
+        assertThat(describe(shared)).isEqualTo(before);
+        assertThat(platform.published).isEqualTo(publishedBefore);
+        assertThat(shared.getSubCommand("c", false)).isNull();
+        assertThat(shared.getSubCommand("d", false)).isNull();
+
+        platform.registerCommand(new MoreAliased());
+
+        assertThat(platform.getCommand("home")).isSameAs(shared);
+        assertThat(platform.getCommand("cc")).isNull();
+        assertThat(platform.published).containsOnlyKeys("alpha", "aone", "home");
+        var source = new TestCommandSource(System.out);
+        assertThat(platform.execute(source, "home a x").hasFailed()).isFalse();
+        assertThat(platform.execute(source, "h b x").hasFailed()).isFalse();
+        assertThat(platform.execute(source, "home f x").hasFailed()).isFalse();
+        assertThat(platform.execute(source, "home c x").hasFailed()).isTrue();
+    }
+
     @Test
     void aSharedRootIsPublishedAsItWasWhenThePlatformRejectsAnExtension() {
         var publishedBefore = Map.copyOf(platform.published);
@@ -280,6 +308,78 @@ class BrokenCommandCleanupTest {
         @PathwayCommand("alpha two <value>")
         @Shortcut("abroken")
         public void two(TestCommandSource source, String value) {
+        }
+    }
+
+    @RootCommand({"home", "h"})
+    public static class Aliased {
+
+        @PathwayCommand("home a <value>")
+        public void a(TestCommandSource source, String value) {
+        }
+
+        @PathwayCommand("h b <value>")
+        public void b(TestCommandSource source, String value) {
+        }
+    }
+
+    public static class MoreAliased {
+
+        @PathwayCommand("home f <value>")
+        public void f(TestCommandSource source, String value) {
+        }
+    }
+
+    public static class BrokenAliasFirst {
+
+        @ParseOrder(1)
+        @PathwayCommand("h c <value>")
+        @Shortcut("cc")
+        public void c(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(2)
+        @PathwayCommand("home d <value>")
+        public void d(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(3)
+        @PathwayCommand("home e <missing>")
+        public void e(TestCommandSource source, String value) {
+        }
+    }
+
+    public static class BrokenNameFirst {
+
+        @ParseOrder(1)
+        @PathwayCommand("home c <value>")
+        @Shortcut("cc")
+        public void c(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(2)
+        @PathwayCommand("h d <value>")
+        public void d(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(3)
+        @PathwayCommand("home e <missing>")
+        public void e(TestCommandSource source, String value) {
+        }
+    }
+
+    /** Fails when the root is registered again, not while the class is parsed. */
+    public static class TakenShortcutUnderAlias {
+
+        @ParseOrder(1)
+        @PathwayCommand("h c <value>")
+        @Shortcut({"cc", "aone"})
+        public void c(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(2)
+        @PathwayCommand("home d <value>")
+        public void d(TestCommandSource source, String value) {
         }
     }
 
