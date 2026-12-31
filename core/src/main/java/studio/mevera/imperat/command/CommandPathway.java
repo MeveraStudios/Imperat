@@ -406,11 +406,21 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         private CommandCoordinator<S> commandCoordinator = CommandCoordinator.sync();
         private @Nullable MethodElement methodElement;
         private @Nullable CooldownHandler<S> cooldownHandler;
+        /** The handler made by {@link #cooldown}, also if a handler of the plugin has replaced or wrapped it since. */
+        private @Nullable PathwayCooldownHandler<S> ownCooldown;
 
         Builder(@Nullable MethodElement methodElement) {
             this.methodElement = methodElement;
         }
 
+        /**
+         * Sets a handler that keeps the cooldowns of the pathway itself. The
+         * {@linkplain studio.mevera.imperat.ConfigBuilder#cooldownStorage storage} of the config is only
+         * for the cooldown of {@link #cooldown(long, TimeUnit)}.
+         *
+         * @param cooldownHandler the handler, or {@code null} for no cooldown
+         * @return this builder
+         */
         public Builder<S> cooldownHandler(@Nullable CooldownHandler<S> cooldownHandler) {
             this.cooldownHandler = cooldownHandler;
             return this;
@@ -451,12 +461,30 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             return this;
         }
 
+        /**
+         * Sets how long a source has to wait before it may execute the pathway again. The cooldown is kept in
+         * the {@linkplain studio.mevera.imperat.ConfigBuilder#cooldownStorage storage} of the config, or in
+         * memory if there is none.
+         *
+         * @param value the length of the cooldown
+         * @param unit  the unit of the length
+         * @return this builder
+         */
         public Builder<S> cooldown(long value, TimeUnit unit) {
             return cooldown(value, unit, null);
         }
 
+        /**
+         * Like {@link #cooldown(long, TimeUnit)}, for every source without a permission.
+         *
+         * @param value      the length of the cooldown
+         * @param unit       the unit of the length
+         * @param permission the permission to execute the pathway during the cooldown, {@code null} for none
+         * @return this builder
+         */
         public Builder<S> cooldown(long value, TimeUnit unit, @Nullable String permission) {
-            this.cooldownHandler = CooldownHandler.createShared(new CooldownRecord(value, unit, permission));
+            this.ownCooldown = new PathwayCooldownHandler<>(new CooldownRecord(value, unit, permission));
+            this.cooldownHandler = ownCooldown;
             return this;
         }
 
@@ -535,6 +563,9 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             impl.addExamples(this.examples);
             if (cooldownHandler != null) {
                 impl.setCooldownHandler(cooldownHandler);
+            }
+            if (ownCooldown != null) {
+                ownCooldown.belongsTo(impl);
             }
             return impl;
         }

@@ -9,6 +9,8 @@ import studio.mevera.imperat.command.ContextArgumentProviderFactory;
 import studio.mevera.imperat.command.suggestions.AutoCompleterFactory;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
+import studio.mevera.imperat.command.cooldown.CooldownHandler;
+import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.returns.ReturnResolver;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.internal.ContextFactory;
@@ -145,6 +147,24 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     public B globalCoordinator(CommandCoordinator<S> commandCoordinator) {
         config.setGlobalCommandCoordinator(commandCoordinator);
+        return (B) this;
+    }
+
+    /**
+     * Sets where the cooldowns of {@code @Cooldown} and
+     * {@link CommandPathway.Builder#cooldown(long, java.util.concurrent.TimeUnit)} are kept, for example a
+     * database, so that they survive a restart or count for several servers. Without this setting every
+     * pathway keeps its own in memory.
+     *
+     * <p>A {@link CooldownHandler} that is set on a pathway keeps its cooldowns itself and does not use
+     * the storage.</p>
+     *
+     * @param cooldownStorage the storage to use for every command, also for those that already exist
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B cooldownStorage(@NotNull CooldownStorage cooldownStorage) {
+        config.setCooldownStorage(cooldownStorage);
         return (B) this;
     }
 
