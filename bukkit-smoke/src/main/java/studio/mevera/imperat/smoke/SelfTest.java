@@ -103,6 +103,15 @@ final class SelfTest implements Listener {
                 accounts, imperat.autoComplete(imperat.wrapSender(Bukkit.getConsoleSender()), "smoke account x -to ").join()));
         report.check("suggest-mapped-argument",
                 () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
+        report.check("suggest-placeholder", () -> {
+            requireSuggestions(brigadier, "smoke offset ", List.of("<offset>"), List.of());
+            requireSuggestions(brigadier, "smoke offset 1 ", List.of("<offset>"), List.of());
+            requireSuggestions(brigadier, "smoke offset 1 -2 3.5 ", List.of("<label>"), List.of());
+        });
+        report.check("suggest-no-placeholder-for-typed-text", () -> {
+            requireEquals(List.of(), brigadier.suggest("smoke offset 1"));
+            requireEquals(List.of(), brigadier.suggest("smoke offset 1 -2 3.5 h"));
+        });
     }
 
     /** The scenarios already run the subcommand with its permission. */

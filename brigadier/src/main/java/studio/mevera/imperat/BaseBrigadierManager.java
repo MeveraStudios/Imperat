@@ -48,6 +48,7 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -467,29 +468,49 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         };
     }
 
-    /**
-     * Fills {@code builder} with the accepted suggestions of the Imperat tree suggester. This does not wait for
-     * asynchronous providers: the server may ask on its main thread, and a provider may need that thread to answer.
-     * If one of them fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the
-     * failure and never answer the client.
-     */
+    /** Fills {@code builder} with the accepted suggestions of the Imperat tree suggester, see {@link #suggestionsOf}. */
     private CompletableFuture<Suggestions> suggestFromTree(
             Command<S> command,
             SuggestionContext<S> context,
             SuggestionsBuilder builder,
             Predicate<String> accepted
     ) {
-        return command.tree().tabCompleteAsync(context).exceptionally(failure -> {
-            dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, "suggestFromTree");
-            return Collections.emptyList();
-        }).thenApply(suggestions -> {
-            for (String suggestion : suggestions) {
-                if (suggestion != null && !suggestion.isEmpty() && accepted.test(suggestion)) {
-                    builder.suggest(suggestion);
-                }
-            }
+        return suggestionsOf(() -> command.tree().tabCompleteAsync(context), context, "suggestFromTree").thenApply(suggestions -> {
+            suggestions.stream().filter(accepted).forEach(builder::suggest);
             return builder.build();
         });
+    }
+
+    /**
+     * What {@code query} finds, without entries that are {@code null} or empty. This does not wait for asynchronous
+     * providers: the server may ask on its main thread, and a provider may need that thread to answer. If one of them
+     * fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the failure and never
+     * answer the client, not even with the suggestions of other nodes.
+     */
+    private CompletableFuture<List<String>> suggestionsOf(
+            Supplier<@Nullable CompletableFuture<List<String>>> query,
+            SuggestionContext<S> context,
+            String methodName
+    ) {
+        CompletableFuture<List<String>> answer;
+        try {
+            answer = query.get();
+        } catch (Throwable failure) {
+            answer = CompletableFuture.failedFuture(failure);
+        }
+        if (answer == null) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return answer.thenApply(BaseBrigadierManager::withoutEmpty).exceptionally(failure -> {
+            dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, methodName);
+            return List.of();
+        });
+    }
+
+    private static List<String> withoutEmpty(@Nullable List<String> suggestions) {
+        return suggestions == null
+                       ? List.of()
+                       : suggestions.stream().filter(suggestion -> suggestion != null && !suggestion.isEmpty()).toList();
     }
 
     /**
@@ -1019,6 +1040,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return type instanceof PermissiveStringArgumentType ? new PermissiveStringArgumentType(reserved) : type;
     }
 
+    /**
+     * Suggestion provider for the node of {@code parameter}: what the argument's own provider answers, as far as it
+     * starts with the typed text.
+     *
+     * <p>If that provider has nothing to suggest, the format of the argument, such as {@code <target>}, takes its place
+     * to tell the player what to type. It is gone as soon as anything is typed, because accepting a suggestion
+     * replaces the typed text.</p>
+     */
     protected @NotNull <BS> SuggestionProvider<BS> createSuggestionProvider(
             Command<S> command,
             Argument<S> parameter
@@ -1058,22 +1087,55 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
             }
 
-            return dispatcher.config().getParameterSuggestionResolver(parameter).provideAsynchronously(ctx, parameter)
-                           .thenCompose((results) -> {
-                               if (results.isEmpty()) {
-                                   // No custom suggestions — use the argument format
-                                   // as a placeholder hint (e.g. `<target>`).
-                                   alignedBuilder.suggest(paramFormat);
-                               } else {
-                                   results
-                                           .stream()
-                                           .filter((candidate) ->
-                                                   prefix.isEmpty() || candidate.toLowerCase(Locale.ROOT).startsWith(prefix))
-                                           .forEachOrdered((result) -> alignedBuilder.suggest(result, tooltip));
-                               }
-                               return alignedBuilder.buildFuture();
-                           });
+            boolean nothingTyped = startsNewValue(command, context, builder.getRemaining());
+
+            return suggestionsOf(
+                    () -> dispatcher.config().getParameterSuggestionResolver(parameter).provideAsynchronously(ctx, parameter),
+                    ctx,
+                    "createSuggestionProvider"
+            ).thenApply((results) -> {
+                if (results.isEmpty()) {
+                    return suggestionsAt(context.getInput(), context.getInput().length(), nothingTyped ? List.of(paramFormat) : List.of());
+                }
+                results
+                        .stream()
+                        .filter((candidate) ->
+                                        prefix.isEmpty() || candidate.toLowerCase(Locale.ROOT).startsWith(prefix))
+                        .forEachOrdered((result) -> alignedBuilder.suggest(result, tooltip));
+                return alignedBuilder.build();
+            });
         };
+    }
+
+    /**
+     * Whether the next letter would be the first one of a value, for a node that is left with the end {@code typed} of
+     * the line. Nothing may be typed there but flags, which a node gets when no other node takes them.
+     *
+     * <p>It is not enough that the word under the cursor is empty. That is also so behind a value the node does not
+     * accept, inside an unfinished quote, and between two words of a greedy text.</p>
+     */
+    private boolean startsNewValue(Command<S> command, CommandContext<?> context, String typed) {
+        if (typed.isBlank()) {
+            return true;
+        }
+        if (!Character.isWhitespace(typed.charAt(typed.length() - 1))) {
+            return false;
+        }
+        String line = normalizeInput(context.getInput().substring(startOfCommand(context)));
+        List<CommandPathway<S>> pathways = pathwaysOf(resolveActiveScope(command, line).command());
+        ArgumentInput tokens = ArgumentInput.parse(typed);
+        // The tokens that only have complete flags before them. A flag value may have several lengths.
+        Set<Integer> behindFlags = new HashSet<>(Set.of(0));
+        for (int index = 0; index < tokens.size(); index++) {
+            String token = tokens.get(index);
+            Set<FlagArgument<S>> flags = behindFlags.contains(index) && Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
+            if (!flags.isEmpty()) {
+                for (int length : Patterns.inlineFlagValue(token) == null ? valueTokenCounts(flags) : Set.of(0)) {
+                    behindFlags.add(index + 1 + length);
+                }
+            }
+        }
+        return behindFlags.contains(tokens.size());
     }
 
     private boolean isFlagVisible(Command<S> rootCommand, ProjectedFlag<S> flag, S source) {
