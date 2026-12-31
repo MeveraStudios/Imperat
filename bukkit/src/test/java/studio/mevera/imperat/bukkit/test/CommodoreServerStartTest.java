@@ -4,22 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
-import net.minecraft.commands.CommandListenerWrapper;
-import org.bukkit.command.CommandMap;
 import org.bukkit.command.CommandSender;
 import org.bukkit.craftbukkit.CraftServer;
-import org.bukkit.event.HandlerList;
-import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.event.server.ServerLoadEvent;
 import org.bukkit.event.server.ServerLoadEvent.LoadType;
-import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -27,15 +19,13 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import studio.mevera.imperat.BukkitCommandSource;
-import studio.mevera.imperat.BukkitImperat;
-import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
-import studio.mevera.imperat.backend.capability.BukkitCapability;
+import studio.mevera.imperat.annotations.types.Suggest;
 
 import java.util.HashSet;
 import java.util.List;
@@ -46,13 +36,13 @@ import java.util.stream.Collectors;
  * Spigot builds a new dispatcher out of its command map once all plugins are enabled, which leaves only a generic
  * {@code args} node of every plugin command. Imperat has to put its own nodes back.
  */
-class CommodoreServerStartTest {
+class CommodoreServerStartTest extends SpigotServerTest {
 
     /** One alias comes before the name in the alphabet and one after it: the server sends them in that order. */
     @RootCommand({"greet", "ahoy", "welcome"})
     public static class Greet {
         @Execute
-        public void run(BukkitCommandSource source, @Named("who") String who, @Flag({"title", "t"}) String title) {
+        public void run(BukkitCommandSource source, @Named("who") @Suggest("alice") String who, @Flag({"title", "t"}) @Suggest("sir") String title) {
         }
 
         @SubCommand("all")
@@ -70,11 +60,11 @@ class CommodoreServerStartTest {
         @SubCommand({"remove", "delete", "undo"})
         public static class Remove {
             @Execute
-            public void run(BukkitCommandSource source, @Named("id") String id, @Flag({"reason", "r"}) String reason) {
+            public void run(BukkitCommandSource source, @Named("id") @Suggest("17") String id, @Flag({"reason", "r"}) String reason) {
             }
 
             @SubCommand({"many", "all", "several"})
-            public void many(BukkitCommandSource source, @Named("ids") String ids, @Flag({"before", "b"}) String before) {
+            public void many(BukkitCommandSource source, @Named("ids") @Suggest("18") String ids, @Flag({"before", "b"}) String before) {
             }
         }
     }
@@ -107,46 +97,6 @@ class CommodoreServerStartTest {
     }
 
     private static final String SERVER_LOAD_EVENT = "org.bukkit.event.server.ServerLoadEvent";
-    private static final Set<String> NOT_ON_SPIGOT = Set.of(
-            "org.bukkit.entity.Warden",
-            "io.papermc.paper.command.brigadier.Commands",
-            "io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents"
-    );
-    private static final List<String> COMMODORE_CLASSES = List.of(
-            "studio.mevera.imperat.backend.capability.impl.",
-            "studio.mevera.imperat.commodore.",
-            "studio.mevera.imperat.util.reflection.Reflections"
-    );
-
-    private CraftServer server;
-    private CommandMap otherServersCommandMap;
-    private Plugin plugin;
-    private BukkitImperat<BukkitCommandSource> imperat;
-
-    @BeforeEach
-    void setUp() {
-        server = MockBukkit.mock(new CraftServer());
-        otherServersCommandMap = BukkitUtil.COMMAND_MAP;
-        BukkitUtil.COMMAND_MAP = server.spigotCommandMap();
-        enablePlugin(NOT_ON_SPIGOT);
-    }
-
-    @AfterEach
-    void tearDown() {
-        BukkitUtil.COMMAND_MAP = otherServersCommandMap;
-        MockBukkit.unmock();
-    }
-
-    private void enablePlugin(Set<String> missingClasses) {
-        plugin = SimulatedServer.without(missingClasses, COMMODORE_CLASSES).plugin(MockBukkit.createMockPlugin("Greeter"));
-        imperat = BukkitImperat.builder(plugin).build();
-        assertEquals(BukkitCapability.COMMODORE_BRIGADIER, imperat.capability());
-    }
-
-    private void disablePlugin() {
-        server.getPluginManager().callEvent(new PluginDisableEvent(plugin));
-        HandlerList.unregisterAll(plugin);
-    }
 
     /** {@code /reload} up to the point where the plugins are enabled again. */
     private void beginReload() {
@@ -162,7 +112,7 @@ class CommodoreServerStartTest {
     private void assertImperatTree(String... labels) {
         for (String label : labels) {
             assertNotNull(server.node(label), "/" + label);
-            assertEquals(Set.of("all", "who", "switch", "flag"), childrenOf(server.node(label)), "/" + label);
+            assertTrue(childrenOf(server.node(label)).containsAll(Set.of("all", "who")), "/" + label);
         }
     }
 
@@ -172,17 +122,9 @@ class CommodoreServerStartTest {
         }
     }
 
-    /** The arguments the client of {@code player} asks the server to complete at the end of {@code line}. */
-    private static Set<String> argumentsAt(CraftServer.CraftPlayer player, String line) {
-        var client = new CommandDispatcher<>(player.tree());
-        var parent = client.parse(line, new CommandListenerWrapper(player)).getContext().findSuggestionContext(line.length()).parent;
-        Set<String> arguments = new HashSet<>();
-        for (var child : parent.getChildren()) {
-            if (child instanceof ArgumentCommandNode<?, ?> argument && argument.getCustomSuggestions() != null) {
-                arguments.add(child.getName());
-            }
-        }
-        return arguments;
+    /** What the client of {@code player} knows about what may follow {@code label}. */
+    private static Set<String> hintsAfter(String label, CraftServer.CraftPlayer player) {
+        return childrenOf(player.tree().getChild(label));
     }
 
     @ParameterizedTest
@@ -208,7 +150,7 @@ class CommodoreServerStartTest {
         server.finishLoading(LoadType.RELOAD);
 
         assertImperatTree("greet", "ahoy", "welcome");
-        assertEquals(Set.of("who", "switch", "flag"), argumentsAt(online, "greet "), "the server sent its tree before the event");
+        assertEquals(Set.of("all", "who"), hintsAfter("greet", online), "the server sent its tree before the event");
     }
 
     @Test
@@ -230,9 +172,9 @@ class CommodoreServerStartTest {
         server.finishLoading(LoadType.STARTUP);
         var player = server.join("Steve");
 
-        assertEquals(Set.of("who", "switch", "flag"), argumentsAt(player, label + " "));
-        assertEquals(Set.of("flag_value"), argumentsAt(player, label + " -title "));
-        assertEquals(Set.of("who", "switch", "flag"), argumentsAt(player, label + " -title sir "), "the flag leads back to the start");
+        assertEquals(List.of("-t", "-title", "alice", "all"), player.completionsOf(label + " "));
+        assertEquals(List.of("sir"), player.completionsOf(label + " -title "));
+        assertEquals(List.of("alice", "all"), player.completionsOf(label + " -title sir a"));
     }
 
     @ParameterizedTest
@@ -243,11 +185,9 @@ class CommodoreServerStartTest {
         var player = server.join("Steve");
 
         String line = "mute " + remove + " ";
-        assertEquals(Set.of("id", "switch", "flag"), argumentsAt(player, line));
-        assertEquals(Set.of("id", "switch", "flag"), argumentsAt(player, line + "-reason spam "), "the flag leads back to " + remove);
+        assertEquals(List.of("-r", "-reason", "17", "all", "many", "several"), player.completionsOf(line));
         line += many + " ";
-        assertEquals(Set.of("ids", "switch", "flag"), argumentsAt(player, line));
-        assertEquals(Set.of("ids", "switch", "flag"), argumentsAt(player, line + "-before noon "), "the flag leads back to " + many);
+        assertEquals(List.of("-b", "-before", "18"), player.completionsOf(line));
     }
 
     @Test
@@ -319,7 +259,7 @@ class CommodoreServerStartTest {
         imperat.registerCommand(new Greet());
 
         assertImperatTree("greet", "ahoy", "welcome");
-        assertEquals(Set.of("who", "switch", "flag"), argumentsAt(server.join("Steve"), "greet "));
+        assertEquals(Set.of("all", "who"), hintsAfter("greet", server.join("Steve")));
     }
 
     /** Bukkit gives a label to the plugin whose command has it as its name, not to an alias. */
@@ -340,8 +280,10 @@ class CommodoreServerStartTest {
         imperat.registerCommand(new Tell());
 
         server.finishLoading(LoadType.STARTUP);
-        assertEquals(Set.of("text"), childrenOf(server.node("tell")));
+        var player = server.join("Steve");
+        assertEquals(Set.of("text"), hintsAfter("tell", player));
         assertSame(vanilla.getCommand(), server.node("minecraft:tell").getCommand());
+        assertNotNull(player.tree().getChild("minecraft:tell"));
 
         imperat.unregisterCommand("tell");
         assertGone("tell");

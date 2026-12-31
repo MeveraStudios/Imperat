@@ -55,7 +55,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 
 final class ReflectionCommodore extends AbstractCommodore {
 
@@ -184,23 +183,34 @@ final class ReflectionCommodore extends AbstractCommodore {
         Objects.requireNonNull(node, "node");
         Objects.requireNonNull(permissionTest, "permissionTest");
 
+        List<LiteralCommandNode<?>> nodes;
         try {
-            SuggestionProvider<?> wrapper = (SuggestionProvider<?>) COMMAND_WRAPPER_CONSTRUCTOR.newInstance(this.plugin.getServer(), command);
-            setRequiredHackyFieldsRecursively(node, wrapper);
+            nodes = nodesOf(command, node, COMMAND_WRAPPER_CONSTRUCTOR.newInstance(this.plugin.getServer(), command));
         } catch (Throwable ex) {
             ImperatDebugger.error(ReflectionCommodore.class, "register(RootCommand, LiteralCommandNode<?>, Predicate<? super Player>", ex);
-        }
-
-        // Every label gets a tree of its own. The server sends the labels in alphabetical order up to 1.17.1, and
-        // a redirect to a label that comes later, or that the player may not use, does not reach the client.
-        List<LiteralCommandNode<?>> nodes = new ArrayList<>();
-        for (String label : getAliases(command)) {
-            nodes.add(renameLiteralNode(node, label));
+            return; // The server keeps its own node, which runs and completes the command.
         }
 
         Listener listener = new CommandDataSendListener(command, permissionTest);
         this.plugin.getServer().getPluginManager().registerEvents(listener, this.plugin);
         register(new Registration(command, nodes, listener));
+    }
+
+    /**
+     * Every label gets a tree of its own. The server sends the labels in alphabetical order up to 1.17.1, and a
+     * redirect to a label that comes later, or that the player may not use, does not reach the client.
+     *
+     * @param wrapper what the server itself puts behind the command: it hands lines and completions to Bukkit
+     */
+    @SuppressWarnings("unchecked")
+    private static <S> List<LiteralCommandNode<?>> nodesOf(Command command, LiteralCommandNode<S> node, Object wrapper) {
+        var executor = (com.mojang.brigadier.Command<S>) wrapper;
+        var completer = (SuggestionProvider<S>) wrapper;
+        List<LiteralCommandNode<?>> nodes = new ArrayList<>();
+        for (String label : getAliases(command)) {
+            nodes.add(LabelNode.of(label, node, executor, completer));
+        }
+        return nodes;
     }
 
     private void register(Registration registration) {
@@ -289,27 +299,20 @@ final class ReflectionCommodore extends AbstractCommodore {
     }
 
     /**
-     * Removes minecraft namespaced argument data, & data for players without permission to view the
-     * corresponding commands.
+     * Removes data for players without permission to view the corresponding commands.
      */
     private static final class CommandDataSendListener implements Listener {
 
         private final Set<String> aliases;
-        private final Set<String> minecraftPrefixedAliases;
         private final Predicate<? super Player> permissionTest;
 
         CommandDataSendListener(Command pluginCommand, Predicate<? super Player> permissionTest) {
             this.aliases = new HashSet<>(getAliases(pluginCommand));
-            this.minecraftPrefixedAliases = this.aliases.stream().map(alias -> "minecraft:" + alias).collect(Collectors.toSet());
             this.permissionTest = permissionTest;
         }
 
         @EventHandler
         public void onCommandSend(PlayerCommandSendEvent e) {
-            // always remove 'minecraft:' prefixed aliases added by craftbukkit.
-            // this happens because bukkit thinks our injected commands are vanilla commands.
-            e.getCommands().removeAll(this.minecraftPrefixedAliases);
-
             // remove the actual aliases if the player doesn't pass the permission test
             if (!this.permissionTest.test(e.getPlayer())) {
                 e.getCommands().removeAll(this.aliases);

@@ -1,6 +1,9 @@
 package org.bukkit.craftbukkit;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
@@ -22,6 +25,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 
 /**
  * Adds to MockBukkit what Spigot 1.13 to 1.18 does with commands. Commodore finds this class, and the
@@ -36,10 +41,15 @@ public final class CraftServer extends ServerMock {
      */
     private final CommandMap spigotCommandMap = new SimpleCommandMap(this, new HashMap<>());
 
-    /** A player that knows the last command tree the server has sent. */
+    /** What {@code Command#tabComplete} answers on Spigot. Beside Paper's API, Imperat leaves that to an event. */
+    private BiFunction<CommandSender, String, List<String>> tabCompleter = (sender, line) -> List.of();
+
+    /** A player and his client, which knows the last command tree the server has sent. */
     public final class CraftPlayer extends PlayerMock {
 
         private RootCommandNode<CommandListenerWrapper> tree;
+        private String question;
+        private CompletableFuture<Suggestions> answer;
 
         private CraftPlayer(String name) {
             super(CraftServer.this, name, UUID.randomUUID());
@@ -47,11 +57,44 @@ public final class CraftServer extends ServerMock {
 
         @Override
         public void updateCommands() {
-            tree = console.getCommandDispatcher().treeFor(this);
+            tree = console.getCommandDispatcher().treeFor(this, (context, builder) -> askServer(context.getInput()));
+        }
+
+        /** A client waits for one answer at a time. It cancels the question before, and never shows the completions of both. */
+        private CompletableFuture<Suggestions> askServer(String line) {
+            if (answer != null) {
+                answer.cancel(false);
+            }
+            question = line;
+            answer = new CompletableFuture<>();
+            return answer;
         }
 
         public RootCommandNode<CommandListenerWrapper> tree() {
             return tree;
+        }
+
+        /** The completions the client shows at the end of {@code line}. */
+        public List<String> completionsOf(String line) {
+            answer = null;
+            var client = new com.mojang.brigadier.CommandDispatcher<>(tree);
+            var source = new CommandListenerWrapper(this);
+            CompletableFuture<Suggestions> shown = client.getCompletionSuggestions(client.parse(line, source));
+            if (answer != null) {
+                answer.complete(console.getCommandDispatcher().complete(source, question).join());
+            }
+            return shown.isDone() ? shown.join().getList().stream().map(Suggestion::getText).sorted().toList() : List.of();
+        }
+
+        /** Whether the client shows {@code line} without an error. */
+        public boolean accepts(String line) {
+            var client = new com.mojang.brigadier.CommandDispatcher<>(tree);
+            return !client.parse(line, new CommandListenerWrapper(this)).getReader().canRead();
+        }
+
+        /** Clicks a sign that runs {@code line}. */
+        public int clickSign(String line) throws CommandSyntaxException {
+            return console.getCommandDispatcher().run(new CommandListenerWrapper(this), line);
         }
     }
 
@@ -73,6 +116,14 @@ public final class CraftServer extends ServerMock {
 
     public CommandMap spigotCommandMap() {
         return spigotCommandMap;
+    }
+
+    public BiFunction<CommandSender, String, List<String>> tabCompleter() {
+        return tabCompleter;
+    }
+
+    public void setTabCompleter(BiFunction<CommandSender, String, List<String>> tabCompleter) {
+        this.tabCompleter = tabCompleter;
     }
 
     public CraftPlayer join(String name) {
