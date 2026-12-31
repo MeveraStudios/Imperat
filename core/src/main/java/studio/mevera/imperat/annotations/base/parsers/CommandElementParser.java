@@ -51,10 +51,13 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public class CommandElementParser<S extends CommandSource> extends CommandClassParser<S, Set<Command<S>>> {
 
@@ -73,10 +76,10 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
     @Override
     public Set<Command<S>> visitCommandClass(@NotNull ClassElement clazz) {
         pathwaySyntaxParser.beginClass();
-        Set<Command<S>> commands = new LinkedHashSet<>();
-        addRoot(commands, parseSpecificClass(null, clazz));
-        parseEmbeddedRoots(clazz, commands, new HashSet<>());
-        pathwaySyntaxParser.getParsedPathwayCommands().forEach(root -> addRoot(commands, root));
+        Map<Command<S>, ParseElement<?>> roots = new LinkedHashMap<>();
+        addRoot(roots, parseSpecificClass(null, clazz), clazz);
+        parseEmbeddedRoots(clazz, roots, new HashSet<>());
+        Set<Command<S>> commands = new LinkedHashSet<>(roots.keySet());
         commands.forEach(this::inheritShortcutPermissions);
         return commands;
     }
@@ -86,11 +89,30 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
         pathwaySyntaxParser.discardClass();
     }
 
-    /** Commands are equal when their names are, so the set alone would silently lose a second root of one name. */
-    private void addRoot(Set<Command<S>> roots, @Nullable Command<S> root) {
-        if (root != null && !roots.add(root) && roots.stream().noneMatch(known -> known == root)) {
-            throw new DuplicateCommandException(root.getName(), root.getName(), root.getName());
+    /**
+     * Commands are equal when their names are, so a second root of one name would get lost without a word.
+     *
+     * @param roots the roots found so far, each with the class or method that declared it first
+     */
+    private void addRoot(Map<Command<S>, ParseElement<?>> roots, @Nullable Command<S> root, ParseElement<?> declaredBy) {
+        if (root == null) {
+            return;
         }
+        ParseElement<?> first = roots.putIfAbsent(root, declaredBy);
+        if (first == null || roots.keySet().stream().anyMatch(known -> known == root)) {
+            return;
+        }
+
+        String name = root.getName();
+        Command<S> owner = imperat.getCommand(name);
+        if (owner != null) {
+            // An earlier class has the name, so not even one of them could be registered.
+            throw new DuplicateCommandException(name, name, owner.getName());
+        }
+        String declaration = first instanceof MethodElement method
+                                     ? "method '" + method.getName() + "' of class '" + method.getParent().getName() + "'"
+                                     : "class '" + first.getName() + "'";
+        throw new IllegalStateException("The root command '" + name + "' is already declared by " + declaration + ".");
     }
 
     /**
@@ -238,7 +260,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             ClassElement clazz,
             MethodElement method
     ) {
-        verifySelectable(method);
+        verifyMethod(method);
 
         //either its @Execute, or its @Subcommand method or BOTH (which is weird but why not)
         if (method.isAnnotationPresent(ExceptionHandler.class)) {
@@ -268,6 +290,11 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                                                         + "'. The first parameter of an exception handler method must be of the same type as "
                                                         + "the error type specified in the annotation.");
             }
+            if (method.size() != 2 || !acceptsContext(method.getParameterAt(1))) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @ExceptionHandler but does not have exactly two parameters,"
+                                                        + " the error and a CommandContext.");
+            }
 
             Class<E> errorType = (Class<E>) ann.value();
             CommandExceptionHandler<E, S> handler = ErrorHandlerParsingVisitor.loadErrorHandler(clazz, method);
@@ -296,6 +323,11 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                         "Method '" + method.getName() + "' is annotated with @Processor but its first parameter is of type '"
                                 + firstParam.getElement().getType().getTypeName()
                                 + "'. Processor methods must have a first parameter of type CommandContext or ExecutionContext.");
+            }
+            if (method.size() != 1) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @Processor but has more than one parameter. Processor methods"
+                                                        + " only get the CommandContext or ExecutionContext.");
             }
             Processor processorAnn = method.getAnnotation(Processor.class);
             assert processorAnn != null;
@@ -347,8 +379,57 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
     }
 
     /** Fails for a method that is annotated as a part of a command but cannot be one, instead of skipping it. */
-    private void verifySelectable(MethodElement method) {
+    private void verifyMethod(MethodElement method) {
         methodSelector.canBeSelected(imperat, parser, method, true);
+        if (method.isAnnotationPresent(Execute.class) || method.isAnnotationPresent(SubCommand.class)
+                    || method.isAnnotationPresent(RootCommand.class)) {
+            verifySource(method, this::isSenderParameter);
+        } else if (method.isAnnotationPresent(PathwayCommand.class)) {
+            verifySource(method, first -> isSenderParameter(first) || mayBeProvidedBySource(method, first));
+        }
+    }
+
+    private void verifySource(MethodElement method, Predicate<ParameterElement> isSource) {
+        ParameterElement firstParam = method.getParameterAt(0);
+        if (firstParam == null) {
+            throw new IllegalStateException(
+                    "Method '" + method.getElement().getName() + "', its first parameter is not a valid source type. The first parameter of a "
+                            + "pathway-method must be a valid source type."
+            );
+        } else if (!isSource.test(firstParam)) {
+            throw new InvalidSourceException(method, firstParam.getElement().getParameterizedType());
+        }
+    }
+
+    /**
+     * The first parameter of a {@link PathwayCommand} method may also be a type that only some senders have, such as
+     * an OfflinePlayer on Bukkit. {@link ExecutionContext#provideSource(Type)} finds that out when the command runs,
+     * so only what can never be the sender is told apart here: other types, and the arguments of the syntax.
+     */
+    private boolean mayBeProvidedBySource(MethodElement method, ParameterElement param) {
+        PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
+        assert ann != null;
+        if (!(param.getType() instanceof Class<?> type) || PathwaySyntaxParser.namesArgument(ann.value(), param.getName())) {
+            return false;
+        }
+        try {
+            Class<S> sourceClass = config.sourceClass();
+            return isCastable(sourceClass, type) || isCastable(sourceClass.getMethod("origin").getReturnType(), type);
+        } catch (NoSuchMethodException ex) {
+            throw new IllegalStateException("Every CommandSource has an origin", ex);
+        }
+    }
+
+    /** Whether an object of one type can be of the other type too, by the compiler's rules for a cast. */
+    private static boolean isCastable(Class<?> from, Class<?> to) {
+        return from.isAssignableFrom(to) || to.isAssignableFrom(from)
+                       || from.isInterface() && !Modifier.isFinal(to.getModifiers())
+                       || to.isInterface() && !Modifier.isFinal(from.getModifiers());
+    }
+
+    private static boolean acceptsContext(ParameterElement parameter) {
+        Class<?> type = parameter.getElement().getType();
+        return type.isAssignableFrom(CommandContext.class) || CommandContext.class.isAssignableFrom(type);
     }
 
     private void rejectUnusedExternalClasses(ClassElement clazz, List<ClassElement> subCommandClasses) {
@@ -530,16 +611,6 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
     }
 
     protected CommandPathway.Builder<S> parsePathwayMethod(Command<S> owningCommand, MethodElement method) {
-        ParameterElement firstParam = method.getParameterAt(0);
-        if (firstParam == null) {
-            throw new IllegalStateException(
-                    "Method '" + method.getElement().getName() + "', its first parameter is not a valid source type. The first parameter of a "
-                            + "pathway-method must be a valid source type."
-            );
-        } else if (!isSenderParameter(firstParam)) {
-            throw new InvalidSourceException(method, firstParam.getElement().getParameterizedType());
-        }
-
         List<Argument<S>> personalParams = new ArrayList<>();
         List<ParameterElement> parameters = method.getParameters();
         for (int i = 0; i < parameters.size(); i++) {
@@ -653,25 +724,35 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
      * @param parsed the classes and methods parsed so far, as an external class is read once for each
      *               class that lists it
      */
-    private void parseEmbeddedRoots(ClassElement root, Set<Command<S>> commands, Set<AnnotatedElement> parsed) {
+    private void parseEmbeddedRoots(ClassElement root, Map<Command<S>, ParseElement<?>> roots, Set<AnnotatedElement> parsed) {
         for (ParseElement<?> child : root.getChildren()) {
             parsePart(child, () -> {
                 if (child instanceof ClassElement classChild) {
                     if (classChild.getElement().isAnnotationPresent(RootCommand.class) && parsed.add(classChild.getElement())) {
-                        addRoot(commands, parseSpecificClass(null, classChild));
+                        addRoot(roots, parseSpecificClass(null, classChild), classChild);
                     }
-                    parseEmbeddedRoots(classChild, commands, parsed);
+                    parseEmbeddedRoots(classChild, roots, parsed);
                 } else if (child instanceof MethodElement methodChild) {
 
                     if ((methodChild.isAnnotationPresent(RootCommand.class) || methodChild.isAnnotationPresent(PathwayCommand.class))
                                 && parsed.add(methodChild.getElement())) {
-                        verifySelectable(methodChild);
-                        addRoot(commands, parseCommandMethod(null, methodChild));
+                        verifyMethod(methodChild);
+                        addRoot(roots, parseCommandMethod(null, methodChild), methodChild);
+                        addPathwayRoots(roots, methodChild);
                     }
 
                 }
                 return null;
             });
+        }
+    }
+
+    private void addPathwayRoots(Map<Command<S>, ParseElement<?>> roots, MethodElement method) {
+        PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
+        if (ann != null) {
+            for (String syntax : ann.value()) {
+                addRoot(roots, pathwaySyntaxParser.loadedRoot(syntax), method);
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package studio.mevera.imperat.tests.commands
 
 import studio.mevera.imperat.annotations.types.Execute
 import studio.mevera.imperat.annotations.types.Named
+import studio.mevera.imperat.annotations.types.PathwayCommand
 import studio.mevera.imperat.annotations.types.Processor
 import studio.mevera.imperat.annotations.types.RootCommand
 import studio.mevera.imperat.annotations.types.SubCommand
@@ -21,6 +22,22 @@ class KotlinUnknownTypeCommand {
 class KotlinMissingSourceCommand {
 
     @Execute
+    fun run(input: String) {
+        println(input)
+    }
+}
+
+class KotlinPathwayMissingSource {
+
+    @PathwayCommand("kpathway run")
+    fun run() {
+    }
+}
+
+@RootCommand("kpathway")
+class KotlinPathwayWrongSource {
+
+    @PathwayCommand("kpathway run <input>")
     fun run(input: String) {
         println(input)
     }

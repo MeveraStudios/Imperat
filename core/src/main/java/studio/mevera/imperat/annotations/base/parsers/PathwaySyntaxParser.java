@@ -12,6 +12,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -161,6 +162,19 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     /** The first token of the syntax: the root's name followed by its aliases. */
     static List<String> rootNames(String pathwaySyntax) {
         return List.of(tokenize(pathwaySyntax)[0].split(LITERAL_SPLIT));
+    }
+
+    /** Whether one of the syntaxes has an argument or a flag of that name. */
+    static boolean namesArgument(String[] syntaxes, String parameterName) {
+        return Arrays.stream(syntaxes)
+                       .flatMap(syntax -> Arrays.stream(tokenize(syntax)))
+                       .anyMatch(token -> !isLiteral(token) && extractArgName(token).equals(parameterName));
+    }
+
+    /** The root the class being parsed has added the pathway of this syntax to. */
+    @Nullable Command<S> loadedRoot(String pathwaySyntax) {
+        String name = rootNames(pathwaySyntax).getFirst();
+        return loadedRoots.contains(name) ? mappedCommands.get(name) : null;
     }
 
     public Set<Command<S>> getParsedPathwayCommands() {

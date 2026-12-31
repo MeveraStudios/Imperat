@@ -59,7 +59,8 @@ public non-sealed class ClassElement extends ParseElement<Class<?>> {
 
             if (Modifier.isFinal(field.getModifiers())) {
                 throw new IllegalArgumentException(
-                        "Field '" + field.getName() + "' cannot be declared final while being annotated with `@Dependency`");
+                        "Field '" + field.getName() + "' of class '" + getName()
+                                + "' cannot be declared final while being annotated with `@Dependency`");
             }
 
             field.setAccessible(true);
@@ -166,7 +167,7 @@ public non-sealed class ClassElement extends ParseElement<Class<?>> {
      * @param visitor the visitor
      * @return what the visitor made of this class
      * @throws InvalidCommandClassException if the visitor cannot parse a part of this class
-     * @throws DuplicateCommandException if this class declares two different root commands of one name
+     * @throws DuplicateCommandException if this class declares a root command again that belongs to an earlier class
      */
     public <S extends CommandSource, R> R accept(CommandClassParser<S, R> visitor) {
         try {

@@ -46,6 +46,8 @@ public sealed interface CommandRegistrar<S extends CommandSource> permits Impera
      * @throws InvalidCommandClassException if a part of the class cannot be turned into a command. The
      *         message names the class, the method, the parameter and the reason. Before 4.5.0 this was
      *         only logged, and the command was missing.
+     * @throws IllegalArgumentException if a command name contains a space, or a {@code @Dependency} field
+     *         is final
      * @throws UnknownDependencyException if an instance of the class, of a nested or external class, or
      *         of a dependency cannot be created
      * @throws DuplicateCommandException if another command already owns one of its names

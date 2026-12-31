@@ -204,6 +204,18 @@ class BrokenCommandCleanupTest {
     }
 
     @Test
+    void aSecondRootOfOneClassTakesBackItsOtherChanges() {
+        String before = describe(alpha());
+
+        assertThatThrownBy(() -> platform.registerCommand(new SecondRootOfOneName()))
+                .isInstanceOf(InvalidCommandClassException.class);
+
+        assertThat(describe(alpha())).isEqualTo(before);
+        assertThat(platform.getCommand("delta")).isNull();
+        assertThat(platform.published).containsOnlyKeys("alpha", "aone");
+    }
+
+    @Test
     void aSharedRootIsPublishedAsItWasWhenThePlatformRejectsAnExtension() {
         var publishedBefore = Map.copyOf(platform.published);
         platform.rejected = "abroken";
@@ -380,6 +392,24 @@ class BrokenCommandCleanupTest {
         @ParseOrder(2)
         @PathwayCommand("home d <value>")
         public void d(TestCommandSource source, String value) {
+        }
+    }
+
+    public static class SecondRootOfOneName {
+
+        @ParseOrder(1)
+        @PathwayCommand("alpha two <value>")
+        public void two(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(2)
+        @RootCommand("delta")
+        public void delta(TestCommandSource source) {
+        }
+
+        @ParseOrder(3)
+        @PathwayCommand("delta set <value>")
+        public void set(TestCommandSource source, String value) {
         }
     }
 

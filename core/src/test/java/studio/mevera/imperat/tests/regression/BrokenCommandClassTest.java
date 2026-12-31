@@ -18,12 +18,14 @@ import studio.mevera.imperat.annotations.types.ExceptionHandler;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.ExternalSubCommand;
 import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.ParseOrder;
 import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
+import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
@@ -34,10 +36,13 @@ import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperat;
 import studio.mevera.imperat.tests.TestImperatConfig;
 import studio.mevera.imperat.tests.commands.KotlinMissingSourceCommand;
+import studio.mevera.imperat.tests.commands.KotlinPathwayMissingSource;
+import studio.mevera.imperat.tests.commands.KotlinPathwayWrongSource;
 import studio.mevera.imperat.tests.commands.KotlinProcessorCommand;
 import studio.mevera.imperat.tests.commands.KotlinUnknownTypeCommand;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.util.stream.Stream;
 
@@ -83,14 +88,36 @@ class BrokenCommandClassTest {
                 Arguments.of(UnknownAttachment.class, UnknownAttachment.Give.class, "", "'<item>'"),
                 Arguments.of(MissingSource.class, MissingSource.class, "'run()'", "source"),
                 Arguments.of(WrongSource.class, WrongSource.class, "'run(Thread)'", "java.lang.Thread"),
+                Arguments.of(PathwayMissingSource.class, PathwayMissingSource.class, "'run()'", "source"),
+                Arguments.of(PathwayWrongSource.class, PathwayWrongSource.class, "'run(String)'", "java.lang.String"),
+                Arguments.of(PathwayUnrelatedSource.class, PathwayUnrelatedSource.class, "'run(String)'", "java.lang.String"),
+                Arguments.of(RootPathwayMissingSource.class, RootPathwayMissingSource.class, "'run()'", "source"),
+                Arguments.of(RootPathwayWrongSource.class, RootPathwayWrongSource.class, "'run(String)'", "java.lang.String"),
+                Arguments.of(NestedPathwayWrongSource.class, NestedPathwayWrongSource.Give.class, "'run(String)'", "java.lang.String"),
                 Arguments.of(HiddenMethod.class, HiddenMethod.class, "'run(TestCommandSource)'", "must be public"),
                 Arguments.of(HiddenRootMethod.class, HiddenRootMethod.class, "'run(TestCommandSource)'", "must be public"),
                 Arguments.of(WrongProcessor.class, WrongProcessor.class, "'before(String)'", "@Processor"),
+                Arguments.of(ProcessorWithArgument.class, ProcessorWithArgument.class, "'before(CommandContext, String)'", "@Processor"),
                 Arguments.of(WrongExceptionHandler.class, WrongExceptionHandler.class,
                         "'handle(IllegalStateException, CommandContext)'", "@ExceptionHandler"),
+                Arguments.of(ExceptionHandlerWithoutContext.class, ExceptionHandlerWithoutContext.class,
+                        "'handle(IllegalStateException)'", "@ExceptionHandler"),
+                Arguments.of(ExceptionHandlerWithWrongContext.class, ExceptionHandlerWithWrongContext.class,
+                        "'handle(IllegalStateException, String)'", "@ExceptionHandler"),
                 Arguments.of(WrongDefaultProvider.class, WrongDefaultProvider.class,
                         "'run(TestCommandSource, String)'", NoEmptyConstructor.class.getName()),
-                Arguments.of(PlainExternalClass.class, PlainExternalClass.class, "", PlainHelper.class.getName())
+                Arguments.of(PlainExternalClass.class, PlainExternalClass.class, "", PlainHelper.class.getName()),
+                Arguments.of(SameRootTwice.class, SameRootTwice.class, "'two(TestCommandSource, String)'",
+                        "'twice' is already declared by method 'one' of class '" + SameRootTwice.class.getName() + "'"),
+                Arguments.of(SameRootInNestedClass.class, SameRootInNestedClass.Nested.class, "",
+                        "'twice' is already declared by class '" + SameRootInNestedClass.class.getName() + "'"),
+                Arguments.of(RootThenPathway.class, RootThenPathway.class, "'set(TestCommandSource, String)'",
+                        "'twice' is already declared by method 'root'"),
+                Arguments.of(PathwayThenRoot.class, PathwayThenRoot.class, "'root(TestCommandSource)'",
+                        "'twice' is already declared by method 'set'"),
+                Arguments.of(PathwayOfNestedPlainClass.class, PathwayOfNestedPlainClass.Nested.class,
+                        "'set(TestCommandSource, String)'",
+                        "'twice' is already declared by class '" + PathwayOfNestedPlainClass.class.getName() + "'")
         );
     }
 
@@ -123,11 +150,14 @@ class BrokenCommandClassTest {
     }
 
     @Test
-    void aSecondRootWithTheSameNameIsADuplicate() {
+    void aNameTakenByAnEarlierClassIsADuplicateEvenIfDeclaredTwice() {
+        imperat.registerCommand(new Twice());
+        var owner = imperat.getCommand("twice");
+
         assertThatThrownBy(() -> imperat.registerCommand(new SameRootTwice()))
                 .isInstanceOf(DuplicateCommandException.class);
 
-        assertThat(imperat.getRegisteredCommands()).isEmpty();
+        assertThat(imperat.getCommand("twice")).isSameAs(owner);
     }
 
     @Test
@@ -149,6 +179,14 @@ class BrokenCommandClassTest {
                 .hasCauseInstanceOf(UnknownDependencyException.class);
 
         assertThat(imperat.getRegisteredCommands()).isEmpty();
+    }
+
+    @Test
+    void aFinalDependencyNamesTheClassAndTheField() {
+        assertThatThrownBy(() -> imperat.registerCommand(new FinalDependency()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(FinalDependency.class.getName())
+                .hasMessageContaining("'runnable'");
     }
 
     @Test
@@ -178,6 +216,55 @@ class BrokenCommandClassTest {
         var source = new TestCommandSource(System.out);
         assertThat(imperat.execute(source, "mixed one x").hasFailed()).isFalse();
         assertThat(imperat.execute(source, "mixed two x").hasFailed()).isFalse();
+    }
+
+    @Test
+    void acceptsPathwaysWithEveryKindOfSource() {
+        TestImperat imperat = TestImperatConfig.builder()
+                                      .sourceProvider(StringBuilder.class, source -> new StringBuilder("provided"))
+                                      .build();
+        imperat.registerCommand(new PathwaySources());
+
+        var source = new TestCommandSource(System.out);
+        for (String line : new String[]{"sources own x", "sources general x", "sources context x", "sources provided x"}) {
+            assertThat(imperat.execute(source, line).hasFailed()).as(line).isFalse();
+        }
+    }
+
+    /** The test source wraps a PrintStream, which is only looked at when the command runs. */
+    @Test
+    void acceptsPathwaysThatTakeWhatTheSourceWraps() {
+        imperat.config().registerArgType(Appendable.class, new AppendableArgument());
+        imperat.registerCommands(new WrappedSource(), new WrappedSourceInRoot());
+
+        var out = new ByteArrayOutputStream();
+        var source = new TestCommandSource(new PrintStream(out, true));
+        assertThat(imperat.execute(source, "wrapped run x").hasFailed()).isFalse();
+        assertThat(imperat.execute(source, "wrapped-root run y").hasFailed()).isFalse();
+        assertThat(out.toString()).contains("plain x", "root y");
+    }
+
+    @Test
+    void failsForAPathwayWhoseFirstParameterIsAnArgument() {
+        imperat.config().registerArgType(Appendable.class, new AppendableArgument());
+
+        assertThatThrownBy(() -> imperat.registerCommand(new ArgumentInsteadOfSource()))
+                .isInstanceOf(InvalidCommandClassException.class)
+                .hasMessageContaining("'run(Appendable)'")
+                .hasMessageContaining("java.lang.Appendable");
+    }
+
+    @Test
+    void failsForKotlinPathwaysWithoutASource() {
+        assertThatThrownBy(() -> kotlin().registerCommand(KotlinPathwayMissingSource.class))
+                .isInstanceOf(InvalidCommandClassException.class)
+                .hasMessageContaining(KotlinPathwayMissingSource.class.getName())
+                .hasMessageContaining("'run()'");
+
+        assertThatThrownBy(() -> kotlin().registerCommand(KotlinPathwayWrongSource.class))
+                .isInstanceOf(InvalidCommandClassException.class)
+                .hasMessageContaining(KotlinPathwayWrongSource.class.getName())
+                .hasMessageContaining("'run(String)'");
     }
 
     @Test
@@ -283,6 +370,55 @@ class BrokenCommandClassTest {
         }
     }
 
+    public static class PathwayMissingSource {
+
+        @PathwayCommand("pathway run")
+        public void run() {
+        }
+    }
+
+    public static class PathwayWrongSource {
+
+        @PathwayCommand("pathway run <value>")
+        public void run(String value) {
+        }
+    }
+
+    public static class PathwayUnrelatedSource {
+
+        @PathwayCommand("pathway run")
+        public void run(String notInTheSyntax) {
+        }
+    }
+
+    @RootCommand("pathway")
+    public static class RootPathwayMissingSource {
+
+        @PathwayCommand("pathway run")
+        public void run() {
+        }
+    }
+
+    @RootCommand("pathway")
+    public static class RootPathwayWrongSource {
+
+        @PathwayCommand("pathway run <value>")
+        public void run(String value) {
+        }
+    }
+
+    @RootCommand("pathway")
+    public static class NestedPathwayWrongSource {
+
+        @SubCommand("give")
+        public static class Give {
+
+            @PathwayCommand("other run <value>")
+            public void run(String value) {
+            }
+        }
+    }
+
     @RootCommand("hidden")
     public static class HiddenMethod {
 
@@ -307,6 +443,30 @@ class BrokenCommandClassTest {
 
         @Execute
         public void run(TestCommandSource source) {
+        }
+    }
+
+    @RootCommand("processor-argument")
+    public static class ProcessorWithArgument {
+
+        @Processor
+        public void before(CommandContext<TestCommandSource> context, String input) {
+        }
+    }
+
+    @RootCommand("handler-without-context")
+    public static class ExceptionHandlerWithoutContext {
+
+        @ExceptionHandler(IllegalStateException.class)
+        public void handle(IllegalStateException ex) {
+        }
+    }
+
+    @RootCommand("handler-wrong-context")
+    public static class ExceptionHandlerWithWrongContext {
+
+        @ExceptionHandler(IllegalStateException.class)
+        public void handle(IllegalStateException ex, String context) {
         }
     }
 
@@ -344,13 +504,73 @@ class BrokenCommandClassTest {
 
     public static class SameRootTwice {
 
+        @ParseOrder(1)
         @RootCommand("twice")
         public void one(TestCommandSource source, int amount) {
         }
 
+        @ParseOrder(2)
         @RootCommand("twice")
         public void two(TestCommandSource source, String name) {
         }
+    }
+
+    @RootCommand("twice")
+    public static class SameRootInNestedClass {
+
+        @RootCommand("twice")
+        public static class Nested {
+        }
+    }
+
+    @RootCommand("main")
+    public static class RootThenPathway {
+
+        @ParseOrder(1)
+        @RootCommand("twice")
+        public void root(TestCommandSource source) {
+        }
+
+        @ParseOrder(2)
+        @PathwayCommand("unrelated get <value>")
+        public void unrelated(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(3)
+        @PathwayCommand("twice set <value>")
+        public void set(TestCommandSource source, String value) {
+        }
+    }
+
+    public static class PathwayThenRoot {
+
+        @ParseOrder(1)
+        @PathwayCommand("twice set <value>")
+        public void set(TestCommandSource source, String value) {
+        }
+
+        @ParseOrder(2)
+        @RootCommand("twice")
+        public void root(TestCommandSource source) {
+        }
+    }
+
+    @RootCommand("twice")
+    public static class PathwayOfNestedPlainClass {
+
+        public static class Nested {
+
+            @PathwayCommand("twice set <value>")
+            public void set(TestCommandSource source, String value) {
+            }
+        }
+    }
+
+    @RootCommand("final-dependency")
+    public static class FinalDependency {
+
+        @Dependency
+        private final Runnable runnable = null;
     }
 
     @RootCommand("dependent")
@@ -383,6 +603,62 @@ class BrokenCommandClassTest {
 
         @Execute
         public void run(TestCommandSource source) {
+        }
+    }
+
+    @RootCommand("twice")
+    public static class Twice {
+    }
+
+    public static class PathwaySources {
+
+        @PathwayCommand("sources own <value>")
+        public void own(TestCommandSource source, String value) {
+        }
+
+        @PathwayCommand("sources general <value>")
+        public void general(CommandSource source, String value) {
+        }
+
+        @SuppressWarnings("rawtypes")
+        @PathwayCommand("sources context <value>")
+        public void context(ExecutionContext context, String value) {
+        }
+
+        @PathwayCommand("sources provided <value>")
+        public void provided(StringBuilder source, String value) {
+        }
+    }
+
+    public static class WrappedSource {
+
+        @PathwayCommand("wrapped run <value>")
+        public void run(Appendable out, String value) throws IOException {
+            out.append("plain ").append(value);
+        }
+    }
+
+    @RootCommand("wrapped-root")
+    public static class WrappedSourceInRoot {
+
+        @PathwayCommand("wrapped-root run <value>")
+        public void run(Appendable out, String value) throws IOException {
+            out.append("root ").append(value);
+        }
+    }
+
+    public static class ArgumentInsteadOfSource {
+
+        @PathwayCommand("wrapped run <out>")
+        public void run(Appendable out) {
+        }
+    }
+
+    private static final class AppendableArgument extends SimpleArgumentType<TestCommandSource, Appendable> {
+
+        @Override
+        public Appendable parse(CommandContext<TestCommandSource> context, Argument<TestCommandSource> argument, String input) {
+            return new StringBuilder(input);
         }
     }
 
