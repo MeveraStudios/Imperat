@@ -39,16 +39,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Brigadier-tree builder backed by a {@link CommandTreeProjection}. The
@@ -83,7 +83,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * <p>Keys are {@link ProjectedNode} instances (identity — the projection
      * is built once per registration). Sharing is safe because the duplicate
      * subtrees were structurally identical: same requirement closures, same
-     * suggestion providers, same flag redirects.</p>
+     * suggestion providers.</p>
      */
     private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
@@ -101,8 +101,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * Parses {@code command} into a node named {@code label}, for platforms that register every label of a
-     * command on its own. Such a label needs a tree of its own instead of a renamed copy of the root: flags
-     * lead back to the root they belong to, and a platform may send that root later or not at all.
+     * command on its own. The node shares nothing with those of other labels, since a platform may send
+     * them later or not at all.
      *
      * @param command the command
      * @param label   the name, an alias or a namespaced form of either, exactly as the platform knows it
@@ -113,8 +113,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
         BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
-        appendFlagNodes(command, cache);
-        return rootNode;
+        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache)).weave(rootNode);
     }
 
     private <BS> LiteralCommandNode<BS> buildRoot(
@@ -432,9 +431,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * The optional argument at {@code optionalIndex} and the child nodes of {@code scope}.
-     * Flags are NOT part of them — they are added post-build via
-     * {@link #appendFlagNodes} so the flag-value node can redirect back to
-     * the already-built node it follows.
+     * Flags are NOT part of them — a {@link FlagNodeWeaver} adds them once all
+     * of these nodes are linked.
      */
     private <BS> List<CommandNode<BS>> createContinuations(
             Command<S> rootCommand,
@@ -855,122 +853,116 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds flag nodes at every anchor and at every optional-argument depth. This waits until all
+     * The flags of every anchor and of every optional-argument depth. Their nodes are added when all
      * other nodes are linked, so that no flag node is ever joined with another one, and the names
      * of the arguments and subcommands beside it are known.
      */
-    private <BS> void appendFlagNodes(Command<S> command, BuildCache<S, BS> cache) {
+    private <BS> Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> createFlagNodes(
+            Command<S> command,
+            BuildCache<S, BS> cache
+    ) {
+        // A backend may opt out: flags won't parse client-side then (render red), but completions
+        // still flow through sibling providers that delegate to the Imperat tree, and execution
+        // parses server-side.
+        boolean hasFlagNodes = flagTokenArgumentType(token -> true) != null;
+
+        Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> flagNodes = new IdentityHashMap<>();
         cache.linker.scopes().forEach((attachPoint, scopes) -> {
-            List<ProjectedFlag<S>> flags = scopes.stream()
-                                                   .filter(this::emitsFlagNodes)
-                                                   .flatMap(scope -> scope.flags().stream())
-                                                   .toList();
-            if (!flags.isEmpty()) {
-                appendFlagNodesAt(command, flags, attachPoint);
-            }
+            List<ProjectedNode<S>> flagScopes = scopes.stream()
+                                                        .filter(scope -> hasFlagNodes && emitsFlagNodes(scope))
+                                                        .toList();
+            flagNodes.put(attachPoint, new ProjectedFlagNodes<>(command, flagScopes));
         });
+        return flagNodes;
     }
 
     /**
-     * Each attach point gets two argument nodes:
-     * <ul>
-     *   <li>{@code <switch>} consumes a flag that is complete on its own (a switch, or the
-     *   inline {@code -name=value} form) and leads to whatever the attach point leads to.</li>
-     *   <li>{@code <flag>} consumes a flag that still needs a value, followed by a
-     *   {@code <flag_value>} child that redirects back to the attach point.</li>
-     * </ul>
-     * {@code <switch>} and {@code <flag>} are numbered if an argument or a subcommand of the attach
-     * point already has that name. {@code <flag_value>} has no siblings.
+     * Builds the nodes for the flags of one attach point.
      *
      * <p>Flags are argument nodes, NOT literals, so that every flag suggestion is
-     * server-driven and a used flag can be filtered out. Continuing from the attach point
-     * keeps the arguments that follow a flag in their declared order.</p>
-     */
-    private <BS> void appendFlagNodesAt(
-            Command<S> command,
-            List<ProjectedFlag<S>> flags,
-            CommandNode<BS> attachPoint
-    ) {
-        var completeFlagType = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
-        var openFlagType = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
-        if (completeFlagType == null || openFlagType == null) {
-            // Backend opted out — flags won't parse client-side (render red)
-            // but completions still flow through sibling providers that
-            // delegate to the Imperat tree, and execution parses server-side.
-            return;
-        }
-
-        java.util.function.Predicate<Object> anyFlagVisible = (obj) -> {
-            S source = wrapCommandSource(obj);
-            if (command.isIgnoringACPerms()) {
-                return true;
-            }
-            for (ProjectedFlag<S> flag : flags) {
-                if (isFlagVisible(command, flag, source)) {
-                    return true;
-                }
-            }
-            return false;
-        };
-
-        List<CommandNode<BS>> continuations = List.copyOf(attachPoint.getChildren());
-        Set<String> taken = NodeLinker.namesOf(continuations);
-
-        RequiredArgumentBuilder<BS, ?> valueBuilder =
-                RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
-        valueBuilder.requires(anyFlagVisible::test);
-        valueBuilder.suggests(createFlagValueDelegateProvider(command));
-        executor(command, valueBuilder);
-        valueBuilder.redirect(attachPoint);
-
-        RequiredArgumentBuilder<BS, ?> flagBuilder =
-                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag", taken::contains), openFlagType);
-        flagBuilder.requires(anyFlagVisible::test);
-        flagBuilder.suggests(createFlagSuggestionProvider(command));
-        executor(command, flagBuilder);
-        flagBuilder.then(valueBuilder.build());
-        CommandNode<BS> flagNode = flagBuilder.build();
-
-        Supplier<CommandNode<BS>> switchFactory = () -> {
-            RequiredArgumentBuilder<BS, ?> switchBuilder =
-                    RequiredArgumentBuilder.argument(NodeLinker.firstFree("switch", taken::contains), completeFlagType);
-            switchBuilder.requires(anyFlagVisible::test);
-            switchBuilder.suggests(createFlagSuggestionProvider(command));
-            executor(command, switchBuilder);
-            return switchBuilder.build();
-        };
-
-        int flagCount = (int) flags.stream().map(flag -> flag.name().toLowerCase(Locale.ROOT)).distinct().count();
-        attachPoint.addChild(buildSwitchChain(switchFactory, continuations, flagNode, flagCount));
-        attachPoint.addChild(flagNode);
-    }
-
-    /**
-     * Builds {@code length} nested {@code <switch>} nodes. Each one leads to the attach point's own
-     * continuations (shared, not copied), to the value flag and to the next {@code <switch>}.
+     * server-driven and a used flag can be filtered out.</p>
      *
-     * <p>A redirect back to the attach point would express the same grammar, but the client only
-     * sees plain strings and Brigadier takes a redirecting node as soon as it matches, so every
-     * word would read as a switch. A child cycle is not an option either: the client rejects it.
-     * The chain is as long as there are flags, since no flag can be typed twice.</p>
+     * <p>Every node gets an argument type of its own. Servers look nodes up by equality, which
+     * ignores redirects, so two flags whose values lead to different nodes would become one.</p>
      */
-    private <BS> CommandNode<BS> buildSwitchChain(
-            Supplier<CommandNode<BS>> switchFactory,
-            List<CommandNode<BS>> continuations,
-            CommandNode<BS> flagNode,
-            int length
-    ) {
-        CommandNode<BS> next = null;
-        for (int i = 0; i < length; i++) {
-            CommandNode<BS> current = switchFactory.get();
-            continuations.forEach(current::addChild);
-            current.addChild(flagNode);
-            if (next != null) {
-                current.addChild(next);
-            }
-            next = current;
+    private final class ProjectedFlagNodes<BS> implements FlagNodeWeaver.FlagNodes<BS> {
+
+        private final Command<S> command;
+        private final List<ProjectedFlag<S>> flags;
+        private final Set<String> names;
+        private final int mostFlags;
+
+        private ProjectedFlagNodes(Command<S> command, List<ProjectedNode<S>> scopes) {
+            this.command = command;
+            this.flags = scopes.stream().flatMap(scope -> scope.flags().stream()).toList();
+            this.names = flags.stream().map(this::nameOf).collect(Collectors.toUnmodifiableSet());
+            this.mostFlags = names.size() + scopes.stream()
+                                                          .flatMap(scope -> scope.children().stream())
+                                                          .mapToInt(this::countOwnValueFlags)
+                                                          .max().orElse(0);
         }
-        return Objects.requireNonNull(next);
+
+        private String nameOf(ProjectedFlag<S> flag) {
+            return flag.name().toLowerCase(Locale.ROOT);
+        }
+
+        /** The parser takes the flags of a subcommand before its name too. Those with a value fit {@code <flag>}. */
+        private int countOwnValueFlags(ProjectedNode<S> next) {
+            return (int) next.flags().stream().filter(flag -> !flag.isSwitch() && !names.contains(nameOf(flag))).count();
+        }
+
+        @Override
+        public Set<String> names() {
+            return names;
+        }
+
+        @Override
+        public int mostFlags() {
+            return mostFlags;
+        }
+
+        @Override
+        public CommandNode<BS> createSwitch(String name) {
+            var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
+            return builder(name, type, createFlagSuggestionProvider(command)).build();
+        }
+
+        @Override
+        public CommandNode<BS> createFlag(String name, CommandNode<BS> afterValue) {
+            var type = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
+            flag.then(valueBuilder(flagValueArgumentType()).redirect(afterValue));
+            return flag.build();
+        }
+
+        @Override
+        public CommandNode<BS> createSurplusFlag(String name) {
+            var type = flagTokenArgumentType(token -> true);
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
+            flag.then(valueBuilder(StringArgumentType.greedyString()));
+            return flag.build();
+        }
+
+        private RequiredArgumentBuilder<BS, ?> valueBuilder(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+            return builder("flag_value", type, createFlagValueDelegateProvider(command));
+        }
+
+        private RequiredArgumentBuilder<BS, ?> builder(
+                String name,
+                com.mojang.brigadier.arguments.ArgumentType<?> type,
+                SuggestionProvider<BS> suggestions
+        ) {
+            RequiredArgumentBuilder<BS, ?> builder = RequiredArgumentBuilder.argument(name, type);
+            builder.requires(this::isAnyFlagVisible);
+            builder.suggests(suggestions);
+            executor(command, builder);
+            return builder;
+        }
+
+        private boolean isAnyFlagVisible(Object rawSource) {
+            S source = wrapCommandSource(rawSource);
+            return command.isIgnoringACPerms() || flags.stream().anyMatch(flag -> isFlagVisible(command, flag, source));
+        }
     }
 
     /** Which of {@code flags} {@code token} stands for, resolved the way the core parser does. */
@@ -1289,10 +1281,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Argument type for the shared {@code <flag_value>} node that follows
-     * the {@code <flag>} node. Generic across all of a scope's flags (the
-     * node is built once per scope), so the default is a
-     * {@link PermissiveStringArgumentType} — any single token. Value
+     * Argument type for the {@code <flag_value>} node that follows
+     * the {@code <flag>} node. Generic across all of a scope's flags, so the default is a
+     * {@link PermissiveStringArgumentType} — any single token. Must be a new
+     * instance on every call: servers tell such nodes apart by their types. Value
      * completions come from the Imperat tree suggester, which resolves the
      * actual flag from the input. Backends needing wrapped types (modern
      * Paper) should override accordingly.

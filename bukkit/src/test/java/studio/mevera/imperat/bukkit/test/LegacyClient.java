@@ -14,6 +14,7 @@ import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,11 +28,21 @@ final class LegacyClient {
 
     private final CommandNode<PlayerMock> serverRoot;
     private final PlayerMock player;
+    private final boolean sortedByName;
     private final RootCommandNode<PlayerMock> root = new RootCommandNode<>();
 
     LegacyClient(CommandNode<PlayerMock> serverRoot, PlayerMock player) {
+        this(serverRoot, player, false);
+    }
+
+    /**
+     * @param sortedByName whether the server and the client have Brigadier 1.0.17, like Minecraft up to 1.16.5. That one
+     *                     sorts the children of a node by name, while later versions keep the order they were added in.
+     */
+    LegacyClient(CommandNode<PlayerMock> serverRoot, PlayerMock player, boolean sortedByName) {
         this.serverRoot = serverRoot;
         this.player = player;
+        this.sortedByName = sortedByName;
         var received = new IdentityHashMap<CommandNode<PlayerMock>, CommandNode<PlayerMock>>();
         received.put(serverRoot, root);
         receive(serverRoot, root, received);
@@ -43,7 +54,11 @@ final class LegacyClient {
             CommandNode<PlayerMock> result,
             Map<CommandNode<PlayerMock>, CommandNode<PlayerMock>> received
     ) {
-        for (CommandNode<PlayerMock> child : sent.getChildren()) {
+        List<CommandNode<PlayerMock>> children = new ArrayList<>(sent.getChildren());
+        if (sortedByName) {
+            children.sort(null);
+        }
+        for (CommandNode<PlayerMock> child : children) {
             if (!child.canUse(player)) {
                 continue;
             }
