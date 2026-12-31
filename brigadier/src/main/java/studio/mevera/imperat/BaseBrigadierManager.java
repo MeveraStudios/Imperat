@@ -73,13 +73,17 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      */
     private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
-        final NodeLinker<S, BS> linker = new NodeLinker<>();
+        final NodeLinker<S, BS> linker;
+
+        BuildCache(NodeLinker<S, BS> linker) {
+            this.linker = linker;
+        }
     }
 
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
-        BuildCache<S, BS> cache = new BuildCache<>();
+        BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, projection.root(), cache);
         appendFlagNodes(command, cache);
         return rootNode;
@@ -311,8 +315,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             List<CommandNode<BS>> children = new ArrayList<>(closesValue ? continuations : List.of());
             if (built != null) {
                 // The next token is no overload of a continuation, even if a @Format gives them the same name.
-                String name = NodeLinker.firstFree(built.getName(), NodeLinker.namesOf(children));
-                children.add(name.equals(built.getName()) ? built : linker.renamed(built, name));
+                Set<String> taken = NodeLinker.namesOf(children);
+                children.add(linker.renamed(built, NodeLinker.firstFree(built.getName(), taken::contains)));
             }
             ArgumentBuilder<BS, ?> builder = depth == 1 ? head : fillers.get(depth - 2);
             linker.link(builder, children);
@@ -685,7 +689,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      *   <li>{@code <flag>} consumes a flag that still needs a value, followed by a
      *   {@code <flag_value>} child that redirects back to the attach point.</li>
      * </ul>
-     * A name that an argument or a subcommand of the attach point already has is numbered.
+     * {@code <switch>} and {@code <flag>} are numbered if an argument or a subcommand of the attach
+     * point already has that name. {@code <flag_value>} has no siblings.
      *
      * <p>Flags are argument nodes, NOT literals, so that every flag suggestion is
      * server-driven and a used flag can be filtered out. Continuing from the attach point
@@ -722,14 +727,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         Set<String> taken = NodeLinker.namesOf(continuations);
 
         RequiredArgumentBuilder<BS, ?> valueBuilder =
-                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag_value", taken), flagValueArgumentType());
+                RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
         valueBuilder.requires(anyFlagVisible::test);
         valueBuilder.suggests(createFlagValueDelegateProvider(command));
         executor(valueBuilder);
         valueBuilder.redirect(attachPoint);
 
         RequiredArgumentBuilder<BS, ?> flagBuilder =
-                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag", taken), openFlagType);
+                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag", taken::contains), openFlagType);
         flagBuilder.requires(anyFlagVisible::test);
         flagBuilder.suggests(createFlagSuggestionProvider(command));
         executor(flagBuilder);
@@ -738,7 +743,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         Supplier<CommandNode<BS>> switchFactory = () -> {
             RequiredArgumentBuilder<BS, ?> switchBuilder =
-                    RequiredArgumentBuilder.argument(NodeLinker.firstFree("switch", taken), completeFlagType);
+                    RequiredArgumentBuilder.argument(NodeLinker.firstFree("switch", taken::contains), completeFlagType);
             switchBuilder.requires(anyFlagVisible::test);
             switchBuilder.suggests(createFlagSuggestionProvider(command));
             executor(switchBuilder);

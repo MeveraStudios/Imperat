@@ -104,6 +104,8 @@ class BukkitBrigadierFlagNodeNamesTest {
         assertTrue(tree.accepts(player, line), line);
         // A client cannot read '=' in an unquoted string, whatever the nodes are called.
         assertTrue(tree.asClient().accepts(player, line.replace('=', '_')), line);
+
+        assertTrue(BrigadierHarness.withNativeTypes(imperat, labelOf(line)).accepts(player, line), line);
     }
 
     @ParameterizedTest
@@ -115,10 +117,10 @@ class BukkitBrigadierFlagNodeNamesTest {
             "names switches bob,            flag,   flag_value,   switch",
             "names flags,                   flag_2, flag_value,   switch",
             "names flags bob,               flag,   flag_value,   switch",
-            "names values,                  flag,   flag_value_2, switch",
+            "names values,                  flag,   flag_value,   switch",
             "names all,                     flag,   flag_value,   switch_2",
             "names all a,                   flag_2, flag_value,   switch",
-            "names all a b,                 flag,   flag_value_2, switch",
+            "names all a b,                 flag,   flag_value,   switch",
             "names all a b c,               flag,   flag_value,   switch",
             "names optionals,               flag,   flag_value,   switch",
             "names optionals apple,         flag,   flag_value,   switch_2",
@@ -132,6 +134,7 @@ class BukkitBrigadierFlagNodeNamesTest {
             "names eitherlast 1 2 3 4,      flag,   flag_value,   switch",
             "names typed 1,                 flag_2, flag_value,   switch",
             "names mixed apple,             flag,   flag_value,   switch_2",
+            "names split true,              flag,   flag_value,   switch_2",
             "literals,                      flag_2, flag_value,   switch_3",
             "literals apple,                flag_2, flag_value,   switch_3",
             "literals switch,               flag,   flag_value,   switch",
@@ -198,6 +201,10 @@ class BukkitBrigadierFlagNodeNamesTest {
     }
 
     private BrigadierHarness treeOf(String line) {
-        return new BrigadierHarness(imperat, line.substring(0, line.indexOf(' ')));
+        return new BrigadierHarness(imperat, labelOf(line));
+    }
+
+    private static String labelOf(String line) {
+        return line.substring(0, line.indexOf(' '));
     }
 }
