@@ -32,6 +32,9 @@ command definition, supporting multiple backends (Paper, Velocity, Bungee, Mines
     - `./gradlew eventsTest` – runs only event system tests
     - `./gradlew integrationTest` – runs only integration tests
     - `./gradlew functionalTest` – runs all functional tests (excludes performance tests)
+- **API compatibility**: `./gradlew checkApiCompatibility` (part of `check` and of CI) compares the public and protected API of every module with
+  its last release and fails on binary or source incompatible changes. Prefer a deprecated overload or a default method over changing released API;
+  a deliberate break needs a line with a reason in `gradle/accepted-api-breaks.txt`. See `gradle/api-compatibility.gradle.kts`.
 - **Publish**: Maven publishing is configured; see `build.gradle.kts` for details.
 - **Debugging**: Use the test suite for regression and integration checks. Tests use a custom `TestCommandSource` and `BaseImperatTest` for
   assertions.
