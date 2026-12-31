@@ -131,6 +131,11 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
     }
 
     @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return original.hasVariableTokenCount(argument, config);
+    }
+
+    @Override
     public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
         return original.tokenizeValue(argument, value);
     }

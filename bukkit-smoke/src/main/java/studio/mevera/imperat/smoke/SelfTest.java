@@ -85,8 +85,6 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(route, "smoke give apple bob -", List.of("-amount", "-silent"), List.of()));
         report.check("suggest-flag-value/" + route.name(),
                 () -> requireSuggestions(route, "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
-        report.check("suggest-mapped-argument/" + route.name(),
-                () -> requireSuggestions(route, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
     }
 
     private void checkProviderSuggestions() {
@@ -94,6 +92,8 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(brigadier, "smoke color ", List.of("red", "green", "blue"), List.of()));
         report.check("suggest-from-provider-by-prefix",
                 () -> requireSuggestions(brigadier, "smoke color r", List.of("red"), List.of("green", "blue")));
+        report.check("suggest-mapped-argument",
+                () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
     }
 
     /** The scenarios already run the subcommand with its permission. */

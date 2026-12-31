@@ -489,6 +489,17 @@ class MappedArgumentTest {
         assertThat(complete(imperat(Arena.class, original.map(Arena.class, Arena::new)), "arena maybe ")).containsExactly("a", "b");
     }
 
+    /** It tells for the value of a flag whether to try several numbers of tokens. */
+    @Test
+    void aMappedTypeSpansAsManyTokensAsTheOriginal() {
+        var imperat = TestImperatConfig.builder().build();
+        Argument<TestCommandSource> argument = Argument.<TestCommandSource>requiredText("value").build();
+        for (ArgumentType<TestCommandSource, ?> original : List.of(new Suggesting(new RecordingProvider("a")), ArgumentTypes.<TestCommandSource>string())) {
+            assertThat(original.map(Arena.class, value -> new Arena("a")).hasVariableTokenCount(argument, imperat.config()))
+                    .isEqualTo(original.hasVariableTokenCount(argument, imperat.config()));
+        }
+    }
+
     @Test
     void replacedSuggestionsAlsoReplaceTheStaticOnes() {
         var mapped = new Suggesting(new RecordingProvider("a")).map(Arena.class, Arena::new);
