@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
@@ -474,6 +475,41 @@ class AsyncHandlerResultTest {
         assertThat(events).containsExactly("finished");
     }
 
+    /** Like {@code CompletableFuture.get()} and {@code join()}, which wrap a failure once more. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aCoordinatorThatWrapsTheFailureOfAResolver(boolean wrappedTwice) throws Exception {
+        imperat.config().registerReturnResolver(CompletableFuture.class, new Recorder<CompletableFuture<?>>(CompletableFuture.class));
+        coordinatedBy(new CommandCoordinator<>() {
+            @Override
+            public void coordinate(@NotNull ExecutionContext<TestCommandSource> context,
+                    @NotNull CommandExecution<TestCommandSource> execution) {
+                throw new AssertionError("not used");
+            }
+
+            @Override
+            public CompletionStage<Void> coordinateAsync(@NotNull ExecutionContext<TestCommandSource> context,
+                    @NotNull CommandExecution<TestCommandSource> execution) {
+                try {
+                    return execution.executeAsync(context.source(), context).handle((ignored, error) -> {
+                        var wrapped = new ExecutionException(error);
+                        throw new CompletionException(wrappedTwice ? new CompletionException(wrapped) : wrapped);
+                    });
+                } catch (CommandException e) {
+                    return CompletableFuture.failedFuture(e);
+                }
+            }
+        });
+        var error = new BanException("database is down");
+
+        var result = executeAsync("ban");
+        pending.completeExceptionally(error);
+
+        assertThat(get(result).getError()).isSameAs(error);
+        assertThat(messages).containsExactly("resolver: database is down");
+        assertThat(printed).isEmpty();
+    }
+
     /** Nothing says when such a handler starts, so its result cannot wait. The failure must not get lost, though. */
     @Test
     void aCoordinatorThatRunsTheHandlerLaterWithoutSayingSo() throws Exception {
@@ -525,6 +561,125 @@ class AsyncHandlerResultTest {
         assertThat(resultOf("ban").getError()).hasMessage("first");
 
         assertThat(messages).containsExactlyInAnyOrder("first", "second");
+    }
+
+    /** Runs the handler up to three times, until it does not throw. */
+    private static void retry(ExecutionContext<TestCommandSource> context, CommandExecution<TestCommandSource> execution)
+            throws CommandException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                execution.execute(context.source(), context);
+                return;
+            } catch (BanException e) {
+                if (attempt == 3) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** Its first attempts throw, and the next one returns the pending stage. */
+    @RootCommand("flaky")
+    public final class Flaky {
+
+        private int failingAttempts;
+
+        @Execute
+        public CompletableFuture<String> run(TestCommandSource source) throws BanException {
+            if (failingAttempts-- > 0) {
+                throw new BanException("try again");
+            }
+            return returned;
+        }
+    }
+
+    private void registerFlaky(int failingAttempts) {
+        var flaky = new Flaky();
+        flaky.failingAttempts = failingAttempts;
+        imperat.registerCommand(flaky);
+        imperat.getCommand("flaky").getDedicatedPathways()
+                .forEach(pathway -> pathway.setCoordinator(AsyncHandlerResultTest::retry));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void theResultWaitsForTheAttemptThatDoesNotThrow(int failingAttempts) throws Exception {
+        registerFlaky(failingAttempts);
+
+        var result = executeAsync("flaky");
+        assertThat(result).isNotDone();
+        pending.complete("done");
+
+        assertThat(get(result).hasFailed()).isFalse();
+        assertThat(messages).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void theResultFailsWithTheAttemptThatDoesNotThrow(int failingAttempts) throws Exception {
+        registerFlaky(failingAttempts);
+        var error = new BanException("database is down");
+
+        var result = executeAsync("flaky");
+        pending.completeExceptionally(error);
+
+        assertFailedAndReportedOnce(get(result), error, "database is down");
+    }
+
+    @Test
+    void aCoordinatorThatGivesUpRetrying() throws Exception {
+        registerFlaky(3);
+
+        assertThat(resultOf("flaky").getError()).hasMessage("try again");
+
+        assertThat(messages).containsExactly("try again");
+    }
+
+    /** The result already waits for that run, which has nothing left to wait for when it throws. */
+    @Test
+    void aHandlerThatThrowsAfterItsCoordinatorIsDone() throws Exception {
+        var started = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        imperat.registerSimpleCommand(Command.create(imperat, "custom").pathway(
+                CommandPathway.<TestCommandSource>builder().execute((source, context) -> {
+                    started.complete(null);
+                    release.join();
+                    throw new BanException("thrown");
+                })).build());
+        imperat.getCommand("custom").getDedicatedPathways().forEach(pathway -> pathway.setCoordinator((context, execution) -> {
+            executor.submit(() -> {
+                execution.execute(context.source(), context);
+                return null;
+            });
+            started.join();
+        }));
+
+        var result = executeAsync("custom");
+        assertThat(result).isNotDone();
+        release.complete(null);
+
+        assertThat(get(result).hasFailed()).isFalse();
+    }
+
+    /** For example because of a deadline. The result does not wait any longer, so the failure is reported on its own. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aStageThatFailsAfterItsCoordinatorHas(boolean resolved) throws Exception {
+        if (resolved) {
+            imperat.config().registerReturnResolver(CompletableFuture.class, new Recorder<CompletableFuture<?>>(CompletableFuture.class));
+        }
+        imperat.config().setErrorHandler(IllegalStateException.class, (error, context) -> context.source().error(error.getMessage()));
+        coordinatedBy((context, execution) -> {
+            execution.execute(context.source(), context);
+            throw new IllegalStateException("too late");
+        });
+
+        assertThat(resultOf("ban").getError()).hasMessage("too late");
+        assertThat(messages).containsExactly("too late");
+        pending.completeExceptionally(new BanException("database is down"));
+
+        assertThat(messages).containsExactly("too late", resolved ? "resolver: database is down" : "database is down");
+        assertThat(printed).isEmpty();
     }
 
     // Programmatic commands

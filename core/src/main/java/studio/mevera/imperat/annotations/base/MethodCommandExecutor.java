@@ -9,6 +9,7 @@ import studio.mevera.imperat.annotations.base.element.MethodElement;
 import studio.mevera.imperat.command.CommandExecution;
 import studio.mevera.imperat.command.returns.ResolverHandledFailure;
 import studio.mevera.imperat.command.returns.ReturnResolver;
+import studio.mevera.imperat.command.returns.UnawaitedFailures;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.CommandException;
@@ -67,7 +68,7 @@ public class MethodCommandExecutor<S extends CommandSource> implements CommandEx
      */
     @Override
     public void execute(S source, ExecutionContext<S> context) throws CommandException {
-        reportFailure(context, executeAsync(source, context));
+        UnawaitedFailures.report(context, executeAsync(source, context));
     }
 
     @Override
@@ -118,22 +119,6 @@ public class MethodCommandExecutor<S extends CommandSource> implements CommandEx
             completion.completeExceptionally(resolved ? new ResolverHandledFailure(cause) : cause);
         });
         return completion;
-    }
-
-    /** Tells the error handling about a failure that nobody waits for, unless a {@link ReturnResolver} deals with it. */
-    protected static <S extends CommandSource> void reportFailure(ExecutionContext<S> context, CompletionStage<Void> completion) {
-        completion.whenComplete((ignored, error) -> {
-            if (error == null || error instanceof ResolverHandledFailure) {
-                return;
-            }
-            var config = context.imperatConfig();
-            try {
-                config.handleExecutionError(error, context, MethodCommandExecutor.class, "execute");
-            } catch (Throwable brokenHandler) {
-                // Nobody else would see it on the thread that completed the stage.
-                config.getThrowablePrinter().print(brokenHandler);
-            }
-        });
     }
 
     private static Throwable unwrap(Throwable error) {

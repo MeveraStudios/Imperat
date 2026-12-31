@@ -99,8 +99,9 @@ final class ImperatExecutor<S extends CommandSource> {
         if (error == null) {
             return ExecutionResult.of(ready.executionContext(), context);
         }
-        if (error instanceof ResolverHandledFailure) {
-            return ExecutionResult.failure(error.getCause(), context);
+        ResolverHandledFailure handledByResolver = ResolverHandledFailure.in(error);
+        if (handledByResolver != null) {
+            return ExecutionResult.failure(handledByResolver.getCause(), context);
         }
         return handlerFailed(unwrap(error), ready, context);
     }

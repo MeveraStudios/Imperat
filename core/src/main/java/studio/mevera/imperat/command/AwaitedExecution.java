@@ -21,7 +21,7 @@ final class AwaitedExecution<S extends CommandSource> implements CommandExecutio
         this.execution = execution;
     }
 
-    /** Only the first run is awaited. Every other one has nobody to report its failure, and does so itself. */
+    /** Only the first run that does not throw is awaited. Every other one has nobody to report its failure, and does so itself. */
     @Override
     public void execute(S source, ExecutionContext<S> context) throws CommandException {
         CompletableFuture<Void> completion = new CompletableFuture<>();
@@ -38,7 +38,8 @@ final class AwaitedExecution<S extends CommandSource> implements CommandExecutio
                 }
             });
         } catch (Throwable error) {
-            // The coordinator decides what becomes of it.
+            // The coordinator decides what becomes of it. If it tries again, that run is the one to wait for.
+            awaited.compareAndSet(completion, null);
             completion.complete(null);
             throw error;
         }

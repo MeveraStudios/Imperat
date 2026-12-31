@@ -133,6 +133,16 @@ class KotlinAsyncExecutionTest {
         assertScopeSurvived()
     }
 
+    /** A handler with a default value is called through Kotlin's reflection, which wraps what it throws. */
+    @ParameterizedTest
+    @ValueSource(strings = ["plainThrow", "defaultThrow"])
+    fun `the result holds what a handler has thrown`(subCommand: String) {
+        assertThat(executeAsync("kasync $subCommand").await().error).isInstanceOf(ShopException::class.java).hasMessage("closed")
+
+        assertThat(messages).containsExactly("closed")
+        assertThat(printed).isEmpty()
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["join", "await", "suspended"])
     fun `a future argument that fails is reported once`(subCommand: String) {

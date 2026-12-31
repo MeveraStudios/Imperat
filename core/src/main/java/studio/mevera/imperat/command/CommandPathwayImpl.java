@@ -12,6 +12,7 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.cooldown.CooldownHandler;
 import studio.mevera.imperat.command.flags.FlagExtractor;
+import studio.mevera.imperat.command.returns.UnawaitedFailures;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.FlagData;
@@ -340,7 +341,14 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     public CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context) {
         FutureFailures.reportFromNowOn(context);
         AwaitedExecution<S> awaited = new AwaitedExecution<>(this.execution);
-        return effectiveCoordinator(imperat).coordinateAsync(context, awaited).thenCompose(ignored -> awaited.completion());
+        return effectiveCoordinator(imperat).coordinateAsync(context, awaited)
+                       .whenComplete((ignored, error) -> {
+                           if (error != null) {
+                               // The result is this error, so it does not wait for the handler any longer.
+                               UnawaitedFailures.report(context, awaited.completion());
+                           }
+                       })
+                       .thenCompose(ignored -> awaited.completion());
     }
 
     private CommandCoordinator<S> effectiveCoordinator(Imperat<S> imperat) {

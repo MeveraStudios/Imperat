@@ -40,6 +40,12 @@ class KotlinAsyncCommand(private val pending: CompletableFuture<String>) {
     @SubCommand("defaultFuture")
     fun defaultFuture(source: TestCommandSource, @Named("name") name: String = "bob"): CompletableFuture<String> = pending
 
+    @SubCommand("plainThrow")
+    fun plainThrow(source: TestCommandSource): CompletableFuture<String> = throw ShopException("closed")
+
+    @SubCommand("defaultThrow")
+    fun defaultThrow(source: TestCommandSource, @Named("name") name: String = "bob"): CompletableFuture<String> = throw ShopException("closed")
+
     @SubCommand("resolvedFuture")
     @ExplicitReturnResolver(KotlinResolver::class)
     suspend fun resolvedFuture(source: TestCommandSource): CompletableFuture<String> = pending

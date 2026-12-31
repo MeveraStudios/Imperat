@@ -16,6 +16,7 @@ import studio.mevera.imperat.command.CommandPathway
 import studio.mevera.imperat.command.CoroutineCommandCoordinator
 import studio.mevera.imperat.command.arguments.Argument
 import studio.mevera.imperat.command.launchToFuture
+import studio.mevera.imperat.command.returns.UnawaitedFailures
 import studio.mevera.imperat.context.CommandSource
 import studio.mevera.imperat.context.ExecutionContext
 import studio.mevera.imperat.context.internal.FutureFailures
@@ -249,7 +250,7 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
                 requireScope().launch {
                     try {
                         val returned = kFunction.callSuspendBy(paramMap)
-                        reportFailure(context, handleReturnValue(context, returned))
+                        UnawaitedFailures.report(context, handleReturnValue(context, returned))
                     } catch (error: Throwable) {
                         // Letting a failure that the source knows about escape would print it, and
                         // cancel every later command of a scope without a supervisor.
@@ -260,14 +261,19 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
                 }
             } else {
                 val returned = kFunction.callBy(paramMap)
-                reportFailure(context, handleReturnValue(context, returned))
+                UnawaitedFailures.report(context, handleReturnValue(context, returned))
             }
         }
 
         override fun executeAsync(source: S, context: ExecutionContext<S>): CompletionStage<Void> {
             val paramMap = buildParamMap(super.prepareArguments(context))
             if (!isSuspend) {
-                return handleReturnValue(context, kFunction.callBy(paramMap))
+                val returned = try {
+                    kFunction.callBy(paramMap)
+                } catch (error: InvocationTargetException) {
+                    throw error.targetException
+                }
+                return handleReturnValue(context, returned)
             }
             return requireScope().launchToFuture {
                 val returned = try {
