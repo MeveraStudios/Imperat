@@ -57,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest version with the modern backend.
+          # The version whose API the modern backend is compiled against.
           - paper: "1.21.4"
             java: 21
           # The newest version with stable builds.
