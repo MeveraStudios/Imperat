@@ -23,7 +23,7 @@ dependencies {
     implementation(project(":adventure"))
 
     // The oldest server the plugin runs on.
-    compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:1.20.6-R0.1-SNAPSHOT")
     compileOnly("com.mojang:brigadier:1.0.18")
 
     testImplementation("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")

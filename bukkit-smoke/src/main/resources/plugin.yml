@@ -1,7 +1,7 @@
 name: ImperatSmoke
 main: studio.mevera.imperat.smoke.ImperatSmokePlugin
 version: '${version}'
-api-version: '1.21'
+api-version: '1.20.6'
 description: Runs Imperat commands on a real Paper server
 permissions:
   imperatsmoke.secret:
