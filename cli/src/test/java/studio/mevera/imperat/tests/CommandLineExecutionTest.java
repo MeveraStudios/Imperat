@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import studio.mevera.imperat.CommandLineConfigBuilder;
@@ -179,13 +180,13 @@ final class CommandLineExecutionTest {
 
     @Test
     void ignoresWhitespaceAroundTheCommandAndTheCommandPrefix() {
-        CommandLineImperat<ConsoleCommandSource> imperat = reading("  say one  \n/say two\n \t/say /three\n");
+        CommandLineImperat<ConsoleCommandSource> imperat = reading("  say one  \n/say two\n \t/say /three\n/ say four\n");
 
         while (imperat.executeNextLine(logger)) {
             // runs every line
         }
 
-        assertEquals(List.of("one", "two", "/three"), logger.infos);
+        assertEquals(List.of("one", "two", "/three", "four"), logger.infos);
     }
 
     @Test
@@ -198,6 +199,17 @@ final class CommandLineExecutionTest {
         assertEquals(List.of("one", "two"), logger.infos);
 
         assertEquals("/say", assertThrows(UnknownCommandException.class, () -> imperat.execute(logger)).getCommand());
+    }
+
+    @Test
+    void theCommandPrefixMayContainASpace() {
+        CommandLineImperat<ConsoleCommandSource> imperat = register(CommandLineImperat.builder(stream("bot say one\nsay two\n"))
+                                                                            .commandPrefix("bot "));
+
+        imperat.execute(logger);
+        imperat.execute(logger);
+
+        assertEquals(List.of("one", "two"), logger.infos);
     }
 
     @Test
@@ -245,7 +257,7 @@ final class CommandLineExecutionTest {
         assertEquals(List.of(), logger.errors);
     }
 
-    @Test
+    @RepeatedTest(20)
     void parallelCallsNeverShareALine() {
         int lines = 500;
         var input = new StringBuilder();

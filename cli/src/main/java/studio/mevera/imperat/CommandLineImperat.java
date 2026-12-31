@@ -94,7 +94,8 @@ public final class CommandLineImperat<S extends ConsoleCommandSource> extends Ba
     /**
      * Reads the next line of the input and runs it, unless the input has ended.
      *
-     * <p>Waits until the line is complete. Whitespace around the command and the
+     * <p>Waits until the line is complete: it ends with {@code \n} or {@code \r\n}, or with the input.
+     * Whitespace around the command and the
      * {@linkplain ImperatConfig#commandPrefix() command prefix} in front of it are ignored.
      * A blank line is read but runs nothing.</p>
      *
@@ -153,9 +154,9 @@ public final class CommandLineImperat<S extends ConsoleCommandSource> extends Ba
         }
         int space = command.indexOf(' ');
         String label = space < 0 ? command : command.substring(0, space);
-        boolean prefixed = label.startsWith(prefix) && label.length() > prefix.length();
+        boolean prefixed = command.startsWith(prefix) && command.length() > prefix.length();
         // The prefix can also be part of a command's own name.
-        return prefixed && getCommand(label) == null ? command.substring(prefix.length()) : command;
+        return prefixed && getCommand(label) == null ? command.substring(prefix.length()).stripLeading() : command;
     }
 
     @Deprecated
