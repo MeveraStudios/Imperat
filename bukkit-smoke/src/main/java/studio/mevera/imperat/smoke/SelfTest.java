@@ -125,15 +125,15 @@ final class SelfTest implements Listener {
     private void checkLateRegistration() {
         report.check("late-registration", () -> {
             requireOutcome("late on", server.run("smoke late on"));
-            requireOutcome("late word=hello", server.run("smokelate hello"));
-            requireOutcome("late word=hello", server.run("smklate hello"));
+            requireOnEveryRoute("late word=hello", "smokelate hello");
+            requireOnEveryRoute("late word=hello", "smklate hello");
         });
         report.check("late-registration-twice", () -> {
             requireOutcome("late off", server.run("smoke late off"));
             requireGone("smokelate hello");
             requireGone("smklate hello");
             requireOutcome("late on", server.run("smoke late on"));
-            requireOutcome("late word=again", server.run("smokelate again"));
+            requireOnEveryRoute("late word=again", "smokelate again");
         });
     }
 
@@ -166,7 +166,7 @@ final class SelfTest implements Listener {
             checkScenario(route, Scenario.PING, "reload");
         }
         report.check("late-registration-after-reload", () -> {
-            requireOutcome("late word=hello", server.run("smokelate hello"));
+            requireOnEveryRoute("late word=hello", "smokelate hello");
             requireOutcome("late off", server.run("smoke late off"));
             requireGone("smokelate hello");
         });
@@ -178,15 +178,23 @@ final class SelfTest implements Listener {
         whenFinished.run();
     }
 
+    private void requireOnEveryRoute(String expectedAnswer, String line) {
+        for (CommandRoute route : routes) {
+            requireOutcome(expectedAnswer, route.run(line));
+        }
+    }
+
     private void requireGone(String line) {
-        Outcome outcome = server.run(line);
-        if (outcome.answer() != null || outcome.rejection() == null) {
-            throw new CheckFailure("'" + line + "' still exists after its command was unregistered");
+        for (CommandRoute route : routes) {
+            Outcome outcome = route.run(line);
+            if (outcome.answer() != null || outcome.rejection() == null) {
+                throw new CheckFailure("'" + line + "' still exists for " + route.name() + " after its command was unregistered");
+            }
         }
     }
 
     private static void requireOutcome(String expectedAnswer, Outcome outcome) {
-        if (expectedAnswer != null && outcome.rejection() != null) {
+        if (outcome.rejection() != null) {
             throw new CheckFailure("rejected: " + outcome.rejection());
         }
         requireEquals(expectedAnswer, outcome.answer());

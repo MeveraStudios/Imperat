@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * A command line, and what the test commands have to answer when the console runs it.
  *
- * @param answer the expected answer, or {@code null} when the command must not be executed
+ * @param answer the expected answer, or {@code null} when the server has to accept the line and Imperat to refuse it
  */
 record Scenario(@NotNull String name, @NotNull String line, @Nullable String answer) {
 
