@@ -61,6 +61,7 @@ class NamedArgumentInputTest {
                                                 .argType(TriCoord.class, new TriCoordArgumentType())
                                                 .argType(Color.class, new ColorArgument())
                                                 .argType(Words.class, new WordsArgument())
+                                                .argType(Quote.class, new QuoteArgument())
                                                 .argType(Money.class, new MoneyArgument())
                                                 .argType(Tip.class, new TipArgument())
                                                 .argType(Tracked.class, new TrackedArgument())
@@ -173,8 +174,49 @@ class NamedArgumentInputTest {
         run("say", Map.of("text", " a  \"b\" -loud "));
         run("title", Map.of("text", "a  \"b\""));
         run("title", Map.of("text", "one two three four"));
+        run("title", Map.of("text", " one  \"two  and\"  three   four"));
 
-        assertThat(received).containsExactly(" a  \"b\" -loud ", "a  \"b\"", "one two three");
+        assertThat(received).containsExactly(
+                " a  \"b\" -loud ", "a  \"b\"", "one two three", "one  \"two  and\"  three");
+    }
+
+    /** Its own words stay separate tokens, whether or not the limit cuts the text. */
+    @Test
+    void aTypeReadingTheTypedTextFindsItsTokensAndTheTextLikeInATypedLine() {
+        imperat.registerCommand(new Quotes());
+
+        for (String text : List.of("by \"a  b\"  c  d", "by  a b c d", "by \"a  b\"  c", "by  \"a\"", "by")) {
+            for (String command : List.of("quote", "short-quote")) {
+                received.clear();
+                var typed = imperat.execute(source(), command + " " + text);
+                var named = execute(command, Map.of("quote", text));
+
+                assertThat(typed.getError()).isNull();
+                assertThat(named.getError()).isNull();
+                assertThat(received).as("%s %s", command, text).hasSize(2);
+                assertThat(received.get(1)).as("%s %s", command, text).isEqualTo(received.get(0));
+                assertThat(rawInput(named, "quote")).isEqualTo(rawInput(typed, "quote"));
+            }
+        }
+
+        received.clear();
+        run("short-quote", Map.of("quote", "by \"a  b\"  c  d"));
+        run("quote", Map.of("quote", " by \"a  b\"  c  d "));
+        assertThat(received).containsExactly(new Quote("by", "\"a  b\"  c"), new Quote("by", "\"a  b\"  c  d"));
+    }
+
+    @Test
+    void theRawInputOfACutTextIsWhatTheTypeRead() {
+        imperat.registerCommand(new GreedyTexts());
+
+        assertThat(rawInput(execute("title", Map.of("text", " one  \"two  and\"  three   four")), "text"))
+                .isEqualTo("one  \"two  and\"  three");
+        assertThat(rawInput(execute("heading", Map.of("words", "one  \"two\"  three   four")), "words")).isEqualTo("one two three");
+        assertThat(received).containsExactly("one  \"two  and\"  three", new Words(List.of("one", "two", "three")));
+    }
+
+    private static String rawInput(ExecutionResult<TestCommandSource> result, String argument) {
+        return result.getExecutionContext().getParsedArgument(argument).getArgumentRawInput();
     }
 
     // ---------------------------------------------------------------- empty values
@@ -639,6 +681,30 @@ class NamedArgumentInputTest {
 
     }
 
+    record Quote(String verb, String text) {
+
+    }
+
+    /** Takes its first word as a token, and the rest as it was typed. */
+    private static final class QuoteArgument extends ArgumentType<TestCommandSource, Quote> {
+
+        @Override
+        public Quote parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) {
+            return new Quote(cursor.next(), cursor.collectRemainingAsTyped());
+        }
+
+        @Override
+        public boolean isGreedy(Argument<TestCommandSource> argument) {
+            return true;
+        }
+
+        @Override
+        public boolean readsTextAsTyped(@NotNull Argument<TestCommandSource> argument) {
+            return true;
+        }
+    }
+
     /** Reads as many tokens as there are. */
     static final class WordsArgument extends ArgumentType<TestCommandSource, Words> {
 
@@ -911,6 +977,24 @@ class NamedArgumentInputTest {
         @RootCommand("title")
         public void title(TestCommandSource source, @Named("text") @Greedy(limit = 3) String text) {
             received.add(text);
+        }
+
+        @RootCommand("heading")
+        public void heading(TestCommandSource source, @Named("words") @Greedy(limit = 3) Words words) {
+            received.add(words);
+        }
+    }
+
+    public final class Quotes {
+
+        @RootCommand("quote")
+        public void quote(TestCommandSource source, @Named("quote") @Greedy Quote quote) {
+            received.add(quote);
+        }
+
+        @RootCommand("short-quote")
+        public void shortQuote(TestCommandSource source, @Named("quote") @Greedy(limit = 3) Quote quote) {
+            received.add(quote);
         }
     }
 

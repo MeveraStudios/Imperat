@@ -3,6 +3,7 @@ package studio.mevera.imperat.command.tree;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -85,6 +86,11 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
 
     public CommandContext<S> getContext() {
         return context;
+    }
+
+    /** A cursor over the tokens in the half-open range {@code [from, to)}, which knows how they were typed. */
+    @NotNull Cursor<S> cursor(int from, int to) {
+        return Cursor.of(context, immutableInput, from, to);
     }
 
     /**

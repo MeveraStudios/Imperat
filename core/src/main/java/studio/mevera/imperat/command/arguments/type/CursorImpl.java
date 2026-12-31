@@ -2,6 +2,7 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 
@@ -17,11 +18,22 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
 
     private final CommandContext<S> context;
     private final List<String> tokens;
+    /** Where the tokens come from, starting at {@link #inputStart}, or {@code null} if that is unknown. */
+    private final @Nullable ArgumentInput input;
+    private final int inputStart;
     private int position;
 
-    CursorImpl(@NotNull CommandContext<S> context, @NotNull List<String> tokens, int position) {
+    CursorImpl(
+            @NotNull CommandContext<S> context,
+            @NotNull List<String> tokens,
+            @Nullable ArgumentInput input,
+            int inputStart,
+            int position
+    ) {
         this.context = context;
         this.tokens = tokens;
+        this.input = input;
+        this.inputStart = inputStart;
         this.position = position;
     }
 
@@ -72,11 +84,7 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
         if (count == 0) {
             return "";
         }
-        if (remaining() < count) {
-            throw new NoSuchElementException(
-                    "Cursor only has " + remaining() + " tokens left; cannot collect " + count
-            );
-        }
+        requireRemaining(count);
         StringBuilder builder = new StringBuilder(tokens.get(position));
         position++;
         for (int i = 1; i < count; i++) {
@@ -84,6 +92,14 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
             position++;
         }
         return builder.toString();
+    }
+
+    private void requireRemaining(int count) {
+        if (remaining() < count) {
+            throw new NoSuchElementException(
+                    "Cursor only has " + remaining() + " tokens left; cannot take " + count
+            );
+        }
     }
 
     @Override
@@ -102,11 +118,7 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
 
     @Override
     public @NotNull String slice(int from, int to) {
-        if (from < 0 || to > tokens.size() || from > to) {
-            throw new IndexOutOfBoundsException(
-                    "slice(" + from + ", " + to + ") out of bounds for size " + tokens.size()
-            );
-        }
+        requireRange(from, to);
         if (from == to) {
             return "";
         }
@@ -118,8 +130,34 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     }
 
     @Override
+    public @NotNull String textAsTyped(int from, int to) {
+        if (input == null) {
+            return slice(from, to);
+        }
+        requireRange(from, to);
+        return input.textAsTyped(inputStart + from, inputStart + to);
+    }
+
+    private void requireRange(int from, int to) {
+        if (from < 0 || to > tokens.size() || from > to) {
+            throw new IndexOutOfBoundsException(
+                    "Range [" + from + ", " + to + ") out of bounds for size " + tokens.size()
+            );
+        }
+    }
+
+    @Override
+    public @NotNull Cursor<S> split(int count) {
+        requireRemaining(count);
+        List<String> taken = List.copyOf(tokens.subList(position, position + count));
+        Cursor<S> split = new CursorImpl<>(context, taken, input, inputStart + position, 0);
+        position += count;
+        return split;
+    }
+
+    @Override
     public @NotNull Cursor<S> snapshot() {
-        return new CursorImpl<>(context, tokens, position);
+        return new CursorImpl<>(context, tokens, input, inputStart, position);
     }
 
     @Override

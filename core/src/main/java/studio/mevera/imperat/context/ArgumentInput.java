@@ -56,6 +56,17 @@ public interface ArgumentInput extends List<String>, Cloneable {
     }
 
     /**
+     * @param originalLine the line as it was typed
+     * @param tokens       the tokens of that line, in order
+     * @return a new {@link ArgumentInput} of these tokens that knows how they were typed
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    static ArgumentInput of(@NotNull String originalLine, @NotNull List<TypedToken> tokens) {
+        return new ArgumentInputImpl(originalLine, tokens.stream().map(TypedToken::value).toList(), tokens);
+    }
+
+    /**
      * Creates an input queue whose original line and first raw token are the same value.
      * This is used when a parameter type needs cursor-based parsing over a single already-resolved token.
      *
@@ -108,6 +119,23 @@ public interface ArgumentInput extends List<String>, Cloneable {
      */
     @NotNull
     String join(@NotNull String delimiter, int startIndex);
+
+    /**
+     * The part of the typed line that the arguments in the half-open range {@code [from, to)} come from,
+     * with the quotes, backslashes and spaces the source typed. The spaces around that part are left out.
+     *
+     * <p>If that is unknown, because this input was not made from a line or was changed since,
+     * the arguments are joined with a single space, like {@link #join(String)} does.</p>
+     *
+     * @param from the index of the first argument
+     * @param to   the index after the last argument
+     * @return the text, empty if the range is
+     * @throws IndexOutOfBoundsException if the range is not within this input
+     * @since 4.5.0
+     */
+    default @NotNull String textAsTyped(int from, int to) {
+        return String.join(" ", subList(from, to));
+    }
 
     /**
      * Returns an independent copy of this argument stack.

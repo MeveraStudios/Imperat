@@ -97,6 +97,15 @@ final class JdaTextCommandsTest {
     }
 
     @Test
+    void greedyTextArrivesAsTheMemberTypedIt() {
+        var imperat = imperat(JdaTextCommands.builder().prefixes("!"));
+
+        imperat.dispatchText(message("!ban <@1>  it's  \"so  bad\"\n- \\*really\\* ", false));
+
+        assertThat(ranWith).containsExactly("<@1>", "it's  \"so  bad\"\n- \\*really\\*");
+    }
+
+    @Test
     void commandNamesWorkUnlessTurnedOff() {
         assertThat(imperat(JdaTextCommands.builder()).dispatchText(message("!ban x", false))).isTrue();
         assertThat(imperat(JdaTextCommands.builder().commandNames(false)).dispatchText(message("!ban x", false))).isFalse();
