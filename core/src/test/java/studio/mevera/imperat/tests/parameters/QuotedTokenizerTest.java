@@ -7,9 +7,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.stream.Stream;
 
 /**
@@ -192,5 +196,48 @@ final class QuotedTokenizerTest {
                 List.of("\"abc\\\""),
                 tokenize("\"abc\\\"")
         );
+    }
+
+    // ===== Token boundaries =====
+
+    /** Cuts the line at the boundaries and has each piece tokenized alone, which must lead to the same tokens. */
+    private static List<String> tokenizeByBoundaries(String line) {
+        List<String> tokens = new ArrayList<>();
+        int start = 0;
+        while (start < line.length()) {
+            if (Character.isWhitespace(line.charAt(start))) {
+                start++;
+                continue;
+            }
+            int end = StringUtils.endOfToken(line, start);
+            List<String> token = tokenize(line.substring(start, end));
+            assertEquals(1, token.size(), line + " at " + start);
+            tokens.addAll(token);
+            start = end;
+        }
+        return tokens;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "a b", "  a   b ", "\"two words\" b", "'a b c' d", "\"a\"b c", "a\"b c\"", "it's 'it is'", "\"it\\\" is\" b", "'a\\\\' b",
+            "\"\" b", "\"open b", "'open \"a b\"", "a \"", "\"", "\"a\"\"b c\"", ""
+    })
+    @DisplayName("Token boundaries agree with the tokenizer")
+    void boundariesAgreeWithTheTokenizer(String line) {
+        assertEquals(tokenize(line), tokenizeByBoundaries(line));
+    }
+
+    @Test
+    @DisplayName("Token boundaries agree with the tokenizer on random lines")
+    void boundariesAgreeWithTheTokenizerOnRandomLines() {
+        var random = new Random(1);
+        for (int i = 0; i < 20_000; i++) {
+            var line = new StringBuilder();
+            for (int length = random.nextInt(14); length > 0; length--) {
+                line.append("ab \t\"\"''\\\\-".charAt(random.nextInt(11)));
+            }
+            assertEquals(tokenize(line.toString()), tokenizeByBoundaries(line.toString()), line.toString());
+        }
     }
 }
