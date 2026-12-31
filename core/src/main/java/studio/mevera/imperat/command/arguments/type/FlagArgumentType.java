@@ -6,11 +6,14 @@ import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.FlagData;
+import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.context.internal.ParsedFlagArgument;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.providers.DelegatingSuggestionProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
-import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * The argument-type marker for flag parameters. Flag parsing itself happens
@@ -43,29 +46,44 @@ public class FlagArgumentType<S extends CommandSource> extends ArgumentType<S, P
 
     @Override
     public SuggestionProvider<S> getSuggestionProvider() {
-        return (ctx, param) -> {
-            if (!param.isFlag()) {
-                return Collections.emptyList();
+        return new DelegatingSuggestionProvider<>() {
+            @Override
+            public List<String> provide(SuggestionContext<S> context, Argument<S> argument) {
+                return providerFor(context, argument).provide(context, argument);
             }
 
-            FlagArgument<S> FlagArgument = param.asFlagParameter();
-            var argToComplete = ctx.getArgToComplete();
-            if (FlagArgument.isSwitch() ||
-                        argToComplete.index() == 0 ||
-                        !FlagArgument.flagData().acceptsInput(ctx.arguments().get(argToComplete.index() - 1))) {
-                return this.suggestions;
+            @Override
+            public @NotNull CompletableFuture<List<String>> provideWith(
+                    Query<S> query, SuggestionContext<S> context, Argument<S> argument
+            ) {
+                return query.ask(providerFor(context, argument), context, argument);
             }
-            //flag is a true flag AND the next position is its value
-            var specificParamType = FlagArgument.inputSuggestionResolver();
-            if (specificParamType != null) {
-                return specificParamType.provide(ctx, param);
-            }
-            ArgumentType<S, ?> flagInputValueType = ctx.imperatConfig().getArgumentType(FlagArgument.inputValueType());
-            if (flagInputValueType != null) {
-                return flagInputValueType.getSuggestionProvider().provide(ctx, param);
-            }
-            return Collections.emptyList();
         };
+    }
+
+    /** The provider of the flag's value if that is what the source types, and one for the names of the flag otherwise. */
+    private SuggestionProvider<S> providerFor(SuggestionContext<S> ctx, Argument<S> param) {
+        if (!param.isFlag()) {
+            return SuggestionProvider.staticSuggestions();
+        }
+
+        FlagArgument<S> FlagArgument = param.asFlagParameter();
+        var argToComplete = ctx.getArgToComplete();
+        if (FlagArgument.isSwitch() ||
+                    argToComplete.index() == 0 ||
+                    !FlagArgument.flagData().acceptsInput(ctx.arguments().get(argToComplete.index() - 1))) {
+            return SuggestionProvider.staticSuggestions(this.suggestions);
+        }
+        //flag is a true flag AND the next position is its value
+        var specificParamType = FlagArgument.inputSuggestionResolver();
+        if (specificParamType != null) {
+            return specificParamType;
+        }
+        ArgumentType<S, ?> flagInputValueType = ctx.imperatConfig().getArgumentType(FlagArgument.inputValueType());
+        if (flagInputValueType != null) {
+            return flagInputValueType.getSuggestionProvider();
+        }
+        return SuggestionProvider.staticSuggestions();
     }
 
     @Override

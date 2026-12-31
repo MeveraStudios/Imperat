@@ -25,6 +25,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 
 /** The shared tree builder mounted on a real Brigadier dispatcher, by default with string-only argument types. */
 final class BrigadierHarness {
@@ -205,7 +206,12 @@ final class BrigadierHarness {
     }
 
     List<String> suggest(PlayerMock player, String line) {
-        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).join()
-                       .getList().stream().map(suggestion -> suggestion.getText()).toList();
+        return suggestAsync(player, line).join();
+    }
+
+    /** Asks for suggestions on the calling thread, like a server does on its main thread. */
+    CompletableFuture<List<String>> suggestAsync(PlayerMock player, String line) {
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).thenApply(suggestions ->
+                suggestions.getList().stream().map(suggestion -> suggestion.getText()).toList());
     }
 }

@@ -15,6 +15,7 @@ import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Represents a tree structure for commands, providing methods for parsing, matching,
@@ -68,7 +69,9 @@ public interface CommandTree<S extends CommandSource> {
     @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input) throws CommandException;
 
     /**
-     * Generates tab-completion suggestions based on the current command context.
+     * Generates tab-completion suggestions based on the current command context, and waits for providers that
+     * answer asynchronously. Use {@link #tabCompleteAsync} on a thread that must not be blocked, or that one of
+     * the providers may need to answer.
      *
      * @param context the suggestion context
      * @return a list of tab-completion suggestions, never null
@@ -76,6 +79,22 @@ public interface CommandTree<S extends CommandSource> {
     @NotNull List<String> tabComplete(
             @NotNull SuggestionContext<S> context
     );
+
+    /**
+     * Generates the same suggestions as {@link #tabComplete} without waiting for providers that override
+     * {@link studio.mevera.imperat.providers.SuggestionProvider#provideAsynchronously}. Everything else happens on
+     * the calling thread, before this method returns.
+     *
+     * @param context the suggestion context
+     * @return the tab-completion suggestions, never null. Fails if one of the asynchronous providers does; what a
+     *         synchronous one throws is thrown by this method.
+     * @since 4.5.0
+     */
+    default @NotNull CompletableFuture<List<String>> tabCompleteAsync(
+            @NotNull SuggestionContext<S> context
+    ) {
+        return CompletableFuture.completedFuture(tabComplete(context));
+    }
 
     /**
      * Returns the full list of tab-completion candidates without applying any prefix filter.
@@ -88,6 +107,20 @@ public interface CommandTree<S extends CommandSource> {
     @NotNull List<String> tabCompleteRaw(
             @NotNull SuggestionContext<S> context
     );
+
+    /**
+     * Returns the same candidates as {@link #tabCompleteRaw} without waiting for asynchronous providers, like
+     * {@link #tabCompleteAsync}. An {@link studio.mevera.imperat.command.suggestions.AutoCompleter} should prefer it.
+     *
+     * @param context the suggestion context
+     * @return the unfiltered list of candidates, never null
+     * @since 4.5.0
+     */
+    default @NotNull CompletableFuture<List<String>> tabCompleteRawAsync(
+            @NotNull SuggestionContext<S> context
+    ) {
+        return CompletableFuture.completedFuture(tabCompleteRaw(context));
+    }
 
     /**
      * Queries the help system to retrieve a set of help entries that match the specified criteria.
