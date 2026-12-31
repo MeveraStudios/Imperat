@@ -167,6 +167,9 @@ final class FakeInteraction {
         }
         requests.add(name);
         Runnable answer = () -> {
+            if (response.isCancelled()) {
+                return; // JDA does not send it anymore
+            }
             Object result;
             try {
                 if (refused.contains(name)) {

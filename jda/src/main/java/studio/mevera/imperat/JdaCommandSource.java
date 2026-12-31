@@ -258,8 +258,12 @@ public final class JdaCommandSource implements CommandSource {
      * the public "thinking…" response first); a text command goes through the {@link JdaPrivateReplier}.
      *
      * <p>If the "thinking…" response cannot be removed, the answer is sent all the same, and Discord shows it
-     * in place of that response, to everyone. A response the command already gave through the event's own
-     * {@link InteractionHook} is no longer "thinking…" and stays.</p>
+     * in place of that response, to everyone.</p>
+     *
+     * <p>Without the "thinking…" response the command has no original response anymore, and
+     * {@link InteractionHook#editOriginal(String)} fails. Give later answers through this source: it sends them
+     * after the removal, while an answer given through the hook in the meantime can be removed as well. An answer
+     * the command gave through the hook before stays, provided it has reached Discord by then.</p>
      */
     public @NotNull CompletableFuture<Void> sendPrivately(@NotNull MessageCreateData data) {
         if (slash != null) {
@@ -283,13 +287,19 @@ public final class JdaCommandSource implements CommandSource {
         }
     }
 
-    /** A warning: ephemeral for slash commands, like {@link #sendPrivately}; a reply for text commands. */
+    /**
+     * A warning: ephemeral for slash commands, a reply for text commands. As a slash command's first answer it
+     * removes the "thinking…" response, with the consequences described at {@link #sendPrivately}.
+     */
     @Override
     public void warn(String message) {
         alert("⚠️ " + message);
     }
 
-    /** An error: ephemeral for slash commands, like {@link #sendPrivately}; a reply for text commands. */
+    /**
+     * An error: ephemeral for slash commands, a reply for text commands. As a slash command's first answer it
+     * removes the "thinking…" response, with the consequences described at {@link #sendPrivately}.
+     */
     @Override
     public void error(String message) {
         alert("❌ " + message);
@@ -306,30 +316,54 @@ public final class JdaCommandSource implements CommandSource {
 
     // ---------------------------------------------------------------- answering a slash command
 
-    /** Answers right away, unless a private answer before it still waits for the "thinking…" response to go. */
+    /**
+     * Answers right away, unless a private answer before it still waits for the "thinking…" response to go.
+     * The caller gets a future of its own, so the answers after this one do not notice when it times out.
+     */
     private <T> CompletableFuture<T> answerPublicly(Supplier<CompletableFuture<T>> answer) {
+        CompletableFuture<T> outcome = new CompletableFuture<>();
         CompletableFuture<Void> handedOver = new CompletableFuture<>();
         CompletableFuture<Void> earlier = latestAnswer.getAndSet(handedOver);
         if (earlier.isDone()) {
-            return handOver(handedOver, () -> replaceThinking(answer.get()));
+            return handOver(handedOver, () -> submitPublicly(answer, outcome));
         }
-        // Fails with the same exception as the future JDA returns above.
-        CompletableFuture<T> sent = new CompletableFuture<>();
-        earlier.thenCompose(ignored -> handOver(handedOver, () -> replaceThinking(answer.get()))).whenComplete((result, failure) -> {
-            if (failure == null) {
-                sent.complete(result);
-            } else {
-                sent.completeExceptionally(causeOf(failure));
-            }
+        earlier.thenRun(() -> handOver(handedOver, () -> submitPublicly(answer, outcome))).exceptionally(failure -> {
+            outcome.completeExceptionally(causeOf(failure));
+            return null;
         });
-        return sent;
+        return outcome;
     }
 
     private CompletableFuture<Void> answerPrivately(MessageCreateData data) {
         CompletableFuture<Void> handedOver = new CompletableFuture<>();
         return latestAnswer.getAndSet(handedOver)
                        .thenCompose(ignored -> removeThinking())
-                       .thenCompose(ignored -> handOver(handedOver, () -> submit(data, true)));
+                       .thenCompose(ignored -> handOver(handedOver, () -> submit(data, true)))
+                       .copy(); // cancelling or timing out the stage above would keep it from handing over
+    }
+
+    /** Submits a public answer and reports to its caller, who can still cancel the request. */
+    private <T> CompletableFuture<T> submitPublicly(Supplier<CompletableFuture<T>> answer, CompletableFuture<T> outcome) {
+        if (outcome.isCancelled()) {
+            return outcome;
+        }
+        CompletableFuture<T> request = answer.get();
+        CompletableFuture<Boolean> shown = new CompletableFuture<>();
+        thinkingGone = thinkingGone.thenCompose(gone -> gone ? CompletableFuture.completedFuture(true) : shown);
+        request.whenComplete((result, failure) -> {
+            shown.complete(failure == null);
+            if (failure == null) {
+                outcome.complete(result);
+            } else {
+                outcome.completeExceptionally(failure);
+            }
+        });
+        outcome.whenComplete((ignored, failure) -> {
+            if (outcome.isCancelled()) {
+                request.cancel(true);
+            }
+        });
+        return outcome;
     }
 
     private CompletableFuture<Void> submit(MessageCreateData data, boolean ephemeral) {
@@ -348,13 +382,6 @@ public final class JdaCommandSource implements CommandSource {
         }
     }
 
-    /** Notes that the "thinking…" response is gone once Discord has shown this public answer. */
-    private <T> CompletableFuture<T> replaceThinking(CompletableFuture<T> sent) {
-        CompletableFuture<Boolean> replaced = sent.handle((ignored, failure) -> failure == null);
-        thinkingGone = thinkingGone.thenCompose(gone -> gone ? CompletableFuture.completedFuture(true) : replaced);
-        return sent;
-    }
-
     /**
      * Makes sure the next answer decides its own visibility. Never fails: an answer that turns out public is
      * better than a lost one.
@@ -368,7 +395,11 @@ public final class JdaCommandSource implements CommandSource {
         return thinkingGone;
     }
 
-    /** Deletes the original response, unless the command already answered with it through the event's hook. */
+    /**
+     * Deletes the original response, unless the command already answered with it through the event's hook.
+     * Without an answer to that question it is deleted: it nearly always still says "thinking…", and leaving it
+     * would show the private answer to everyone.
+     */
     private static CompletableFuture<Void> deleteThinking(InteractionHook hook) {
         return hook.retrieveOriginal().submit()
                        .handle((original, failure) -> original == null || original.getFlags().contains(Message.MessageFlag.LOADING))

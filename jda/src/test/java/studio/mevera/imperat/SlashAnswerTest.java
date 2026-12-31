@@ -10,6 +10,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Permission;
@@ -19,9 +21,11 @@ import studio.mevera.imperat.exception.UnsupportedInvocationException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
@@ -212,6 +216,123 @@ final class SlashAnswerTest {
             barrier.await();
         } catch (Exception interrupted) {
             throw new IllegalStateException(interrupted);
+        }
+    }
+
+    // ---------------------------------------------------------------- a caller that does not wait for its answer
+
+    @ParameterizedTest
+    @EnumSource
+    void anAbandonedPrivateAnswerDoesNotHoldUpTheNext(Abandon how) {
+        interaction.hold();
+
+        how.accept(source.sendPrivately(MessageCreateData.fromContent("one")));
+        source.error("two");
+        source.reply("three");
+        var fourth = source.send(MessageCreateData.fromContent("four"));
+        var fifth = source.sendPrivately(MessageCreateData.fromContent("five"));
+        interaction.answerAll();
+
+        assertThat(interaction.channel())
+                .containsExactly("private one", "private ❌ two", "public three", "public four", "private five");
+        assertThat(interaction.requests()).containsExactly("defer", "get original", "delete original",
+                "send one", "send ❌ two", "send three", "send four", "send five");
+        assertThat(fourth).isCompleted();
+        assertThat(fifth).isCompleted();
+        assertThat(loggedFailures).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anAbandonedPrivateAnswerBehindAReplyDoesNotHoldUpTheNext(Abandon how) {
+        interaction.hold();
+
+        source.reply("one");
+        how.accept(source.sendPrivately(MessageCreateData.fromContent("two")));
+        source.error("three");
+        source.reply("four");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("public one", "private two", "private ❌ three", "public four");
+        assertThat(interaction.requests()).containsExactly("defer", "send one", "send two", "send ❌ three", "send four");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anAbandonedPublicAnswerInTurnDoesNotHoldUpTheNext(Abandon how) {
+        interaction.hold();
+
+        source.error("one");
+        how.accept(source.send(MessageCreateData.fromContent("two")));
+        source.error("three");
+        source.reply("four");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).filteredOn(message -> !message.equals("public two"))
+                .containsExactly("private ❌ one", "private ❌ three", "public four");
+        assertThat(interaction.channel().contains("public two")).as("only a cancelled answer is taken back")
+                .isEqualTo(how != Abandon.CANCEL);
+    }
+
+    @ParameterizedTest
+    @EnumSource(mode = EnumSource.Mode.EXCLUDE, names = "CANCEL")
+    void anErrorWaitsForAPublicAnswerItsCallerGaveUpOn(Abandon how) {
+        interaction.hold();
+
+        how.accept(source.send(MessageCreateData.fromContent("slow")));
+        source.error("two");
+        assertThat(interaction.requests()).as("the slow answer is not taken for the thinking message")
+                .containsExactly("defer", "send slow");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("public slow", "private ❌ two");
+        assertThat(interaction.requests()).containsExactly("defer", "send slow", "send ❌ two");
+    }
+
+    @Test
+    void cancellingAPublicAnswerCancelsItsRequest() {
+        interaction.hold();
+
+        source.send(MessageCreateData.fromContent("one")).cancel(true);
+        source.error("two");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("private ❌ two");
+    }
+
+    @Test
+    void anErrorGivenOnceAReplyHasArrivedIsSentRightAway() {
+        interaction.hold();
+        var requestsOfTheCallback = new ArrayList<String>();
+
+        source.send(MessageCreateData.fromContent("one")).thenRun(() -> {
+            source.error("two");
+            requestsOfTheCallback.addAll(interaction.requests());
+        });
+        interaction.answerAll();
+
+        assertThat(requestsOfTheCallback).containsExactly("defer", "send one", "send ❌ two");
+    }
+
+    /** The ways a caller can complete the future it got before Discord does. */
+    enum Abandon implements Consumer<CompletableFuture<?>> {
+        CANCEL {
+            @Override
+            public void accept(CompletableFuture<?> answer) {
+                assertThat(answer.cancel(true)).isTrue();
+            }
+        },
+        TIME_OUT {
+            @Override
+            public void accept(CompletableFuture<?> answer) {
+                assertThat(answer.orTimeout(1, TimeUnit.MILLISECONDS)).failsWithin(10, TimeUnit.SECONDS);
+            }
+        },
+        TIME_OUT_WITH_A_DEFAULT {
+            @Override
+            public void accept(CompletableFuture<?> answer) {
+                assertThat(answer.completeOnTimeout(null, 1, TimeUnit.MILLISECONDS)).succeedsWithin(10, TimeUnit.SECONDS);
+            }
         }
     }
 
