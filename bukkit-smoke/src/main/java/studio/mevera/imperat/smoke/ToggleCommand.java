@@ -10,10 +10,11 @@ import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
 
 /**
- * An argument named like the Brigadier node that Imperat builds for switches. The self test registers it while the
- * server is running: if its tree cannot be built, only that check fails. At the start, it would fail the whole run.
+ * An argument named like the Brigadier node that Imperat builds for switches, and flags on the command itself instead of
+ * a subcommand. The self test registers it while the server is running: if its tree cannot be built, only that check
+ * fails. At the start, it would fail the whole run.
  */
-@RootCommand(ToggleCommand.NAME)
+@RootCommand({ToggleCommand.NAME, "smktoggle"})
 @Description("Has an argument named 'switch'")
 public final class ToggleCommand {
 

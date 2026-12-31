@@ -54,6 +54,7 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("argument-named-switch-before-flags", "smoketoggle lamp -silent -delay 5",
                     "toggle switch=lamp delay=5 silent=true"),
             new Scenario("argument-named-switch-after-flags", "smoketoggle -delay 5 -silent lamp",
-                    "toggle switch=lamp delay=5 silent=true")
+                    "toggle switch=lamp delay=5 silent=true"),
+            new Scenario("root-flags-with-alias", "smktoggle -delay 5 lamp -silent", "toggle switch=lamp delay=5 silent=true")
     );
 }
