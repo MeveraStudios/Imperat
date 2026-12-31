@@ -321,6 +321,8 @@ class MappedArgumentTest {
             assertThat(argument.isGreedy()).isEqualTo(originalArgument.isGreedy());
             assertThat(argument.format()).isEqualTo(originalArgument.format());
             assertThat(mapped.tokenizeValue(argument, " a  b ")).isEqualTo(original.tokenizeValue(originalArgument, " a  b "));
+            assertThat(mapped.readsTextAsTyped(argument("value", mapped, true)))
+                    .isEqualTo(original.readsTextAsTyped(argument("value", original, true)));
             assertThat(mapped.getPriority()).isEqualTo(original.getPriority());
             assertThat(mapped.unmapped()).isSameAs(original);
             assertThat(mapped.map(Object.class, value -> value).unmapped()).isSameAs(original);
@@ -340,6 +342,28 @@ class MappedArgumentTest {
 
         var town = ARENAS.get("old town");
         assertThat(received).containsExactly(town, Optional.of(town), town, "old");
+    }
+
+    @Test
+    void theMapperOfAGreedyArgumentGetsTheTextAsTyped() {
+        var imperat = imperat(Arena.class, string().map(Arena.class, Arena::new));
+
+        for (String command : List.of("rename", "maybe", "later")) {
+            var result = execute(imperat, "arena " + command + "  old  \"big  town\" ");
+
+            assertThat(Objects.requireNonNull(result.getExecutionContext().getParsedArgument("arena")).getArgumentRawInput())
+                    .isEqualTo("old  \"big  town\"");
+        }
+
+        var typed = new Arena("old  \"big  town\"");
+        assertThat(received).containsExactly(typed, Optional.of(typed), typed);
+    }
+
+    @Test
+    void anUnknownGreedyValueIsShownAsTyped() {
+        execute(imperat(Arena.class, arena()), "arena rename old  \"big  town\"");
+
+        assertThat(messages.toString()).contains("Unknown Arena 'old  \"big  town\"'");
     }
 
     @Test

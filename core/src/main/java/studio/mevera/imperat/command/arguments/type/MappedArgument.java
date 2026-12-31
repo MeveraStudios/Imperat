@@ -90,7 +90,10 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
         }
         R mapped = mapper.map(context, value);
         if (mapped == null) {
-            throw new ArgumentParseException(ResponseKey.UNKNOWN_VALUE, cursor.slice(start, cursor.position()))
+            String input = readsTextAsTyped(argument)
+                                   ? cursor.textAsTyped(start, cursor.position())
+                                   : cursor.slice(start, cursor.position());
+            throw new ArgumentParseException(ResponseKey.UNKNOWN_VALUE, input)
                           .withPlaceholder("value_type", wrappedType().getRawType().getSimpleName());
         }
         return mapped;
@@ -134,6 +137,11 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
     @Override
     public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
         return original.hasVariableTokenCount(argument, config);
+    }
+
+    @Override
+    public boolean readsTextAsTyped(@NotNull Argument<S> argument) {
+        return original.readsTextAsTyped(argument);
     }
 
     @Override
