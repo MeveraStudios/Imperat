@@ -15,6 +15,7 @@ import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import net.kyori.adventure.text.Component;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import studio.mevera.imperat.annotations.types.Context;
@@ -28,6 +29,9 @@ import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
+import studio.mevera.imperat.context.CommandContext;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -191,6 +195,27 @@ final class VelocityImperatTest {
     }
 
     @Test
+    void anArgumentTypeOfTheUserReplacesTheOneOfTheModule() {
+        Player bob = proxy.join("Bob");
+        imperat = VelocityImperat.builder(plugin, proxy.server).argType(Player.class, new AlwaysThePlayer(bob)).build();
+        imperat.registerCommand(command);
+
+        proxy.execute(ann, "friend add nobody");
+
+        assertThat(command.calls).containsExactly(Arrays.asList(ann, bob, null, false, 3));
+    }
+
+    @Test
+    void aContextArgumentOfTheUserReplacesTheOneOfTheModule() {
+        Player bob = proxy.join("Bob");
+        imperat = VelocityImperat.builder(plugin, proxy.server).contextArgumentProvider(Player.class, (context, parameter) -> bob).build();
+        imperat.registerCommand(new ContextCommand());
+        proxy.execute(ann, "context");
+
+        verify(bob).sendRichMessage("found");
+    }
+
+    @Test
     void aPlayerInTheContextIsTheSender() {
         imperat.registerCommand(new ContextCommand());
 
@@ -249,6 +274,22 @@ final class VelocityImperatTest {
         when(plugins.fromInstance(plugin)).thenReturn(java.util.Optional.of(container));
         imperat.shutdownPlatform();
         verify(executor).shutdown();
+    }
+
+    private static final class AlwaysThePlayer extends SimpleArgumentType<VelocityCommandSource, Player> {
+
+        private final Player player;
+
+        private AlwaysThePlayer(Player player) {
+            this.player = player;
+        }
+
+        @Override
+        public Player parse(
+                @NotNull CommandContext<VelocityCommandSource> context, @NotNull Argument<VelocityCommandSource> argument, @NotNull String input
+        ) {
+            return player;
+        }
     }
 
     @RootCommand({"friend", "f"})

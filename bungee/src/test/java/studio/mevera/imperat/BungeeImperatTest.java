@@ -9,6 +9,7 @@ import net.md_5.bungee.api.config.ServerInfo;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.plugin.Plugin;
 import net.md_5.bungee.api.plugin.PluginDescription;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,9 @@ import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
+import studio.mevera.imperat.context.CommandContext;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -176,6 +180,18 @@ final class BungeeImperatTest {
                 .endsWith("A server with the name 'nowhere' doesn't seem to exist");
     }
 
+    @Test
+    void anArgumentTypeOfTheUserReplacesTheOneOfTheModule() {
+        ProxiedPlayer bob = proxy.join("Bob");
+        imperat.unregisterAllCommands();
+        imperat = BungeeImperat.builder(plugin).argType(ProxiedPlayer.class, new AlwaysThePlayer(bob)).build();
+        imperat.registerCommand(command);
+
+        proxy.execute(ann, "friend add nobody");
+
+        assertThat(command.calls).containsExactly(Arrays.asList(ann, bob, null, false, 3));
+    }
+
     // ---------------------------------------------------------------- completing
 
     @Test
@@ -266,6 +282,22 @@ final class BungeeImperatTest {
         @Override
         public void onDisable() {
             disabled++;
+        }
+    }
+
+    private static final class AlwaysThePlayer extends SimpleArgumentType<BungeeCommandSource, ProxiedPlayer> {
+
+        private final ProxiedPlayer player;
+
+        private AlwaysThePlayer(ProxiedPlayer player) {
+            this.player = player;
+        }
+
+        @Override
+        public ProxiedPlayer parse(
+                @NotNull CommandContext<BungeeCommandSource> context, @NotNull Argument<BungeeCommandSource> argument, @NotNull String input
+        ) {
+            return player;
         }
     }
 
