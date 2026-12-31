@@ -13,6 +13,7 @@ import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
+import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -21,8 +22,10 @@ import studio.mevera.imperat.context.CommandSource;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The Discord user who ran a command, either as a slash command or as a text message
@@ -43,8 +46,14 @@ public final class JdaCommandSource implements CommandSource {
     private final @Nullable JdaPrivateReplier privateReplier;
     private final String label;
     private final String commandPath;
-    /** Slash only: whether the deferred "thinking…" response has been replaced or removed. */
-    private final AtomicBoolean originalUsed = new AtomicBoolean(false);
+    /** Slash only: completes once JDA has the latest answer. JDA sends answers in the order it gets them. */
+    private final AtomicReference<CompletableFuture<Void>> latestAnswer =
+            new AtomicReference<>(CompletableFuture.completedFuture(null));
+    /**
+     * Slash only: whether the deferred "thinking…" response is gone. As long as it is there, Discord puts the
+     * next answer in its place, as visible as it was. Only the answer whose turn it is reads or replaces this.
+     */
+    private CompletableFuture<Boolean> thinkingGone = CompletableFuture.completedFuture(false);
 
     private JdaCommandSource(
             @Nullable SlashCommandInteractionEvent slash,
@@ -234,12 +243,9 @@ public final class JdaCommandSource implements CommandSource {
      */
     public @NotNull CompletableFuture<Message> send(@NotNull MessageCreateData data) {
         if (slash != null) {
-            if (!slash.isAcknowledged()) {
-                originalUsed.set(true);
-                return slash.reply(data).submit().thenCompose(hook -> hook.retrieveOriginal().submit());
-            }
-            originalUsed.set(true);
-            return slash.getHook().sendMessage(data).submit();
+            return answerPublicly(() -> slash.isAcknowledged()
+                                                ? slash.getHook().sendMessage(data).submit()
+                                                : slash.reply(data).submit().thenCompose(hook -> hook.retrieveOriginal().submit()));
         }
         return requireMessage().getMessage().reply(data)
                        .mentionRepliedUser(false)
@@ -250,19 +256,14 @@ public final class JdaCommandSource implements CommandSource {
     /**
      * Answers the command so only the member sees it. A slash command answers ephemerally (removing
      * the public "thinking…" response first); a text command goes through the {@link JdaPrivateReplier}.
+     *
+     * <p>If the "thinking…" response cannot be removed, the answer is sent all the same, and Discord shows it
+     * in place of that response, to everyone. A response the command already gave through the event's own
+     * {@link InteractionHook} is no longer "thinking…" and stays.</p>
      */
     public @NotNull CompletableFuture<Void> sendPrivately(@NotNull MessageCreateData data) {
         if (slash != null) {
-            if (!slash.isAcknowledged()) {
-                originalUsed.set(true);
-                return slash.reply(data).setEphemeral(true).submit().thenApply(ignored -> null);
-            }
-            InteractionHook hook = slash.getHook();
-            CompletableFuture<Void> cleared = originalUsed.getAndSet(true)
-                                                      ? CompletableFuture.completedFuture(null)
-                                                      : hook.deleteOriginal().submit().exceptionally(error -> null);
-            return cleared.thenCompose(ignored -> hook.sendMessage(data).setEphemeral(true).submit())
-                           .thenApply(ignored -> null);
+            return answerPrivately(data);
         }
         MessageReceivedEvent event = requireMessage();
         if (privateReplier == null) {
@@ -274,40 +275,119 @@ public final class JdaCommandSource implements CommandSource {
     /** Answers publicly with plain text. */
     @Override
     public void reply(String message) {
+        MessageCreateData data = MessageCreateData.fromContent(message);
         if (slash != null) {
-            respondSlash(message, false);
+            logFailure(answerPublicly(() -> submit(data, false)));
         } else {
-            send(MessageCreateData.fromContent(message));
+            send(data);
         }
     }
 
-    /** A warning: ephemeral for slash commands, a reply for text commands. */
+    /** A warning: ephemeral for slash commands, like {@link #sendPrivately}; a reply for text commands. */
     @Override
     public void warn(String message) {
-        if (slash != null) {
-            respondSlash("⚠️ " + message, true);
-        } else {
-            send(MessageCreateData.fromContent("⚠️ " + message));
-        }
+        alert("⚠️ " + message);
     }
 
-    /** An error: ephemeral for slash commands, a reply for text commands. */
+    /** An error: ephemeral for slash commands, like {@link #sendPrivately}; a reply for text commands. */
     @Override
     public void error(String message) {
+        alert("❌ " + message);
+    }
+
+    private void alert(String message) {
+        MessageCreateData data = MessageCreateData.fromContent(message);
         if (slash != null) {
-            respondSlash("❌ " + message, true);
+            logFailure(answerPrivately(data));
         } else {
-            send(MessageCreateData.fromContent("❌ " + message));
+            send(data);
         }
     }
 
-    private void respondSlash(String text, boolean ephemeral) {
-        originalUsed.set(true);
-        if (slash.isAcknowledged()) {
-            slash.getHook().sendMessage(text).setEphemeral(ephemeral).queue();
-        } else {
-            slash.reply(text).setEphemeral(ephemeral).queue();
+    // ---------------------------------------------------------------- answering a slash command
+
+    /** Answers right away, unless a private answer before it still waits for the "thinking…" response to go. */
+    private <T> CompletableFuture<T> answerPublicly(Supplier<CompletableFuture<T>> answer) {
+        CompletableFuture<Void> handedOver = new CompletableFuture<>();
+        CompletableFuture<Void> earlier = latestAnswer.getAndSet(handedOver);
+        if (earlier.isDone()) {
+            return handOver(handedOver, () -> replaceThinking(answer.get()));
         }
+        // Fails with the same exception as the future JDA returns above.
+        CompletableFuture<T> sent = new CompletableFuture<>();
+        earlier.thenCompose(ignored -> handOver(handedOver, () -> replaceThinking(answer.get()))).whenComplete((result, failure) -> {
+            if (failure == null) {
+                sent.complete(result);
+            } else {
+                sent.completeExceptionally(causeOf(failure));
+            }
+        });
+        return sent;
+    }
+
+    private CompletableFuture<Void> answerPrivately(MessageCreateData data) {
+        CompletableFuture<Void> handedOver = new CompletableFuture<>();
+        return latestAnswer.getAndSet(handedOver)
+                       .thenCompose(ignored -> removeThinking())
+                       .thenCompose(ignored -> handOver(handedOver, () -> submit(data, true)));
+    }
+
+    private CompletableFuture<Void> submit(MessageCreateData data, boolean ephemeral) {
+        RestAction<?> answer = slash.isAcknowledged()
+                                       ? slash.getHook().sendMessage(data).setEphemeral(ephemeral)
+                                       : slash.reply(data).setEphemeral(ephemeral);
+        return answer.submit().thenApply(ignored -> null);
+    }
+
+    /** Gives JDA an answer and lets the next one follow, also when JDA does not take it. */
+    private static <T> T handOver(CompletableFuture<Void> handedOver, Supplier<T> answer) {
+        try {
+            return answer.get();
+        } finally {
+            handedOver.complete(null);
+        }
+    }
+
+    /** Notes that the "thinking…" response is gone once Discord has shown this public answer. */
+    private <T> CompletableFuture<T> replaceThinking(CompletableFuture<T> sent) {
+        CompletableFuture<Boolean> replaced = sent.handle((ignored, failure) -> failure == null);
+        thinkingGone = thinkingGone.thenCompose(gone -> gone ? CompletableFuture.completedFuture(true) : replaced);
+        return sent;
+    }
+
+    /**
+     * Makes sure the next answer decides its own visibility. Never fails: an answer that turns out public is
+     * better than a lost one.
+     */
+    private CompletableFuture<Boolean> removeThinking() {
+        thinkingGone = thinkingGone
+                               .thenCompose(gone -> gone || !slash.isAcknowledged()
+                                                            ? CompletableFuture.completedFuture(null)
+                                                            : deleteThinking(slash.getHook()))
+                               .handle((ignored, failure) -> true);
+        return thinkingGone;
+    }
+
+    /** Deletes the original response, unless the command already answered with it through the event's hook. */
+    private static CompletableFuture<Void> deleteThinking(InteractionHook hook) {
+        return hook.retrieveOriginal().submit()
+                       .handle((original, failure) -> original == null || original.getFlags().contains(Message.MessageFlag.LOADING))
+                       .thenCompose(thinking -> thinking
+                                                        ? hook.deleteOriginal().submit()
+                                                        : CompletableFuture.completedFuture(null));
+    }
+
+    /** Reports a failure the way {@link RestAction#queue()} does. */
+    private static void logFailure(CompletableFuture<?> sent) {
+        sent.whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                RestAction.getDefaultFailure().accept(causeOf(failure));
+            }
+        });
+    }
+
+    private static Throwable causeOf(Throwable failure) {
+        return failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
     }
 
     private MessageReceivedEvent requireMessage() {

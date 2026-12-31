@@ -1,0 +1,379 @@
+package studio.mevera.imperat;
+
+import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.interactions.InteractionHook;
+import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.restaction.WebhookMessageDeleteAction;
+import net.dv8tion.jda.api.utils.messages.MessageCreateData;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.Permission;
+import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.exception.UnsupportedInvocationException;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static studio.mevera.imperat.SlashInvoker.text;
+
+/** What the channel gets to see of a slash command's answers. */
+@DisplayName("Slash command answers")
+final class SlashAnswerTest {
+
+    private final Consumer<? super Throwable> jdaFailureHandler = RestAction.getDefaultFailure();
+    private final List<Throwable> loggedFailures = new CopyOnWriteArrayList<>();
+
+    private final FakeInteraction interaction = FakeInteraction.deferred();
+    private final JdaCommandSource source = JdaCommandSource.ofSlash(interaction.event());
+
+    @BeforeEach
+    void collectLoggedFailures() {
+        RestAction.setDefaultFailure(loggedFailures::add);
+    }
+
+    @AfterEach
+    void restoreFailureHandler() {
+        RestAction.setDefaultFailure(jdaFailureHandler);
+    }
+
+    // ---------------------------------------------------------------- the first answer
+
+    @Test
+    void anErrorAsTheFirstAnswerIsPrivate() {
+        source.error("no");
+
+        assertThat(interaction.channel()).containsExactly("private ❌ no");
+        assertThat(interaction.requests()).containsExactly("defer", "get original", "delete original", "send ❌ no");
+    }
+
+    @Test
+    void aWarningAsTheFirstAnswerIsPrivate() {
+        source.warn("careful");
+
+        assertThat(interaction.channel()).containsExactly("private ⚠️ careful");
+        assertThat(interaction.requests()).containsExactly("defer", "get original", "delete original", "send ⚠️ careful");
+    }
+
+    @Test
+    void aReplyAsTheFirstAnswerReplacesTheThinkingMessage() {
+        source.reply("hi");
+
+        assertThat(interaction.channel()).containsExactly("public hi");
+        assertThat(interaction.requests()).containsExactly("defer", "send hi");
+    }
+
+    @Test
+    void anErrorBeforeTheAcknowledgementIsTheResponseItself() {
+        var unacknowledged = new FakeInteraction();
+        var source = JdaCommandSource.ofSlash(unacknowledged.event());
+
+        source.error("one");
+        source.warn("two");
+        source.reply("three");
+
+        assertThat(unacknowledged.channel()).containsExactly("private ❌ one", "private ⚠️ two", "public three");
+        assertThat(unacknowledged.requests()).containsExactly("respond ❌ one", "send ⚠️ two", "send three");
+    }
+
+    @Test
+    void aReplyBeforeTheAcknowledgementStaysNextToALaterError() {
+        var unacknowledged = new FakeInteraction();
+        var source = JdaCommandSource.ofSlash(unacknowledged.event());
+
+        source.reply("one");
+        source.error("two");
+
+        assertThat(unacknowledged.channel()).containsExactly("public one", "private ❌ two");
+        assertThat(unacknowledged.requests()).doesNotContain("delete original");
+    }
+
+    // ---------------------------------------------------------------- several answers
+
+    @Test
+    void severalPrivateAnswersKeepTheirOrder() {
+        interaction.hold();
+
+        source.error("one");
+        source.warn("two");
+        var third = source.sendPrivately(MessageCreateData.fromContent("three"));
+        source.error("four");
+        assertThat(interaction.requests()).as("nothing is sent before the thinking message is gone")
+                .containsExactly("defer", "get original");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("private ❌ one", "private ⚠️ two", "private three", "private ❌ four");
+        assertThat(interaction.requests()).containsExactly(
+                "defer", "get original", "delete original", "send ❌ one", "send ⚠️ two", "send three", "send ❌ four");
+        assertThat(third).isCompletedWithValue(null);
+    }
+
+    @Test
+    void publicAnswersAfterAnErrorStayPublic() {
+        interaction.hold();
+
+        source.error("one");
+        source.reply("two");
+        var third = source.send(MessageCreateData.fromContent("three"));
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("private ❌ one", "public two", "public three");
+        assertThat(interaction.requests()).containsExactly(
+                "defer", "get original", "delete original", "send ❌ one", "send two", "send three");
+        assertThat(third.join().getContentRaw()).isEqualTo("three");
+    }
+
+    @Test
+    void anErrorAfterAReplyIsPrivateAndKeepsTheReply() {
+        interaction.hold();
+
+        source.reply("one");
+        source.error("two");
+        source.reply("three");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("public one", "private ❌ two", "public three");
+        assertThat(interaction.requests()).containsExactly("defer", "send one", "send ❌ two", "send three");
+    }
+
+    @Test
+    void repliesDoNotWaitForEachOther() {
+        interaction.hold();
+
+        source.reply("one");
+        source.reply("two");
+
+        assertThat(interaction.requests()).containsExactly("defer", "send one", "send two");
+    }
+
+    @Test
+    void answersOfSeveralThreadsAreAllPrivate() throws Exception {
+        int threadCount = 8;
+        int answersEach = 5;
+        var start = new CyclicBarrier(threadCount);
+        var threads = IntStream.range(0, threadCount).mapToObj(number -> new Thread(() -> {
+            await(start);
+            for (int answer = 0; answer < answersEach; answer++) {
+                source.error(number + "-" + answer);
+            }
+        })).toList();
+
+        interaction.hold();
+        threads.forEach(Thread::start);
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).hasSize(threadCount * answersEach).allMatch(message -> message.startsWith("private "));
+        assertThat(interaction.requests()).containsOnlyOnce("delete original");
+        for (int number = 0; number < threadCount; number++) {
+            String ofThread = "private ❌ " + number + "-";
+            assertThat(interaction.channel()).filteredOn(message -> message.startsWith(ofThread))
+                    .containsExactlyElementsOf(IntStream.range(0, answersEach).mapToObj(answer -> ofThread + answer).toList());
+        }
+    }
+
+    @Test
+    void errorsOfTwoThreadsBeforeTheAcknowledgementAreBothPrivate() throws Exception {
+        for (int round = 0; round < 50; round++) {
+            var unacknowledged = new FakeInteraction();
+            var source = JdaCommandSource.ofSlash(unacknowledged.event());
+            var start = new CyclicBarrier(2);
+            var threads = List.of(
+                    new Thread(() -> { await(start); source.error("one"); }),
+                    new Thread(() -> { await(start); source.warn("two"); }));
+            threads.forEach(Thread::start);
+            for (Thread thread : threads) {
+                thread.join();
+            }
+
+            assertThat(unacknowledged.channel()).containsExactlyInAnyOrder("private ❌ one", "private ⚠️ two");
+        }
+        assertThat(loggedFailures).isEmpty();
+    }
+
+    private static void await(CyclicBarrier barrier) {
+        try {
+            barrier.await();
+        } catch (Exception interrupted) {
+            throw new IllegalStateException(interrupted);
+        }
+    }
+
+    // ---------------------------------------------------------------- answers the command sent past its source
+
+    @Test
+    void anAnswerSentThroughTheHookIsNotDeleted() {
+        interaction.event().getHook().editOriginal("done").queue();
+
+        source.error("but the DM failed");
+
+        assertThat(interaction.channel()).containsExactly("public done", "private ❌ but the DM failed");
+    }
+
+    @Test
+    void anErrorAfterTheCommandDeletedTheOriginalIsPrivate() {
+        interaction.event().getHook().deleteOriginal().queue();
+
+        source.error("one");
+        source.error("two");
+
+        assertThat(interaction.channel()).containsExactly("private ❌ one", "private ❌ two");
+        assertThat(loggedFailures).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- failures
+
+    @Test
+    void aFailedRemovalDoesNotLoseTheMessages() {
+        interaction.refuse("delete original");
+
+        source.error("one");
+        source.error("two");
+        source.reply("three");
+
+        assertThat(interaction.requests()).endsWith("send ❌ one", "send ❌ two", "send three");
+        assertThat(interaction.channel()).hasSize(3).endsWith("private ❌ two", "public three");
+    }
+
+    @Test
+    void theThinkingMessageIsRemovedWhenItCannotBeLookedAt() {
+        interaction.refuse("get original");
+
+        source.error("one");
+
+        assertThat(interaction.channel()).containsExactly("private ❌ one");
+    }
+
+    @Test
+    void aRemovalJdaRejectsDoesNotLoseTheMessages() {
+        InteractionHook hook = interaction.event().getHook();
+        WebhookMessageDeleteAction rejected = mock(WebhookMessageDeleteAction.class);
+        when(rejected.submit()).thenThrow(new RejectedExecutionException("stopped"));
+        when(hook.deleteOriginal()).thenReturn(rejected);
+
+        source.error("one");
+        source.error("two");
+
+        assertThat(interaction.requests()).endsWith("send ❌ one", "send ❌ two");
+    }
+
+    @Test
+    void aFailedAnswerIsLoggedAndDoesNotHoldUpTheNext() {
+        interaction.hold().refuse("send ❌ one").refuse("send two");
+
+        source.error("one");
+        source.reply("two");
+        source.error("three");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("private ❌ three");
+        assertThat(loggedFailures).extracting(Throwable::getMessage).containsExactly("send ❌ one", "send two");
+        assertThat(loggedFailures).allMatch(FakeInteraction.Refused.class::isInstance);
+    }
+
+    @Test
+    void anErrorAboutAFailedReplyIsPrivate() {
+        interaction.hold().refuse("send hi");
+
+        source.reply("hi");
+        source.error("could not answer");
+        interaction.answerAll();
+
+        assertThat(interaction.channel()).containsExactly("private ❌ could not answer");
+        assertThat(loggedFailures).hasSize(1);
+    }
+
+    @Test
+    void aTextDiscordCannotTakeIsReportedToTheCaller() {
+        String tooLong = "x".repeat(Message.MAX_CONTENT_LENGTH + 1);
+
+        assertThatThrownBy(() -> source.reply(tooLong)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> source.error(tooLong)).isInstanceOf(IllegalArgumentException.class);
+        source.error("too long");
+        assertThatThrownBy(() -> source.reply("")).isInstanceOf(IllegalStateException.class);
+
+        assertThat(interaction.channel()).containsExactly("private ❌ too long");
+    }
+
+    @Test
+    void theFutureOfAPublicAnswerFailsWithDiscordsOwnError() {
+        interaction.hold().refuse("send at once").refuse("send in turn");
+        var failures = new ArrayList<Throwable>();
+
+        source.send(MessageCreateData.fromContent("at once")).whenComplete((sent, failure) -> failures.add(failure));
+        interaction.answerAll();
+        source.sendPrivately(MessageCreateData.fromContent("one"));
+        source.send(MessageCreateData.fromContent("in turn")).whenComplete((sent, failure) -> failures.add(failure));
+        interaction.answerAll();
+
+        assertThat(failures).hasSize(2).allMatch(FakeInteraction.Refused.class::isInstance);
+        assertThat(loggedFailures).as("the caller has the future").isEmpty();
+    }
+
+    // ---------------------------------------------------------------- what the framework reports
+
+    @Test
+    void aRefusedCommandAnswersPrivately() {
+        var invoker = new SlashInvoker(JdaImperat.builder(SlashInvoker.jda()).permissionChecker((source, permission) -> false))
+                              .register("purge", new Purge());
+
+        assertThat(channelAfter(invoker, "purge", "ok"))
+                .containsExactly("private ❌ You don't have permission to use this command.");
+    }
+
+    @Test
+    void anUnexpectedExceptionAnswersPrivately() {
+        var invoker = new SlashInvoker().register("purge", new Purge());
+
+        assertThat(channelAfter(invoker, "purge", "crash")).singleElement().asString().startsWith("private ❌ ");
+        assertThat(channelAfter(invoker, "purge", "reply and crash")).hasSize(2)
+                .startsWith("public working").last().asString().startsWith("private ❌ ");
+    }
+
+    @Test
+    void theModulesOwnErrorsArePrivate() {
+        var invoker = new SlashInvoker().register("purge", new Purge());
+
+        assertThat(channelAfter(invoker, "purge", "text only")).containsExactly("private ❌ only as text");
+    }
+
+    private static List<String> channelAfter(SlashInvoker invoker, String command, String how) {
+        var interaction = new FakeInteraction();
+        invoker.invoke(interaction.event(), command, Map.of("how", text(how)));
+        return interaction.channel();
+    }
+
+    @RootCommand("purge")
+    @Permission("purge")
+    public static final class Purge {
+
+        @Execute
+        public void purge(JdaCommandSource source, @Named("how") String how) throws UnsupportedInvocationException {
+            switch (how) {
+                case "reply and crash" -> {
+                    source.reply("working");
+                    throw new IllegalArgumentException("crash");
+                }
+                case "crash" -> throw new IllegalArgumentException("crash");
+                case "text only" -> throw new UnsupportedInvocationException("only as text");
+                default -> source.reply("purged");
+            }
+        }
+    }
+}
