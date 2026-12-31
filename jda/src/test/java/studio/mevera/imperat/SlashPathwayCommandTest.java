@@ -184,6 +184,55 @@ final class SlashPathwayCommandTest {
     }
 
     @Test
+    void aBuiltSubcommandAttachedToAnArgumentOfAPathwayKeepsThatOption() {
+        invoker.register(Command.create(invoker.imperat(), "rank")
+                                 .pathway(CommandPathway.<JdaCommandSource>builder()
+                                                  .arguments(Argument.requiredText("rank"))
+                                                  .arguments(Argument.literal(invoker.imperat(), "list"))
+                                                  .execute((source, ctx) -> calls.add("list " + ctx.getArgument("rank"))))
+                                 .subCommand(Command.create(invoker.imperat(), "top")
+                                                     .pathway(CommandPathway.<JdaCommandSource>builder()
+                                                                      .arguments(Argument.requiredInt("page"))
+                                                                      .execute((source, ctx) -> calls.add(
+                                                                              "top " + ctx.getArgument("rank") + " " + ctx.getArgument("page"))))
+                                                     .build(), "<rank>")
+                                 .build());
+
+        assertThat(shown("rank")).containsExactlyInAnyOrder("list: rank!", "top: rank! page!");
+
+        invoker.invoke("rank list", Map.of("rank", text("mod")));
+        invoker.invoke("rank top", Map.of("rank", text("mod"), "page", integer(2)));
+        assertThat(calls).containsExactly("list mod", "top mod 2");
+    }
+
+    @Test
+    void aSubcommandAttachedBehindALiteralIsShownBehindIt() {
+        var nested = new SlashInvoker().register("warp", new NestedWarpDeletion());
+        invoker.register("warp", new WarpDeletion());
+
+        assertThat(shown("warp"))
+                .containsExactly("go-to delete: name! world", "go-to share-with: name! player! world")
+                .containsExactlyElementsOf(shown(nested, "warp"));
+
+        invoker.invoke("warp go-to delete", Map.of("name", text("my base")));
+        invoker.invoke("warp go-to delete", Map.of("name", text("base"), "world", text("nether")));
+        invoker.invoke("warp go-to share-with", Map.of("name", text("base"), "player", text("bob")));
+        assertThat(calls).containsExactly("delete my base null", "delete base nether", "share base with bob");
+    }
+
+    @Test
+    void aSubcommandWithPathwaysOfItsOwnRunsAsARootToo() {
+        invoker.register("item", new Market()); // The last of its two roots, so "market" is there too.
+
+        assertThat(shown("market")).containsExactly("item sell: price!");
+        assertThat(shown("item")).containsExactly("sell: price!");
+
+        invoker.invoke("market item sell", Map.of("price", integer(3)));
+        invoker.invoke("item sell", Map.of("price", integer(3)));
+        assertThat(calls).containsExactly("sell 3", "sell 3");
+    }
+
+    @Test
     void classesThatShareARootShareItsSlashCommand() {
         invoker.register("warp", new Warp());
         invoker.imperat().registerCommand(new MoreWarp());
@@ -233,6 +282,17 @@ final class SlashPathwayCommandTest {
 
         invoker.invoke("ping", Map.of("target", text("a b")));
         assertThat(calls).containsExactly("ping a b null");
+    }
+
+    @Test
+    void aSubcommandAttachedBehindASiblingKeepsItsPlace() {
+        invoker.register("home", new SiblingHome());
+
+        // The tree has "delete" behind "set", but a group "set" would take the working "set" away from Discord.
+        assertThat(shown("home")).containsExactly("delete: name!", "set: name!");
+
+        invoker.invoke("home set", Map.of("name", text("base")));
+        assertThat(calls).containsExactly("set base");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -467,6 +527,106 @@ final class SlashPathwayCommandTest {
             @Execute
             public void top(JdaCommandSource source, @InheritedArg @Named("rank") String rank, @Named("page") @Optional Integer page) {
                 calls.add("top " + rank + " " + page);
+            }
+        }
+    }
+
+    @RootCommand("warp")
+    public final class WarpDeletion {
+
+        @PathwayCommand("warp go-to <name> [world]")
+        public void goTo(JdaCommandSource source, @Named("name") String name, @Named("world") @Optional String world) {
+            calls.add("go to " + name + " in " + world);
+        }
+
+        @SubCommand(value = "delete", attachTo = "<name>")
+        public final class Delete {
+
+            @Execute
+            public void delete(
+                    JdaCommandSource source,
+                    @InheritedArg @Named("name") String name,
+                    @InheritedArg @Named("world") @Optional String world
+            ) {
+                calls.add("delete " + name + " " + world);
+            }
+        }
+
+        @SubCommand(value = "share", attachTo = "<name>")
+        public final class Share {
+
+            @SubCommand("with")
+            public void share(JdaCommandSource source, @InheritedArg @Named("name") String name, @Named("player") String player) {
+                calls.add("share " + name + " with " + player);
+            }
+        }
+    }
+
+    @RootCommand("warp")
+    public static final class NestedWarpDeletion {
+
+        @SubCommand("go-to")
+        public static final class GoTo {
+
+            @Execute
+            public void goTo(JdaCommandSource source, @Named("name") String name, @Named("world") @Optional String world) {
+            }
+
+            @SubCommand(value = "delete", attachTo = "<name>")
+            public void delete(
+                    JdaCommandSource source,
+                    @InheritedArg @Named("name") String name,
+                    @InheritedArg @Named("world") @Optional String world
+            ) {
+            }
+
+            @SubCommand(value = "share", attachTo = "<name>")
+            public static final class Share {
+
+                @SubCommand("with")
+                public void share(JdaCommandSource source, @InheritedArg @Named("name") String name, @Named("player") String player) {
+                }
+            }
+        }
+    }
+
+    @RootCommand("market")
+    public final class Market {
+
+        @SubCommand("item")
+        public final class Item {
+
+            @Execute
+            public void show(JdaCommandSource source, @Named("id") int id) {
+                calls.add("item " + id);
+            }
+
+            @PathwayCommand("item sell <price>")
+            public void sell(JdaCommandSource source, @Named("price") int price) {
+                calls.add("sell " + price);
+            }
+        }
+    }
+
+    @RootCommand("home")
+    public final class SiblingHome {
+
+        @Execute
+        public void show(JdaCommandSource source, @Named("name") String name) {
+            calls.add("home " + name);
+        }
+
+        @SubCommand("set")
+        public void set(JdaCommandSource source, @Named("name") String name) {
+            calls.add("set " + name);
+        }
+
+        @SubCommand(value = "delete", attachTo = "<name>")
+        public final class Delete {
+
+            @Execute
+            public void delete(JdaCommandSource source, @InheritedArg @Named("name") String name) {
+                calls.add("delete " + name);
             }
         }
     }

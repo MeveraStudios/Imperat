@@ -19,6 +19,7 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.tree.Node;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -142,14 +143,8 @@ final class SlashCommandMapper {
         for (CommandPathway<JdaCommandSource> usage : command.getDedicatedPathways()) {
             List<String> usagePath = new ArrayList<>(path);
             List<Argument<JdaCommandSource>> parameters = new ArrayList<>();
-            for (Argument<JdaCommandSource> argument : usage.getArguments()) {
-                if (argument.isCommand()) {
-                    // The pathways of @PathwayCommand belong to the root and hold their literals as arguments.
-                    usagePath.add(argument.getName().toLowerCase());
-                } else {
-                    parameters.add(argument);
-                }
-            }
+            // The pathways of @PathwayCommand belong to the root and hold their literals as arguments.
+            splitLiterals(usage.getArguments(), usagePath, parameters);
 
             boolean hasLiterals = usagePath.size() > path.size();
             if (!hasLiterals) {
@@ -171,10 +166,57 @@ final class SlashCommandMapper {
 
         for (Command<JdaCommandSource> sub : command.getSubCommands()) {
             List<String> childPath = new ArrayList<>(path);
+            List<Argument<JdaCommandSource>> inheritedBySub = new ArrayList<>(inheritedForChildren);
+            splitLiterals(argumentsBefore(sub, command), childPath, inheritedBySub);
             childPath.add(sub.getName().toLowerCase());
-            paths.addAll(collectUsagePaths(sub, childPath, inheritedForChildren));
+            paths.addAll(collectUsagePaths(sub, childPath, inheritedBySub));
         }
         return paths;
+    }
+
+    /** Adds the names of the literals to {@code path} and the other arguments to {@code parameters}. */
+    private static void splitLiterals(
+            List<Argument<JdaCommandSource>> arguments,
+            List<String> path,
+            List<Argument<JdaCommandSource>> parameters
+    ) {
+        for (Argument<JdaCommandSource> argument : arguments) {
+            if (argument.isCommand()) {
+                path.add(argument.getName().toLowerCase());
+            } else {
+                parameters.add(argument);
+            }
+        }
+    }
+
+    /**
+     * What stands between the command and its subcommand if that one is attached to an argument: the literals and
+     * arguments of the command's own pathways up to there.
+     *
+     * <p>The tree may also have the subcommand behind a sibling that takes an argument of the same name. Then the
+     * result is empty: shown behind the sibling, it would make that one a group, which Discord cannot run.</p>
+     */
+    private static List<Argument<JdaCommandSource>> argumentsBefore(
+            Command<JdaCommandSource> sub,
+            Command<JdaCommandSource> command
+    ) {
+        Node<JdaCommandSource> root = command.tree().rootNode();
+        Node<JdaCommandSource> attachedTo = sub.tree().rootNode().getParent();
+        List<Argument<JdaCommandSource>> arguments = new ArrayList<>();
+        for (Node<JdaCommandSource> node = attachedTo; node != root; node = node.getParent()) {
+            if (node == null) {
+                return List.of(); // The subcommand was attached to yet another command later.
+            }
+            arguments.addAll(0, node.getOptionalArguments());
+            arguments.add(0, node.getMainArgument());
+        }
+        return isOnAPathwayOf(command, attachedTo) ? arguments : List.of();
+    }
+
+    private static boolean isOnAPathwayOf(Command<JdaCommandSource> command, Node<JdaCommandSource> node) {
+        return node.getTerminalPathways().stream()
+                       .anyMatch(pathway -> command.getDedicatedPathways().stream().anyMatch(own -> own == pathway))
+                       || node.getChildren().stream().anyMatch(child -> isOnAPathwayOf(command, child));
     }
 
     private OptionType mapOptionType(Argument<JdaCommandSource> parameter) {
