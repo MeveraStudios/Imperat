@@ -990,6 +990,52 @@ class FutureArgumentFailureTest {
         assertReportedOnce("missing");
     }
 
+    // A line whose flag value can take several tokens is read more than once, until the rest of the line matches.
+
+    @RootCommand("tagged")
+    public final class FutureNextToAFlagOfSeveralTokens {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("value") CompletableFuture<Lookup> value, @Flag("tags") List<String> tags) {
+            received = value;
+            receivedOther = tags;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"tagged -tags a b missing", "tagged missing -tags a b"})
+    void aFutureNextToAFlagOfSeveralTokensIsReportedOnce(String line) {
+        imperat.registerCommand(new FutureNextToAFlagOfSeveralTokens());
+
+        assertThat(run(line).hasFailed()).isFalse();
+
+        assertThat(receivedOther).isEqualTo(List.of("a", "b"));
+        settle(received);
+        assertThat(received).isCompletedExceptionally();
+        assertReportedOnce("missing");
+    }
+
+    @RootCommand("lookups")
+    public final class FlagWithSeveralFutures {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("number") int number, @Flag("values") List<CompletableFuture<Lookup>> values) {
+            receivedOther = List.copyOf(values);
+        }
+    }
+
+    @Test
+    void onlyTheFuturesOfTheFlagValueThatTheHandlerReceivesAreReported() {
+        imperat.registerCommand(new FlagWithSeveralFutures());
+
+        assertThat(run("lookups -values first ok second 5").hasFailed()).isFalse();
+
+        settle();
+        assertThat((List<?>) receivedOther).hasSize(3);
+        assertThat(messages).containsExactlyInAnyOrder("no result for first", "no result for second");
+        assertThat(printed).isEmpty();
+    }
+
     @RootCommand("samename")
     public final class FlagAndArgumentWithTheSameName {
 

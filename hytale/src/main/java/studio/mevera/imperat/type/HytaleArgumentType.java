@@ -5,6 +5,7 @@ import com.hypixel.hytale.server.core.command.system.suggestion.SuggestionResult
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.HytaleCommandSource;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
@@ -69,6 +70,14 @@ public class HytaleArgumentType<T> extends ArgumentType<HytaleCommandSource, T> 
     @Override
     public boolean isGreedy(Argument<HytaleCommandSource> parameter) {
         return hytaleArgType.isListArgument();
+    }
+
+    /** Hytale declares the number of tokens, so only list arguments leave it open. */
+    @Override
+    public boolean hasVariableTokenCount(
+            @NotNull Argument<HytaleCommandSource> argument, @NotNull ImperatConfig<HytaleCommandSource> config
+    ) {
+        return isGreedy(argument);
     }
 
     @FunctionalInterface

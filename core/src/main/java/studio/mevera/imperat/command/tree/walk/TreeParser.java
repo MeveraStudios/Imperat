@@ -7,6 +7,7 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.tree.CommandTreeMatch;
+import studio.mevera.imperat.command.tree.FlagValueSpans;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.ParseResult;
 import studio.mevera.imperat.command.tree.ParsedNode;
@@ -14,7 +15,6 @@ import studio.mevera.imperat.command.tree.RawInputStream;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
-import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.priority.Priority;
@@ -59,6 +59,9 @@ import java.util.Set;
  * <p>The "no siblings" case is just the degenerate "all siblings failed"
  * with N=1 — the only failure trivially wins. Same code path; no special
  * branching.</p>
+ *
+ * <p>A line with a flag whose value can span different numbers of tokens is walked again when the
+ * declared counts leave no complete match; see {@link FlagValueSpans} for the order.</p>
  */
 public final class TreeParser<S extends CommandSource> {
 
@@ -79,33 +82,110 @@ public final class TreeParser<S extends CommandSource> {
     public @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input)
             throws CommandException {
         RawInputStream<S> stream = RawInputStream.newStream(context, input);
-        int totalTokens = stream.size();
+        FlagValueSpans<S> spans = stream.flagValueSpans();
 
+        Candidate<S> declared = null;
+        CommandException failure = null;
+        try {
+            declared = walk(stream);
+        } catch (studio.mevera.imperat.exception.DuplicateFlagException dup) {
+            throw dup;
+        } catch (CommandException ce) {
+            failure = ce;
+        }
+
+        if (spans.hasAlternatives() && (declared == null || !toMatch(declared).isComplete(stream.size()))) {
+            Candidate<S> alternative = walkAlternatives(stream, declared);
+            if (alternative != null) {
+                return toMatch(alternative);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        return declared == null ? CommandTreeMatch.empty(root.getMainArgument().asCommand()) : toMatch(declared);
+    }
+
+    /**
+     * Repeats the walk with other token counts for the flag values. Of the matches that use the whole
+     * line and bind every flag and required argument, returns the one of the innermost subcommand, and
+     * the first one if several are equal. Returns {@code null} to keep the outcome of the declared
+     * counts, error included. A repeated flag is reported right away: a value never contains a flag
+     * here, so no other count hides the repetition.
+     *
+     * @param declared the outcome of the declared counts; a match must not leave its subcommand
+     */
+    private @Nullable Candidate<S> walkAlternatives(
+            RawInputStream<S> stream, @Nullable Candidate<S> declared
+    ) throws CommandException {
+        FlagValueSpans<S> spans = stream.flagValueSpans();
+        int highestRank = rank(spans.countSubcommandNames(stream, root), true);
+        Candidate<S> match = null;
+        spans.tryAlternatives();
+        do {
+            Candidate<S> found = findWholeLineMatch(stream);
+            if (found != null && (match == null || rank(found) > rank(match))) {
+                match = found;
+            }
+        } while ((match == null || rank(match) < highestRank) && spans.next());
+
+        boolean leavesSubcommand = match != null && declared != null
+                                           && WalkScoring.commandLiterals(match) < WalkScoring.commandLiterals(declared);
+        return leavesSubcommand ? null : match;
+    }
+
+    private @Nullable Candidate<S> findWholeLineMatch(RawInputStream<S> stream) throws CommandException {
         List<Candidate<S>> candidates = new ArrayList<>();
-        List<ParsedNode<S>> path = new ArrayList<>();
-        Failed failure = traverseRoot(root, stream, path, candidates);
+        traverseRoot(root, stream.copyAndSetAtIndex(-1), new ArrayList<>(), candidates);
+
+        // A subcommand that is not complete still wins against the commands above it, as in the first walk.
+        Candidate<S> best = findBest(candidates, stream.size());
+        int depth = best == null ? 0 : WalkScoring.commandLiterals(best);
+        return candidates.stream()
+                       .filter(candidate -> WalkScoring.commandLiterals(candidate) >= depth)
+                       .filter(candidate -> usesWholeLine(toMatch(candidate), stream.size()))
+                       .max(Comparator.<Candidate<S>>comparingInt(this::rank)
+                                    .thenComparingInt(candidate -> WalkScoring.scoreCandidate(candidate, stream.size())))
+                       .orElse(null);
+    }
+
+    /** Matches of an inner subcommand rank higher, and then those that run a handler instead of reporting the usage. */
+    private int rank(Candidate<S> match) {
+        return rank(WalkScoring.commandLiterals(match), match.pathway() != null && match.pathway().isExecutable());
+    }
+
+    private int rank(int subcommands, boolean runsHandler) {
+        return 2 * subcommands + (runsHandler ? 1 : 0);
+    }
+
+    private boolean usesWholeLine(CommandTreeMatch<S> match, int totalTokens) {
+        return match.isComplete(totalTokens) && match.bindsEveryRequiredArgument() && match.bindsEveryFlag();
+    }
+
+    private @Nullable Candidate<S> walk(RawInputStream<S> stream) throws CommandException {
+        List<Candidate<S>> candidates = new ArrayList<>();
+        Failed failure = traverseRoot(root, stream, new ArrayList<>(), candidates);
         if (failure != null && candidates.isEmpty()) {
             throw failure.error();
         }
 
-        if (candidates.isEmpty()) {
-            return CommandTreeMatch.empty(root.getMainArgument().asCommand());
-        }
+        return findBest(candidates, stream.size());
+    }
 
-        Candidate<S> best = candidates.stream()
-                                    .filter(c -> !WalkScoring.hasUnacceptable(c.chain()))
-                                    .max(Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens)))
-                                    .orElse(null);
+    private @Nullable Candidate<S> findBest(List<Candidate<S>> candidates, int totalTokens) {
+        return candidates.stream()
+                       .filter(c -> !WalkScoring.hasUnacceptable(c.chain()))
+                       .max(Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens)))
+                       .orElse(null);
+    }
 
-        if (best == null) {
-            return CommandTreeMatch.empty(root.getMainArgument().asCommand());
-        }
+    private CommandTreeMatch<S> toMatch(Candidate<S> candidate) {
         return new CommandTreeMatch<>(
-                best.chain(),
-                best.trailingFlagResults(),
-                best.command(),
-                best.pathway(),
-                best.consumedIndex()
+                candidate.chain(),
+                candidate.trailingFlagResults(),
+                candidate.command(),
+                candidate.pathway(),
+                candidate.consumedIndex()
         );
     }
 
@@ -293,7 +373,7 @@ public final class TreeParser<S extends CommandSource> {
     ) {
         Command<S> terminalCommand = resolveTerminalCommand(path);
         for (CommandPathway<S> pathway : candidatePathwaysForNode(node)) {
-            TrailingFlags<S> trailing = consumeRemainingFlags(pathway, stream, consumedIndex);
+            TrailingFlags<S> trailing = consumeRemainingFlags(node, pathway, stream, consumedIndex);
             int consumedWithFlags = trailing.consumedIndex();
             boolean fullyConsumed = consumedWithFlags + 1 >= stream.size();
             if (!allowPartial && stream.hasNext() && !fullyConsumed) {
@@ -405,7 +485,9 @@ public final class TreeParser<S extends CommandSource> {
         }
     }
 
-    private TrailingFlags<S> consumeRemainingFlags(CommandPathway<S> pathway, RawInputStream<S> stream, int consumedIndex) {
+    private TrailingFlags<S> consumeRemainingFlags(
+            Node<S> node, CommandPathway<S> pathway, RawInputStream<S> stream, int consumedIndex
+    ) {
         RawInputStream<S> remaining = stream.copyAndSetAtIndex(consumedIndex);
         Map<String, ParseResult<S>> results = null;
         int lastConsumed = consumedIndex;
@@ -426,10 +508,9 @@ public final class TreeParser<S extends CommandSource> {
                 break;
             }
 
-            int needed = studio.mevera.imperat.command.tree.FlagValueDrain.requiredTokenCount(extracted);
             // An empty result for a value flag means "value missing"; parseFlagArgument reports it.
             List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
-                    remaining, needed, token -> isRegisteredFlag(pathway, token));
+                    remaining, extracted, node, token -> isRegisteredFlag(pathway, token));
 
             if (results == null) {
                 results = new LinkedHashMap<>();
@@ -465,14 +546,13 @@ public final class TreeParser<S extends CommandSource> {
         if (inputType == null) {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
-        var attempt = new ParseAttempt(inputStream.getContext());
-        try (var ignored = ParseAttempt.enter(attempt)) {
-            Object parsed = inputType.parse(
-                    inputStream.getContext(),
+        try {
+            var parsed = inputStream.flagValueSpans().parse(
+                    inputType,
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.parsed(flag, joined, parsed, attempt);
+            return ParseResult.parsed(flag, joined, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }
