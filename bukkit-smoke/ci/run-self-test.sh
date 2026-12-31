@@ -49,8 +49,10 @@ while IFS= read -r line; do
 done < <(grep -E "Could not (load|run|pass event).*ImperatSmoke|Error (occurred while (enabling|disabling)|initializing plugin).*ImperatSmoke" "$log")
 
 # A stack trace through the plugin before the first check. Later ones belong to a check, which reports them itself.
-if sed '/\[IMPERAT-SMOKE\]/q' "$log" | grep -qE '^\s+at .*studio\.mevera\.imperat'; then
-  problems+=("The plugin caused an exception while the server started.")
+# Not a pipe into 'grep -q': grep stops at the first match, which breaks sed, and with pipefail that reads as no match.
+startup_frame=$(sed -nE '/\[IMPERAT-SMOKE\]/q; /^\s+at .*studio\.mevera\.imperat/{p;q}' "$log")
+if [ -n "$startup_frame" ]; then
+  problems+=("The plugin caused an exception while the server started:" "$startup_frame")
 fi
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

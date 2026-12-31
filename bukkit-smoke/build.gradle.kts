@@ -58,4 +58,5 @@ tasks.shadowJar {
 
 tasks.test {
     useJUnitPlatform()
+    inputs.file("ci/run-self-test.sh")
 }
