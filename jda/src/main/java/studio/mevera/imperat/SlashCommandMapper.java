@@ -20,6 +20,7 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.tree.Node;
+import studio.mevera.imperat.command.tree.walk.NamedTreeParser;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -146,12 +147,12 @@ final class SlashCommandMapper {
             // The pathways of @PathwayCommand belong to the root and hold their literals as arguments.
             splitLiterals(usage.getArguments(), usagePath, parameters);
 
-            boolean hasLiterals = usagePath.size() > path.size();
-            if (!hasLiterals) {
+            if (NamedTreeParser.isInheritedBySubcommands(usage)) {
                 inheritedForChildren.addAll(parameters);
-                if (!command.getSubCommands().isEmpty()) {
-                    continue;
-                }
+            }
+            boolean hasLiterals = usagePath.size() > path.size();
+            if (!hasLiterals && !command.getSubCommands().isEmpty()) {
+                continue;
             }
 
             parameters.addAll(0, inherited);

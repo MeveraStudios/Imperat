@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData;
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
@@ -23,7 +24,9 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.exception.InvalidSyntaxException;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -32,6 +35,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static studio.mevera.imperat.SlashInvoker.bool;
 import static studio.mevera.imperat.SlashInvoker.integer;
 import static studio.mevera.imperat.SlashInvoker.text;
@@ -43,6 +47,7 @@ final class SlashPathwayCommandTest {
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private final SlashInvoker invoker = new SlashInvoker(
             JdaImperat.builder(SlashInvoker.jda())
+                    .exceptionHandler(InvalidSyntaxException.class, (error, ctx) -> calls.add("invalid"))
                     .exceptionHandler(CommandException.class, (error, ctx) -> calls.add(error.getClass().getSimpleName())));
 
     // ---------------------------------------------------------------- the place of a literal
@@ -144,7 +149,59 @@ final class SlashPathwayCommandTest {
         assertThat(calls).containsExactly("short base", "long base nether", "short base", "long base nether");
     }
 
+    @Test
+    void optionsThatFitNoPathwayRunNone() {
+        invoker.register("stats", new Stats());
+        invoker.register("nested", new NestedStats());
+
+        for (String root : List.of("stats", "nested")) {
+            assertThat(shown(root)).containsExactly("reset: player season", "wipe all: player season");
+            for (String reset : List.of(root + " reset", root + " wipe all")) {
+                invoker.invoke(reset, Map.of("player", text("bob")));
+                invoker.invoke(reset, Map.of("season", integer(3)));
+                assertThat(calls).as(reset).containsExactly("invalid", "invalid");
+
+                invoker.invoke(reset, Map.of());
+                invoker.invoke(reset, Map.of("player", text("bob"), "season", integer(3)));
+                assertThat(calls).as(reset).containsExactly("invalid", "invalid", "everything", "bob 3");
+                calls.clear();
+            }
+        }
+    }
+
+    /** By the error handlers that every bot starts with, which follow the literals up to the root for the usage. */
+    @Test
+    void optionsThatFitNoPathwayAreAnswered() {
+        var bot = new SlashInvoker().register("stats", new Stats()).register("item", new Sales());
+
+        assertThat(answer(bot, "stats wipe all", Map.of("season", integer(3)))).contains("/stats wipe all <player> <season>");
+        assertThat(answer(bot, "item stock sell", Map.of())).contains("Invalid command usage: '/item stock sell'");
+        assertThat(answer(bot, "item stock sell", Map.of("price", integer(3)))).contains("/item stock sell <name>");
+        assertThat(calls).isEmpty();
+    }
+
+    private static String answer(SlashInvoker bot, String path, Map<String, OptionMapping> options) {
+        var interaction = new FakeInteraction();
+        // Literals that are each other's parents would keep this thread busy for good.
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> bot.invoke(interaction.event(), path, options));
+        return String.join("\n", interaction.channel());
+    }
+
     // ---------------------------------------------------------------- mixed roots
+
+    @Test
+    void aSubcommandDoesNotShowTheOptionsOfThePathwaysBesideIt() {
+        invoker.register("rank", new RankWithReload());
+
+        assertThat(shown("rank")).containsExactlyInAnyOrder(
+                "permission list: rank!", "limit: amount!", "reload: page", "top: rank!");
+
+        invoker.invoke("rank reload", Map.of());
+        invoker.invoke("rank reload", Map.of("page", integer(2)));
+        invoker.invoke("rank top", Map.of("rank", text("mod")));
+        invoker.invoke("rank permission list", Map.of("rank", text("mod")));
+        assertThat(calls).containsExactly("reload null", "reload 2", "top mod", "list mod");
+    }
 
     @Test
     void pathwaysStandBesideSubcommands() {
@@ -510,6 +567,112 @@ final class SlashPathwayCommandTest {
         @PathwayCommand("warp set <name> <world>")
         public void set(JdaCommandSource source, @Named("name") String name, @Named("world") String world) {
             calls.add("set " + name + " in " + world);
+        }
+    }
+
+    public final class Stats {
+
+        @PathwayCommand("stats reset")
+        public void reset(JdaCommandSource source) {
+            calls.add("everything");
+        }
+
+        @PathwayCommand("stats reset <player> <season>")
+        public void reset(JdaCommandSource source, @Named("player") String player, @Named("season") int season) {
+            calls.add(player + " " + season);
+        }
+
+        @PathwayCommand("stats wipe all")
+        public void wipe(JdaCommandSource source) {
+            calls.add("everything");
+        }
+
+        @PathwayCommand("stats wipe all <player> <season>")
+        public void wipe(JdaCommandSource source, @Named("player") String player, @Named("season") int season) {
+            calls.add(player + " " + season);
+        }
+    }
+
+    @RootCommand("nested")
+    public final class NestedStats {
+
+        @SubCommand("reset")
+        public final class Reset {
+
+            @Execute
+            @ParseOrder(1)
+            public void one(JdaCommandSource source, @Named("player") String player, @Named("season") int season) {
+                calls.add(player + " " + season);
+            }
+
+            @Execute
+            @ParseOrder(2)
+            public void all(JdaCommandSource source) {
+                calls.add("everything");
+            }
+        }
+
+        @SubCommand("wipe")
+        public final class Wipe {
+
+            @SubCommand("all")
+            public final class All {
+
+                @Execute
+                @ParseOrder(1)
+                public void one(JdaCommandSource source, @Named("player") String player, @Named("season") int season) {
+                    calls.add(player + " " + season);
+                }
+
+                @Execute
+                @ParseOrder(2)
+                public void all(JdaCommandSource source) {
+                    calls.add("everything");
+                }
+            }
+        }
+    }
+
+    public final class Sales {
+
+        @PathwayCommand("item stock sell <name>")
+        @ParseOrder(1)
+        public void sell(JdaCommandSource source, @Named("name") String name) {
+            calls.add("sell " + name);
+        }
+
+        @PathwayCommand("item stock sell <name> <price>")
+        @ParseOrder(2)
+        public void sell(JdaCommandSource source, @Named("name") String name, @Named("price") int price) {
+            calls.add("sell " + name + " " + price);
+        }
+    }
+
+    @RootCommand("rank")
+    public final class RankWithReload {
+
+        @PathwayCommand("rank <rank> permission list")
+        public void list(JdaCommandSource source, @Named("rank") String rank) {
+            calls.add("list " + rank);
+        }
+
+        @PathwayCommand("rank limit <amount>")
+        public void limit(JdaCommandSource source, @Named("amount") int amount) {
+            calls.add("limit " + amount);
+        }
+
+        @SubCommand("reload")
+        public void reload(JdaCommandSource source, @Named("page") @Optional Integer page) {
+            calls.add("reload " + page);
+        }
+
+        @SubCommand(value = "top", attachTo = "<rank>")
+        public final class Top {
+
+            @Execute
+            public void top(JdaCommandSource source, @InheritedArg @Named("rank") String rank) {
+                calls.add("top " + rank);
+            }
         }
     }
 
