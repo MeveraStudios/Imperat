@@ -340,7 +340,7 @@ public final class NamedTreeParser<S extends CommandSource> {
             boolean greedy = argument.isGreedy() || type.isGreedy(argument);
             int tokenCount = type.getNumberOfParametersToConsume(argument);
             List<String> tokens = greedy ? greedyTokens(argument, type, value) : type.tokenizeValue(argument, value);
-            if (!greedy && type instanceof SimpleArgumentType<?, ?> && tokens.size() != tokenCount) {
+            if (!greedy && type.unmapped() instanceof SimpleArgumentType<?, ?> && tokens.size() != tokenCount) {
                 return null;
             }
 

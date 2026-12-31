@@ -92,6 +92,8 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(brigadier, "smoke color ", List.of("red", "green", "blue"), List.of()));
         report.check("suggest-from-provider-by-prefix",
                 () -> requireSuggestions(brigadier, "smoke color r", List.of("red"), List.of("green", "blue")));
+        report.check("suggest-mapped-argument",
+                () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
     }
 
     /** The scenarios already run the subcommand with its permission. */

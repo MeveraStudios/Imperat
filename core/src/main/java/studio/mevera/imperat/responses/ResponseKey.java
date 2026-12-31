@@ -23,6 +23,13 @@ public interface ResponseKey extends Keyed<String> {
     ResponseKey INVALID_REGEX = () -> "args.parsing.invalid-regex";
     ResponseKey INVALID_URI = () -> "args.parsing.invalid-uri";
     ResponseKey INVALID_INPUT_NATIVE = () -> "args.parsing.invalid-input-native";
+    /**
+     * A type derived with {@code ArgumentType.map} has no value for the input. Placeholders: {@code %input%} and
+     * {@code %value_type%}, the simple name of the class the input should have been turned into.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey UNKNOWN_VALUE = () -> "args.parsing.unknown-value";
 
     // Flag-related exceptions
     ResponseKey UNKNOWN_FLAG = () -> "flag.unknown";
