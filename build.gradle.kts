@@ -10,7 +10,7 @@ val isSnapshot = System.getenv("SNAPSHOT_BUILD") == "true"
 val rootJavaVersion = 21
 
 // Modules that only test the others: never published and without an API to keep compatible.
-val unpublishedModules = setOf("benchmarks")
+val unpublishedModules = setOf("benchmarks", "bukkit-smoke")
 val localPublicationTaskNames = setOf(
     "publishToMavenLocal",
     "publishCoreAndJdaToMavenLocal"

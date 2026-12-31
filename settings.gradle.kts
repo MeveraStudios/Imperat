@@ -10,6 +10,7 @@ rootProject.name = "Imperat"
 
 include("core")
 include("bukkit")
+include("bukkit-smoke")
 include("bungee")
 include("velocity")
 include("brigadier")

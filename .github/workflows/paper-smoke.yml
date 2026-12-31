@@ -1,0 +1,134 @@
+name: Paper Smoke Test
+
+# Runs the commands of the bukkit-smoke module on real Paper servers. The unit tests only see a mocked server.
+
+on:
+  pull_request:
+    branches: [ "master", "release/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plugin:
+    name: Build the test plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: ✅ Checkout Project
+        uses: actions/checkout@v4
+
+      - name: 📐 Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: 📐 Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 👷 Build Plugin
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :bukkit-smoke:shadowJar
+
+      - name: 📦 Share Plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImperatSmoke
+          path: bukkit-smoke/build/libs/ImperatSmoke.jar
+          if-no-files-found: error
+
+  server:
+    name: Paper ${{ matrix.paper }} (Java ${{ matrix.java }})
+    needs: plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # PaperMC rejects the default user agents of HTTP clients.
+      USER_AGENT: paper-server-smoke-test/1.0 (GitHub Actions)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest version with the modern backend.
+          - paper: "1.21.4"
+            java: 21
+          # The newest version with stable builds.
+          - paper: "26.3"
+            java: 25
+
+    steps:
+      - name: ✅ Checkout Project
+        uses: actions/checkout@v4
+
+      - name: 📐 Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: 🔍 Find the newest stable build
+        id: paper
+        env:
+          PAPER_VERSION: ${{ matrix.paper }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --user-agent "$USER_AGENT" \
+            "https://fill.papermc.io/v3/projects/paper/versions/$PAPER_VERSION/builds" > builds.json
+          echo "Builds of $PAPER_VERSION: $(jq -c 'group_by(.channel) | map({(.[0].channel): length}) | add' builds.json)"
+
+          jq --exit-status '[.[] | select(.channel == "STABLE" or .channel == "RECOMMENDED")] | max_by(.id)' builds.json > build.json || {
+            echo "::error::Paper $PAPER_VERSION has no stable build"
+            exit 1
+          }
+          jq --raw-output '"id=\(.id)", (.downloads."server:default" | "url=\(.url)", "sha256=\(.checksums.sha256)")' build.json \
+            | tee -a "$GITHUB_OUTPUT"
+
+      # Besides the server itself, this keeps what it downloads on its first start.
+      - name: 📥 Cache Server
+        uses: actions/cache@v4
+        with:
+          path: |
+            server/paper.jar
+            server/cache
+            server/libraries
+            server/versions
+          key: paper-${{ matrix.paper }}-${{ steps.paper.outputs.id }}
+
+      - name: 📥 Download Server
+        env:
+          PAPER_URL: ${{ steps.paper.outputs.url }}
+          PAPER_SHA256: ${{ steps.paper.outputs.sha256 }}
+        run: |
+          mkdir -p server/plugins
+          if [ ! -f server/paper.jar ]; then
+            curl --fail --silent --show-error --location --retry 3 --user-agent "$USER_AGENT" \
+              --output server/paper.jar "$PAPER_URL"
+          fi
+          echo "$PAPER_SHA256  server/paper.jar" | sha256sum --check
+
+      - name: 📦 Get Plugin
+        uses: actions/download-artifact@v4
+        with:
+          name: ImperatSmoke
+          path: server/plugins
+
+      - name: 🧪 Run Self Test
+        run: bukkit-smoke/ci/run-self-test.sh server 300
+
+      - name: 📦 Archive Server Log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log-${{ matrix.paper }}
+          path: |
+            server/console.log
+            server/logs/latest.log
+            server/crash-reports
+          if-no-files-found: ignore
