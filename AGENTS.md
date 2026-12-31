@@ -11,6 +11,9 @@ command definition, supporting multiple backends (Paper, Velocity, Bungee, Mines
 - **Core Module (`core/`)**: Contains the main command parsing, execution, context, and annotation logic. All platform modules depend on this.
 - **Platform Modules**: Each of `paper/`, `velocity/`, `bukkit/`, `bungee/`, `minestom/`, `jda/`, `hytale/`, `cli/` provides integration for a
   specific server or environment. They adapt the core API to the platform's command/event system.
+- **Smoke Test (`bukkit-smoke/`)**: Unpublished plugin that runs commands on a real Paper server, for what MockBukkit cannot show. The workflow
+  `paper-smoke.yml` starts it on two Paper versions. For a server of your own, `./gradlew :bukkit-smoke:shadowJar` builds
+  `bukkit-smoke/build/libs/ImperatSmoke.jar`; try `/smoke` there. Checks whose fix is still open are listed in `KnownFailures.java`.
 - **Command Definition**: Commands are defined as annotated Java classes using `@RootCommand`, `@SubCommand`, `@Execute`, `@Named`, `@Greedy`, etc.
   See `core/src/test/java/studio/mevera/imperat/tests/commands/complex/TestCommand.java` and `PartyCommand.java` for real-world patterns.
 - **Command Tree**: Commands are parsed into a tree structure (`command/tree/`), supporting nested subcommands, argument inheritance, and advanced
@@ -32,6 +35,8 @@ command definition, supporting multiple backends (Paper, Velocity, Bungee, Mines
 - **Publish**: Maven publishing is configured; see `build.gradle.kts` for details.
 - **Debugging**: Use the test suite for regression and integration checks. Tests use a custom `TestCommandSource` and `BaseImperatTest` for
   assertions.
+- **Benchmark**: `./gradlew :benchmarks:jmh` runs the JMH benchmarks in the unpublished `benchmarks/` module. Builds and CI compile them but never
+  run them. See `benchmarks/README.md` for running one of them and for comparing two branches.
 
 ## Project-Specific Conventions
 

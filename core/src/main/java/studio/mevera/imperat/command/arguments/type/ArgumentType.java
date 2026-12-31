@@ -5,6 +5,7 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
@@ -227,6 +228,31 @@ public abstract class ArgumentType<S extends CommandSource, T>
      */
     public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
         return isGreedy(argument) || getNumberOfParametersToConsume(argument) == 1;
+    }
+
+    /**
+     * Cuts the complete text of one value into the tokens {@link #parse} reads, for platforms that hand over
+     * each argument's value on its own, such as the options of a Discord slash command.
+     *
+     * <p>By default the text is split like a typed line; text that is only one token keeps its quotes and
+     * loses the spaces around it. If several tokens are not accepted and the type has read one of them at most,
+     * it is asked once more with the whole text as that token. A type that always wants the whole text, or
+     * that reads "the rest of the line", should return the text unchanged as the only token.</p>
+     *
+     * @param argument the argument the value was supplied for
+     * @param value the unchanged text of the value, possibly empty
+     * @return the tokens to parse
+     * @since 4.5.0
+     */
+    @ApiStatus.Experimental
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        List<String> tokens = ArgumentInput.parse(value);
+        return tokens.size() > 1 ? tokens : List.of(withoutSpaceAround(value));
+    }
+
+    /** A typed token never has spaces around it. A value of nothing but spaces is kept, it can be a character. */
+    static String withoutSpaceAround(String value) {
+        return value.isBlank() ? value : value.strip();
     }
 
     /**

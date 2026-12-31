@@ -196,8 +196,10 @@ public final class AnnotationHelper {
                 return getOptionalValueSupplier(supplierClass);
             } catch (NoSuchMethodException | InvocationTargetException | InstantiationException |
                      IllegalAccessException e) {
-                throw new IllegalAccessError("Optional value suppler class '" +
-                                                     supplierClass.getName() + "' doesn't have an empty accessible constructor !");
+                var error = new IllegalAccessError("Optional value suppler class '" +
+                                                           supplierClass.getName() + "' doesn't have an empty accessible constructor !");
+                error.initCause(e);
+                throw error;
             }
         }
         return fallback;

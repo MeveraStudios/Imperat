@@ -127,8 +127,8 @@ public class TargetSelectorArgument<S extends BukkitCommandSource> extends Simpl
         @SuppressWarnings({"rawtypes", "unchecked"})
         CommandContext<BukkitCommandSource> bukkitContext = (CommandContext) context;
 
-        if (Version.isOrOver(1, 13, 0)) {
-            // 1.13+: delegate to vanilla's selector dispatcher.
+        if (Version.isOrOver(1, 13, 2)) {
+            // 1.13.2+: delegate to vanilla's selector dispatcher.
             CharStream typeStream = new CharStream(input);
             SelectionType type = resolveSelectionType(typeStream, input);
             return TargetSelector.of(
@@ -137,7 +137,7 @@ public class TargetSelectorArgument<S extends BukkitCommandSource> extends Simpl
             );
         }
 
-        // Legacy (<1.13): walk the input one character at a time.
+        // Legacy (<1.13.2, no Bukkit.selectEntities): walk the input one character at a time.
         CharStream stream = new CharStream(input);
         SelectionType type = resolveSelectionType(stream, input);
 

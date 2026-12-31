@@ -19,6 +19,7 @@ import studio.mevera.imperat.annotations.types.Cooldown;
 import studio.mevera.imperat.annotations.types.Description;
 import studio.mevera.imperat.annotations.types.ExceptionHandler;
 import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.ExternalSubCommand;
 import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.Permission;
@@ -37,21 +38,26 @@ import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
+import studio.mevera.imperat.exception.DuplicateCommandException;
 import studio.mevera.imperat.exception.InvalidSourceException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.asm.MethodCaller;
 import studio.mevera.imperat.util.asm.MethodCallerFactory;
 import studio.mevera.imperat.util.priority.Priority;
 
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.function.Predicate;
 
 public class CommandElementParser<S extends CommandSource> extends CommandClassParser<S, Set<Command<S>>> {
 
@@ -70,18 +76,43 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
     @Override
     public Set<Command<S>> visitCommandClass(@NotNull ClassElement clazz) {
         pathwaySyntaxParser.beginClass();
-        Set<Command<S>> commands = new LinkedHashSet<>();
-        var parsedSpecificCommand = parseSpecificClass(null, clazz);
-        if (parsedSpecificCommand != null) {
-            commands.add(parsedSpecificCommand);
-        }
-        commands.addAll(parseEmbeddedRoots(clazz)
-                                .stream().filter(Objects::nonNull)
-                                .collect(Collectors.toSet()));
-
-        commands.addAll(pathwaySyntaxParser.getParsedPathwayCommands());
+        Map<Command<S>, ParseElement<?>> roots = new LinkedHashMap<>();
+        addRoot(roots, parseSpecificClass(null, clazz), clazz);
+        parseEmbeddedRoots(clazz, roots, new HashSet<>());
+        Set<Command<S>> commands = new LinkedHashSet<>(roots.keySet());
         commands.forEach(this::inheritShortcutPermissions);
         return commands;
+    }
+
+    @Override
+    public void discardLastClass() {
+        pathwaySyntaxParser.discardClass();
+    }
+
+    /**
+     * Commands are equal when their names are, so a second root of one name would get lost without a word.
+     *
+     * @param roots the roots found so far, each with the class or method that declared it first
+     */
+    private void addRoot(Map<Command<S>, ParseElement<?>> roots, @Nullable Command<S> root, ParseElement<?> declaredBy) {
+        if (root == null) {
+            return;
+        }
+        ParseElement<?> first = roots.putIfAbsent(root, declaredBy);
+        if (first == null || roots.keySet().stream().anyMatch(known -> known == root)) {
+            return;
+        }
+
+        String name = root.getName();
+        Command<S> owner = imperat.getCommand(name);
+        if (owner != null) {
+            // An earlier class has the name, so not even one of them could be registered.
+            throw new DuplicateCommandException(name, name, owner.getName());
+        }
+        String declaration = first instanceof MethodElement method
+                                     ? "method '" + method.getName() + "' of class '" + method.getParent().getName() + "'"
+                                     : "class '" + first.getName() + "'";
+        throw new IllegalStateException("The root command '" + name + "' is already declared by " + declaration + ".");
     }
 
     /**
@@ -122,7 +153,6 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
         return command;
     }
 
-    @SuppressWarnings("unchecked")
     protected <E extends Throwable> Command<S> parseSpecificClass(@Nullable Command<S> parent, ClassElement clazz) {
         //core
         //two possibilities, either this class is a root command, or it's not. If it is, we parse it as a root command,
@@ -170,7 +200,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             return null;
         }
 
-        currentCommand = parseMetaDataForCmd(currentCommand, clazz);
+        parseMetaDataForCmd(currentCommand, clazz);
 
         if (clazz.isAnnotationPresent(Secret.class)) {
             currentCommand.setSecret(true);
@@ -181,7 +211,6 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                               .stream()
                               .filter((e) -> e instanceof MethodElement)
                               .map((e) -> (MethodElement) e)
-                              .filter((m) -> methodSelector.canBeSelected(imperat, imperat.getAnnotationParser(), m, false))
                               .sorted((m1, m2) -> {
                                   // Order: @Processor first, then @Execute, then @SubCommand, then the rest
                                   int rank1 = methodSortRank(m1);
@@ -191,110 +220,10 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                               .toList();
 
         for (MethodElement method : methods) {
-            //either its @Execute, or its @Subcommand method or BOTH (which is weird but why not)
-            if (method.isAnnotationPresent(ExceptionHandler.class)) {
-                //we load it as a throwable resolver instead of a processor, and we don't care about the parent command
-                ExceptionHandler ann = method.getAnnotation(ExceptionHandler.class);
-                assert ann != null;
-
-                var firstParam = method.getParameterAt(0);
-                if (firstParam == null) {
-                    throw new IllegalStateException("Method '" + method.getName()
-                                                            + "' is annotated with @ExceptionHandler but has no parameters. Exception handler "
-                                                            + "methods must have at"
-                                                            + " least one parameter of type Throwable.");
-                }
-
-                if (!Throwable.class.isAssignableFrom(firstParam.getElement().getType())) {
-                    throw new IllegalStateException("Method '" + method.getName()
-                                                            + "' is annotated with @ExceptionHandler but its first parameter is of type '"
-                                                            + firstParam.getElement().getType().getTypeName()
-                                                            + "'. Exception handler methods must have a first parameter of type Throwable.");
-                }
-                if (ann.value() != firstParam.getElement().getType()) {
-                    throw new IllegalStateException("Method '" + method.getName()
-                                                            + "' is annotated with @ExceptionHandler for error type '" + ann.value().getName()
-                                                            + "' but its first parameter is of type '" + firstParam.getElement().getType()
-                                                                                                                 .getTypeName()
-                                                            + "'. The first parameter of an exception handler method must be of the same type as "
-                                                            + "the error type specified in the annotation.");
-                }
-
-                Class<E> errorType = (Class<E>) ann.value();
-                CommandExceptionHandler<E, S> handler = ErrorHandlerParsingVisitor.loadErrorHandler(config, clazz, method);
-                currentCommand.setErrorHandler(errorType, handler);
-            }
-
-            if (method.isAnnotationPresent(Processor.class)) {
-
-                if (parent != null) {
-                    throw new IllegalStateException(
-                            "Method '" + method.getName() + "' in class '" + clazz.getElement().getName()
-                                    + "' is annotated with @Processor but belongs to a subcommand."
-                                    + " Processors can only be defined on root commands."
-                    );
-                }
-
-                var firstParam = method.getParameterAt(0);
-                if (firstParam == null) {
-                    throw new IllegalStateException("Method '" + method.getName()
-                                                            + "' is annotated with @Processor but has no parameters. Processor methods must have at"
-                                                            + " least one parameter of type CommandContext or ExecutionContext.");
-                }
-                var rawType = firstParam.getElement().getType();
-                if (!CommandContext.class.isAssignableFrom(rawType)) {
-                    throw new IllegalStateException(
-                            "Method '" + method.getName() + "' is annotated with @Processor but its first parameter is of type '"
-                                    + firstParam.getElement().getType().getTypeName()
-                                    + "'. Processor methods must have a first parameter of type CommandContext or ExecutionContext.");
-                }
-                Processor processorAnn = method.getAnnotation(Processor.class);
-                assert processorAnn != null;
-
-                if (ExecutionContext.class.isAssignableFrom(rawType)) {
-                    //post processor
-                    currentCommand.addPostProcessor(
-                            this.loadPostProcessorMethod(method, processorAnn)
-                    );
-                } else {
-                    //pre processor
-                    currentCommand.addPreProcessor(
-                            this.loadPreProcessorMethod(method, processorAnn)
-                    );
-                }
-            }
-
-            if (method.isAnnotationPresent(Execute.class)) {
-                CommandPathway<S> pathway = finalizedPathway(
-                        method,
-                        currentCommand,
-                        parsePathwayMethod(currentCommand, method)
-                ).build(currentCommand);
-                currentCommand.addPathway(pathway);
-            }
-
-            if (method.isAnnotationPresent(SubCommand.class)) {
-                var sub = parseCommandMethod(currentCommand, method);
-
-                SubCommand ann = method.isAnnotationPresent(SubCommand.class) ? method.getAnnotation(SubCommand.class) :
-                                         method.getParent().getAnnotation(SubCommand.class);
-                assert ann != null;
-
-                String attachmentNodeFormat = ann.attachTo();
-                verifyAttachmentNodeExistsInParent(currentCommand, attachmentNodeFormat, sub.getName());
-                currentCommand.addSubCommand(sub, attachmentNodeFormat);
-            }
-
-
-            if (method.isAnnotationPresent(PathwayCommand.class)) {
-                PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
-                assert ann != null;
-                for (String syntax : ann.value()) {
-                    String rootName = PathwaySyntaxParser.rootNames(syntax).getFirst();
-                    Command<S> providedRoot = currentCommand.hasName(rootName) ? currentCommand : null;
-                    pathwaySyntaxParser.loadCommand(providedRoot, syntax, method);
-                }
-            }
+            parsePart(method, () -> {
+                parseMethod(parent, currentCommand, clazz, method);
+                return null;
+            });
         }
 
         //now we look for inner classes and process them as well, they might be annotated with @SubCommand
@@ -305,18 +234,226 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                                    .map((e) -> (ClassElement) e)
                                    .filter((e) -> !isAbnormalClass(e))
                                    .toList();
+        rejectUnusedExternalClasses(clazz, innerClasses);
 
         for (ClassElement inner : innerClasses) {
-            Command<S> subCommand = parseSpecificClass(currentCommand, inner);
-            if (subCommand != null) {
-                SubCommand ann = inner.getAnnotation(SubCommand.class);
-                assert ann != null;
-                String attachmentNodeFormat = ann.attachTo();
-                currentCommand.addSubCommand(subCommand, attachmentNodeFormat);
-            }
+            parsePart(inner, () -> {
+                Command<S> subCommand = parseSpecificClass(currentCommand, inner);
+                if (subCommand != null) {
+                    SubCommand ann = inner.getAnnotation(SubCommand.class);
+                    assert ann != null;
+                    String attachmentNodeFormat = ann.attachTo();
+                    currentCommand.addSubCommand(subCommand, attachmentNodeFormat);
+                }
+                return null;
+            });
         }
 
         return currentCommand;
+    }
+
+    /** Adds what one method of a command class declares to the command of that class. */
+    @SuppressWarnings("unchecked")
+    private <E extends Throwable> void parseMethod(
+            @Nullable Command<S> parent,
+            Command<S> currentCommand,
+            ClassElement clazz,
+            MethodElement method
+    ) {
+        verifyMethod(method);
+
+        //either its @Execute, or its @Subcommand method or BOTH (which is weird but why not)
+        if (method.isAnnotationPresent(ExceptionHandler.class)) {
+            //we load it as a throwable resolver instead of a processor, and we don't care about the parent command
+            ExceptionHandler ann = method.getAnnotation(ExceptionHandler.class);
+            assert ann != null;
+
+            var firstParam = method.getParameterAt(0);
+            if (firstParam == null) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @ExceptionHandler but has no parameters. Exception handler "
+                                                        + "methods must have at"
+                                                        + " least one parameter of type Throwable.");
+            }
+
+            if (!Throwable.class.isAssignableFrom(firstParam.getElement().getType())) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @ExceptionHandler but its first parameter is of type '"
+                                                        + firstParam.getElement().getType().getTypeName()
+                                                        + "'. Exception handler methods must have a first parameter of type Throwable.");
+            }
+            if (ann.value() != firstParam.getElement().getType()) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @ExceptionHandler for error type '" + ann.value().getName()
+                                                        + "' but its first parameter is of type '" + firstParam.getElement().getType()
+                                                                                                             .getTypeName()
+                                                        + "'. The first parameter of an exception handler method must be of the same type as "
+                                                        + "the error type specified in the annotation.");
+            }
+            if (method.size() != 2 || !acceptsContext(method.getParameterAt(1))) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @ExceptionHandler but does not have exactly two parameters,"
+                                                        + " the error and a CommandContext.");
+            }
+
+            Class<E> errorType = (Class<E>) ann.value();
+            CommandExceptionHandler<E, S> handler = ErrorHandlerParsingVisitor.loadErrorHandler(clazz, method);
+            currentCommand.setErrorHandler(errorType, handler);
+        }
+
+        if (method.isAnnotationPresent(Processor.class)) {
+
+            if (parent != null) {
+                throw new IllegalStateException(
+                        "Method '" + method.getName() + "' in class '" + clazz.getElement().getName()
+                                + "' is annotated with @Processor but belongs to a subcommand."
+                                + " Processors can only be defined on root commands."
+                );
+            }
+
+            var firstParam = method.getParameterAt(0);
+            if (firstParam == null) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @Processor but has no parameters. Processor methods must have at"
+                                                        + " least one parameter of type CommandContext or ExecutionContext.");
+            }
+            var rawType = firstParam.getElement().getType();
+            if (!CommandContext.class.isAssignableFrom(rawType)) {
+                throw new IllegalStateException(
+                        "Method '" + method.getName() + "' is annotated with @Processor but its first parameter is of type '"
+                                + firstParam.getElement().getType().getTypeName()
+                                + "'. Processor methods must have a first parameter of type CommandContext or ExecutionContext.");
+            }
+            if (method.size() != 1) {
+                throw new IllegalStateException("Method '" + method.getName()
+                                                        + "' is annotated with @Processor but has more than one parameter. Processor methods"
+                                                        + " only get the CommandContext or ExecutionContext.");
+            }
+            Processor processorAnn = method.getAnnotation(Processor.class);
+            assert processorAnn != null;
+
+            if (ExecutionContext.class.isAssignableFrom(rawType)) {
+                //post processor
+                currentCommand.addPostProcessor(
+                        this.loadPostProcessorMethod(method, processorAnn)
+                );
+            } else {
+                //pre processor
+                currentCommand.addPreProcessor(
+                        this.loadPreProcessorMethod(method, processorAnn)
+                );
+            }
+        }
+
+        if (method.isAnnotationPresent(Execute.class)) {
+            CommandPathway<S> pathway = finalizedPathway(
+                    method,
+                    currentCommand,
+                    parsePathwayMethod(currentCommand, method)
+            ).build(currentCommand);
+            currentCommand.addPathway(pathway);
+        }
+
+        if (method.isAnnotationPresent(SubCommand.class)) {
+            var sub = parseCommandMethod(currentCommand, method);
+
+            SubCommand ann = method.isAnnotationPresent(SubCommand.class) ? method.getAnnotation(SubCommand.class) :
+                                     method.getParent().getAnnotation(SubCommand.class);
+            assert ann != null;
+
+            String attachmentNodeFormat = ann.attachTo();
+            verifyAttachmentNodeExistsInParent(currentCommand, attachmentNodeFormat, sub.getName());
+            currentCommand.addSubCommand(sub, attachmentNodeFormat);
+        }
+
+
+        if (method.isAnnotationPresent(PathwayCommand.class)) {
+            PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
+            assert ann != null;
+            for (String syntax : ann.value()) {
+                String rootName = PathwaySyntaxParser.rootNames(syntax).getFirst();
+                Command<S> providedRoot = currentCommand.hasName(rootName) ? currentCommand : null;
+                pathwaySyntaxParser.loadCommand(providedRoot, syntax, method);
+            }
+        }
+    }
+
+    /** Fails for a method that is annotated as a part of a command but cannot be one, instead of skipping it. */
+    private void verifyMethod(MethodElement method) {
+        methodSelector.canBeSelected(imperat, parser, method, true);
+        if (method.isAnnotationPresent(Execute.class) || method.isAnnotationPresent(SubCommand.class)
+                    || method.isAnnotationPresent(RootCommand.class)) {
+            verifySource(method, this::isSenderParameter);
+        } else if (method.isAnnotationPresent(PathwayCommand.class)) {
+            verifySource(method, first -> isSenderParameter(first) || mayBeProvidedBySource(method, first));
+        }
+    }
+
+    private void verifySource(MethodElement method, Predicate<ParameterElement> isSource) {
+        ParameterElement firstParam = method.getParameterAt(0);
+        if (firstParam == null) {
+            throw new IllegalStateException(
+                    "Method '" + method.getElement().getName() + "', its first parameter is not a valid source type. The first parameter of a "
+                            + "pathway-method must be a valid source type."
+            );
+        } else if (!isSource.test(firstParam)) {
+            throw new InvalidSourceException(method, firstParam.getElement().getParameterizedType());
+        }
+    }
+
+    /**
+     * The first parameter of a {@link PathwayCommand} method may also be a type that only some senders have, such as
+     * an OfflinePlayer on Bukkit. {@link ExecutionContext#provideSource(Type)} finds that out when the command runs,
+     * so only what can never be the sender is told apart here: other types, and the arguments of the syntax.
+     */
+    private boolean mayBeProvidedBySource(MethodElement method, ParameterElement param) {
+        PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
+        assert ann != null;
+        if (!(param.getType() instanceof Class<?> type) || PathwaySyntaxParser.namesArgument(ann.value(), param.getName())) {
+            return false;
+        }
+        try {
+            Class<S> sourceClass = config.sourceClass();
+            return isCastable(sourceClass, type) || isCastable(sourceClass.getMethod("origin").getReturnType(), type);
+        } catch (NoSuchMethodException ex) {
+            throw new IllegalStateException("Every CommandSource has an origin", ex);
+        }
+    }
+
+    /** Whether an object of one type can be of the other type too, by the compiler's rules for a cast. */
+    private static boolean isCastable(Class<?> from, Class<?> to) {
+        return from.isAssignableFrom(to) || to.isAssignableFrom(from)
+                       || from.isInterface() && !Modifier.isFinal(to.getModifiers())
+                       || to.isInterface() && !Modifier.isFinal(from.getModifiers());
+    }
+
+    private static boolean acceptsContext(ParameterElement parameter) {
+        Class<?> type = parameter.getElement().getType();
+        return type.isAssignableFrom(CommandContext.class) || CommandContext.class.isAssignableFrom(type);
+    }
+
+    private void rejectUnusedExternalClasses(ClassElement clazz, List<ClassElement> subCommandClasses) {
+        ExternalSubCommand ann = clazz.getAnnotation(ExternalSubCommand.class);
+        if (ann == null) {
+            return;
+        }
+        Set<Class<?>> listed = Set.copyOf(Arrays.asList(ann.value()));
+        for (ParseElement<?> child : clazz.getChildren()) {
+            if (child instanceof ClassElement external && listed.contains(external.getElement())
+                        && !subCommandClasses.contains(external) && !declaresRoot(external)) {
+                throw new IllegalStateException(
+                        "Class '" + external.getName() + "' is listed in @ExternalSubCommand"
+                                + " but is not a concrete class annotated with @SubCommand."
+                );
+            }
+        }
+    }
+
+    private static boolean declaresRoot(ParseElement<?> element) {
+        return element.isAnnotationPresent(RootCommand.class)
+                       || element.isAnnotationPresent(PathwayCommand.class)
+                       || element instanceof ClassElement clazz
+                                  && clazz.getChildren().stream().anyMatch(CommandElementParser::declaresRoot);
     }
 
     private @NotNull CommandPostProcessor<S> loadPostProcessorMethod(MethodElement method, Processor processorAnn) {
@@ -474,16 +611,6 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
     }
 
     protected CommandPathway.Builder<S> parsePathwayMethod(Command<S> owningCommand, MethodElement method) {
-        ParameterElement firstParam = method.getParameterAt(0);
-        if (firstParam == null) {
-            throw new IllegalStateException(
-                    "Method '" + method.getElement().getName() + "', its first parameter is not a valid source type. The first parameter of a "
-                            + "pathway-method must be a valid source type."
-            );
-        } else if (!isSenderParameter(firstParam)) {
-            throw new InvalidSourceException(method, firstParam.getElement().getParameterizedType());
-        }
-
         List<Argument<S>> personalParams = new ArrayList<>();
         List<ParameterElement> parameters = method.getParameters();
         for (int i = 0; i < parameters.size(); i++) {
@@ -593,24 +720,40 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
         return parameterParser.parseParameter(parameter);
     }
 
-    private Set<Command<S>> parseEmbeddedRoots(ClassElement root) {
-        Set<Command<S>> commands = new LinkedHashSet<>();
+    /**
+     * @param parsed the classes and methods parsed so far, as an external class is read once for each
+     *               class that lists it
+     */
+    private void parseEmbeddedRoots(ClassElement root, Map<Command<S>, ParseElement<?>> roots, Set<AnnotatedElement> parsed) {
         for (ParseElement<?> child : root.getChildren()) {
-            if (child instanceof ClassElement classChild) {
-                if (classChild.getElement().isAnnotationPresent(RootCommand.class)) {
-                    commands.add(parseSpecificClass(null, classChild));
-                }
-                commands.addAll(parseEmbeddedRoots(classChild));
-            } else if (child instanceof MethodElement methodChild) {
+            parsePart(child, () -> {
+                if (child instanceof ClassElement classChild) {
+                    if (classChild.getElement().isAnnotationPresent(RootCommand.class) && parsed.add(classChild.getElement())) {
+                        addRoot(roots, parseSpecificClass(null, classChild), classChild);
+                    }
+                    parseEmbeddedRoots(classChild, roots, parsed);
+                } else if (child instanceof MethodElement methodChild) {
 
-                if (methodChild.isAnnotationPresent(RootCommand.class) || methodChild.isAnnotationPresent(PathwayCommand.class)) {
-                    var parsedCmdFromMethod = parseCommandMethod(null, methodChild);
-                    commands.add(parsedCmdFromMethod);
-                }
+                    if ((methodChild.isAnnotationPresent(RootCommand.class) || methodChild.isAnnotationPresent(PathwayCommand.class))
+                                && parsed.add(methodChild.getElement())) {
+                        verifyMethod(methodChild);
+                        addRoot(roots, parseCommandMethod(null, methodChild), methodChild);
+                        addPathwayRoots(roots, methodChild);
+                    }
 
+                }
+                return null;
+            });
+        }
+    }
+
+    private void addPathwayRoots(Map<Command<S>, ParseElement<?>> roots, MethodElement method) {
+        PathwayCommand ann = method.getAnnotation(PathwayCommand.class);
+        if (ann != null) {
+            for (String syntax : ann.value()) {
+                addRoot(roots, pathwaySyntaxParser.loadedRoot(syntax), method);
             }
         }
-        return commands;
     }
 
     private boolean isSenderParameter(ParameterElement param) {

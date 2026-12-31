@@ -11,6 +11,7 @@ import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.util.TypeWrap;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.SortedSet;
 
@@ -56,6 +57,11 @@ public final class OptionalArgument<S extends CommandSource, T> extends Argument
     @Override
     public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
         return typeResolver.hasVariableTokenCount(argument, config);
+    }
+
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return typeResolver.tokenizeValue(argument, value);
     }
 
     @Override
