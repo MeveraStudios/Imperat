@@ -1,7 +1,9 @@
 package studio.mevera.imperat.bukkit.test;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -260,6 +262,43 @@ class CommodoreServerStartTest extends SpigotServerTest {
 
         assertImperatTree("greet", "ahoy", "welcome");
         assertEquals(Set.of("all", "who"), hintsAfter("greet", server.join("Steve")));
+    }
+
+    @Test
+    void playersWhoAreOnlineSeeALateRegistrationInTheNextTick() {
+        server.finishLoading(LoadType.STARTUP);
+        var player = server.join("Steve");
+
+        imperat.registerCommand(new Greet());
+        imperat.registerCommand(new Mute());
+        assertNull(player.tree().getChild("greet"));
+        var before = player.tree();
+        server.getScheduler().performOneTick();
+        assertEquals(Set.of("all", "who"), hintsAfter("ahoy", player));
+        assertNotNull(player.tree().getChild("mute"));
+        var after = player.tree();
+        assertNotSame(before, after);
+        server.getScheduler().performTicks(5);
+        assertSame(after, player.tree(), "one update is enough for both commands");
+
+        imperat.unregisterCommand("greet");
+        server.getScheduler().performOneTick();
+        assertNull(player.tree().getChild("greet"));
+        assertNull(player.tree().getChild("ahoy"));
+        assertNotNull(player.tree().getChild("mute"));
+    }
+
+    /** The scheduler of the server refuses tasks of such a plugin. */
+    @Test
+    void aPluginThatIsBeingDisabledMayUnregisterItsCommands() {
+        imperat.registerCommand(new Greet());
+        server.finishLoading(LoadType.STARTUP);
+        server.join("Steve");
+        disablePlugin();
+
+        assertDoesNotThrow(() -> imperat.unregisterAllCommands());
+
+        assertGone("greet", "ahoy", "welcome");
     }
 
     /** Bukkit gives a label to the plugin whose command has it as its name, not to an alias. */

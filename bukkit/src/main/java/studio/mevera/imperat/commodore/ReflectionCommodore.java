@@ -54,6 +54,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 final class ReflectionCommodore extends AbstractCommodore {
@@ -118,6 +119,7 @@ final class ReflectionCommodore extends AbstractCommodore {
 
     private final Plugin plugin;
     private final List<Registration> registrations = new ArrayList<>();
+    private final AtomicBoolean playersOutdated = new AtomicBoolean();
 
     ReflectionCommodore(Plugin plugin) {
         this.plugin = plugin;
@@ -218,6 +220,7 @@ final class ReflectionCommodore extends AbstractCommodore {
         if (!isServerStarting()) {
             RootCommandNode<?> root = getDispatcher().getRoot();
             registration.nodes().forEach(node -> replaceChild(root, node));
+            updatePlayersSoon();
         }
     }
 
@@ -238,8 +241,27 @@ final class ReflectionCommodore extends AbstractCommodore {
                         removeChild(root, child.getName());
                     }
                 }
+                updatePlayersSoon();
             }
         }
+    }
+
+    /**
+     * Sends the changed tree to everyone who is online already, once for all changes of this tick. A plugin that is
+     * being disabled has no next tick: the server then stops, or sends its own tree at the end of the reload.
+     */
+    private void updatePlayersSoon() {
+        if (!this.plugin.isEnabled() || !this.playersOutdated.compareAndSet(false, true)) {
+            return;
+        }
+        this.plugin.getServer().getScheduler().runTask(this.plugin, () -> {
+            this.playersOutdated.set(false);
+            updatePlayers();
+        });
+    }
+
+    private void updatePlayers() {
+        this.plugin.getServer().getOnlinePlayers().forEach(Player::updateCommands);
     }
 
     /**
@@ -259,7 +281,7 @@ final class ReflectionCommodore extends AbstractCommodore {
             }
         }
         // The server has already sent its own tree to everyone who stayed online during a reload.
-        this.plugin.getServer().getOnlinePlayers().forEach(Player::updateCommands);
+        updatePlayers();
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

@@ -94,6 +94,9 @@ public final class CommodoreRegistration<S extends BukkitCommandSource> implemen
 
     @Override
     public void unregisterCommand(@NotNull Command<S> command) {
+        if (commodore == null) {
+            return;
+        }
         for (InternalBukkitCommand<S> registered : List.copyOf(registeredCommands)) {
             if (registered.imperatCommand.getName().equalsIgnoreCase(command.getName())) {
                 registeredCommands.remove(registered);
