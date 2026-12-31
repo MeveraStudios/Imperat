@@ -69,7 +69,7 @@ public final class StringUtils {
                 // treats this as a quote opener when the builder is empty —
                 // mid-token quotes (e.g. foo"bar") are kept as literal chars
                 // so identifier-like inputs are not split unexpectedly.
-                int endQuoteIndex = findClosingQuote(chars, i + 1, c);
+                int endQuoteIndex = findClosingQuote(argumentsInOneLine, i + 1, c);
 
                 if (endQuoteIndex != -1) {
                     int j = i + 1;
@@ -128,11 +128,11 @@ public final class StringUtils {
      * {@code \"} and {@code \\} as escaped literals so the closing scan
      * does not stop on an escaped quote.
      */
-    private static int findClosingQuote(char[] chars, int searchFrom, char opener) {
-        for (int j = searchFrom; j < chars.length; j++) {
-            char ch = chars[j];
-            if (ch == '\\' && j + 1 < chars.length) {
-                char next = chars[j + 1];
+    private static int findClosingQuote(String line, int searchFrom, char opener) {
+        for (int j = searchFrom; j < line.length(); j++) {
+            char ch = line.charAt(j);
+            if (ch == '\\' && j + 1 < line.length()) {
+                char next = line.charAt(j + 1);
                 if (next == opener || next == '\\') {
                     j++; // skip escaped char
                     continue;
@@ -147,6 +147,28 @@ public final class StringUtils {
 
     public static ArgumentInput parseToQueue(String argumentsInOneLine, boolean autoCompletion) {
         return parseToQueue(argumentsInOneLine, autoCompletion, false);
+    }
+
+    /**
+     * Where a token ends when {@code line} is split like {@link #parseToQueue(String, boolean)} splits it. A quoted
+     * span ends with its closing quote, even without whitespace behind that.
+     *
+     * @param line the line the token is in
+     * @param start the index of its first character, which is not whitespace
+     * @return the index behind its last character
+     * @since 4.5.0
+     */
+    public static int endOfToken(@NotNull String line, int start) {
+        char first = line.charAt(start);
+        int closingQuote = isQuoteChar(first) ? findClosingQuote(line, start + 1, first) : -1;
+        if (closingQuote != -1) {
+            return closingQuote + 1;
+        }
+        int end = start + 1;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
+            end++;
+        }
+        return end;
     }
 
 

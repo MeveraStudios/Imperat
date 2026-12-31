@@ -23,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
  * cause of the exception that {@link CompletableFuture#join()} and {@link CompletableFuture#get()}
  * throw. The source sees the error message once, whatever the handler does with the future. Only if
  * a custom {@code ContextFactory} brings its own {@code ExecutionContext}, a failure that the handler
- * lets escape is reported again.</p>
+ * lets escape or returns is reported again.</p>
  */
 public final class CompletableFutureArgument<S extends CommandSource, T> extends ArgumentType<S, CompletableFuture<T>> {
 
@@ -32,6 +32,15 @@ public final class CompletableFutureArgument<S extends CommandSource, T> extends
     public CompletableFutureArgument(TypeWrap<CompletableFuture<T>> typeWrap, ArgumentType<S, T> typeResolver) {
         super(typeWrap.getType());
         this.typeResolver = typeResolver;
+    }
+
+    /**
+     * The type of the value that completes the future.
+     *
+     * @since 4.5.0
+     */
+    public ArgumentType<S, T> getValueType() {
+        return typeResolver;
     }
 
     @Override

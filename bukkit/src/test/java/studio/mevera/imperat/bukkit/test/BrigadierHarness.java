@@ -12,6 +12,7 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
@@ -121,13 +122,18 @@ final class BrigadierHarness {
         return copy;
     }
 
-    private static ArgumentType<?> clientType(ArgumentType<?> type) {
+    static ArgumentType<?> clientType(ArgumentType<?> type) {
         return type instanceof PermissiveStringArgumentType || type instanceof FlagTokenArgumentType
                        ? StringArgumentType.string()
                        : type;
     }
 
     private BrigadierHarness() {
+    }
+
+    /** The node of the command, as a platform registers it. */
+    LiteralCommandNode<PlayerMock> command() {
+        return (LiteralCommandNode<PlayerMock>) dispatcher.getRoot().getChildren().iterator().next();
     }
 
     /** A dispatcher that already has its commands. */
@@ -192,6 +198,11 @@ final class BrigadierHarness {
     List<String> hintsAfter(PlayerMock player, String line) {
         var nodes = dispatcher.parse(line, player).getContext().getLastChild().getNodes();
         return nodes.get(nodes.size() - 1).getNode().getChildren().stream().map(CommandNode::getName).toList();
+    }
+
+    /** Whether any node can take the word at the end of {@code line}. Without one a client does not ask for suggestions. */
+    boolean expectsWordAtEnd(PlayerMock player, String line) {
+        return !dispatcher.parse(line, player).getContext().findSuggestionContext(line.length()).parent.getChildren().isEmpty();
     }
 
     List<String> suggest(PlayerMock player, String line) {

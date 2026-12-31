@@ -139,6 +139,13 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addContextPlaceholders()
         );
 
+        registerResponse(
+                new Response(ResponseKey.UNKNOWN_VALUE, () -> "Unknown %value_type% '%input%'")
+                        .addPlaceholder("input")
+                        .addPlaceholder("value_type")
+                        .addContextPlaceholders()
+        );
+
         // Flag-related exceptions
 
         // UnknownFlagException: String input

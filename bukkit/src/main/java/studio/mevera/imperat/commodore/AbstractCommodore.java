@@ -25,17 +25,13 @@
 
 package studio.mevera.imperat.commodore;
 
-import com.mojang.brigadier.suggestion.SuggestionProvider;
-import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
-import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.Version;
-import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.Preconditions;
 
 import java.lang.reflect.Field;
@@ -48,21 +44,12 @@ import java.util.stream.Stream;
 
 abstract class AbstractCommodore implements Commodore<Command> {
 
-    // ArgumentCommandNode#customSuggestions field
-    protected static final Field CUSTOM_SUGGESTIONS_FIELD;
-
-    // CommandNode#command
-    protected static final Field COMMAND_EXECUTE_FUNCTION_FIELD;
-
     // CommandNode#children, CommandNode#literals, CommandNode#arguments fields
     protected static final Field CHILDREN_FIELD;
     protected static final Field LITERALS_FIELD;
     protected static final Field ARGUMENTS_FIELD;
     // An array of the CommandNode fields above: [#children, #literals, #arguments]
     protected static final Field[] CHILDREN_FIELDS;
-    // mock commands when they're encoded into data sent to the client
-    protected static final com.mojang.brigadier.Command<?> DUMMY_COMMAND;
-    protected static final SuggestionProvider<?> DUMMY_SUGGESTION_PROVIDER;
     private static final Method GET_COMMAND_SENDER_METHOD;
 
     static {
@@ -74,12 +61,6 @@ abstract class AbstractCommodore implements Commodore<Command> {
                 commandListenerWrapper = BukkitUtil.ClassesRefUtil.nmsClass("CommandListenerWrapper");
             }
 
-            CUSTOM_SUGGESTIONS_FIELD = ArgumentCommandNode.class.getDeclaredField("customSuggestions");
-            CUSTOM_SUGGESTIONS_FIELD.setAccessible(true);
-
-            COMMAND_EXECUTE_FUNCTION_FIELD = CommandNode.class.getDeclaredField("command");
-            COMMAND_EXECUTE_FUNCTION_FIELD.setAccessible(true);
-
             CHILDREN_FIELD = CommandNode.class.getDeclaredField("children");
             LITERALS_FIELD = CommandNode.class.getDeclaredField("literals");
             ARGUMENTS_FIELD = CommandNode.class.getDeclaredField("arguments");
@@ -90,18 +71,6 @@ abstract class AbstractCommodore implements Commodore<Command> {
 
             GET_COMMAND_SENDER_METHOD = commandListenerWrapper.getDeclaredMethod("getBukkitSender");
             GET_COMMAND_SENDER_METHOD.setAccessible(true);
-
-            // should never be called
-            // if ReflectionCommodore: bukkit handling should override
-            // if LegacyPaperCommodore: this is only sent to the client, not used for actual command handling
-            DUMMY_COMMAND = (ctx) -> {
-                throw new UnsupportedOperationException();
-            };
-            // should never be called - only used in clientbound root node, and the server impl will pass anything through
-            // SuggestionProviders#safelySwap (swap it for the ASK_SERVER provider) before sending
-            DUMMY_SUGGESTION_PROVIDER = (context, builder) -> {
-                throw new UnsupportedOperationException();
-            };
 
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
@@ -118,39 +87,6 @@ abstract class AbstractCommodore implements Commodore<Command> {
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }
-    }
-
-    protected static void setRequiredHackyFieldsRecursively(CommandNode<?> node, SuggestionProvider<?> suggestionProvider) {
-        // set command execution function so the server sets the executable flag on the command
-        try {
-            COMMAND_EXECUTE_FUNCTION_FIELD.set(node, DUMMY_COMMAND);
-        } catch (IllegalAccessException e) {
-            ImperatDebugger.error(AbstractCommodore.class, "static<init>", e);
-        }
-
-        if (suggestionProvider != null && node instanceof ArgumentCommandNode<?, ?> argumentNode) {
-
-            // set the custom suggestion provider field so tab completions work
-            try {
-                CUSTOM_SUGGESTIONS_FIELD.set(argumentNode, suggestionProvider);
-            } catch (IllegalAccessException e) {
-                ImperatDebugger.error(AbstractCommodore.class, "static<init>", e);
-            }
-        }
-
-        for (CommandNode<?> child : node.getChildren()) {
-            setRequiredHackyFieldsRecursively(child, suggestionProvider);
-        }
-    }
-
-    protected static <S> LiteralCommandNode<S> renameLiteralNode(LiteralCommandNode<S> node, String newLiteral) {
-        LiteralCommandNode<S> clone =
-                new LiteralCommandNode<>(newLiteral, node.getCommand(), node.getRequirement(), node.getRedirect(), node.getRedirectModifier(),
-                        node.isFork());
-        for (CommandNode<S> child : node.getChildren()) {
-            clone.addChild(child);
-        }
-        return clone;
     }
 
     /**

@@ -33,8 +33,11 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("flags-between-arguments", "smoke give apple -amount 5 bob -silent",
                     "give item=apple receiver=bob amount=5 silent=true"),
             new Scenario("multi-token-argument", "smoke offset 1 -2 3.5 home", "offset 1.0 -2.0 3.5 label=home"),
+            new Scenario("mapped-argument", "smoke warp spawn", "warp spawn"),
+            new Scenario("mapped-argument-unknown", "smoke warp nowhere", null),
             new Scenario("unknown-player", "smoke player NobodyIsOnline", null),
-            new Scenario("permission-granted", "smoke secret", "secret")
+            new Scenario("permission-granted", "smoke secret", "secret"),
+            new Scenario("handler-returns-failed-future", "smoke future", "future failed: expected")
     );
 
     /** Lines that another command hands to {@link SmokeCommand}. */
@@ -51,6 +54,7 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("argument-named-switch-before-flags", "smoketoggle lamp -silent -delay 5",
                     "toggle switch=lamp delay=5 silent=true"),
             new Scenario("argument-named-switch-after-flags", "smoketoggle -delay 5 -silent lamp",
-                    "toggle switch=lamp delay=5 silent=true")
+                    "toggle switch=lamp delay=5 silent=true"),
+            new Scenario("root-flags-with-alias", "smktoggle -delay 5 lamp -silent", "toggle switch=lamp delay=5 silent=true")
     );
 }

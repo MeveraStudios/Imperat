@@ -27,10 +27,12 @@ final class SimulatedServer extends ClassLoader {
     );
 
     private final Set<String> missingClasses;
+    private final List<String> redefinedClasses;
 
-    private SimulatedServer(Set<String> missingClasses) {
+    private SimulatedServer(Set<String> missingClasses, List<String> redefinedClasses) {
         super(SimulatedServer.class.getClassLoader());
         this.missingClasses = missingClasses;
+        this.redefinedClasses = redefinedClasses;
     }
 
     /**
@@ -44,7 +46,17 @@ final class SimulatedServer extends ClassLoader {
                 return bukkitVersion;
             }
         });
-        return new SimulatedServer(missingClasses);
+        return new SimulatedServer(missingClasses, VERSION_DEPENDENT_CLASSES);
+    }
+
+    /**
+     * For a server that is mocked already.
+     *
+     * @param missingClasses   names of the server classes this server does not have
+     * @param redefinedClasses prefixes of the classes that must not see the missing ones
+     */
+    static SimulatedServer without(Set<String> missingClasses, List<String> redefinedClasses) {
+        return new SimulatedServer(missingClasses, redefinedClasses);
     }
 
     /** A plugin whose class was loaded by this loader. */
@@ -54,12 +66,18 @@ final class SimulatedServer extends ClassLoader {
         });
     }
 
+    /** A plugin whose class was loaded by this loader, and that otherwise is {@code plugin}. */
+    Plugin plugin(Plugin plugin) {
+        return (Plugin) Proxy.newProxyInstance(this, new Class<?>[]{Plugin.class}, (proxy, method, args) ->
+                method.getName().equals("equals") ? (Object) (proxy == args[0]) : method.invoke(plugin, args));
+    }
+
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
         if (missingClasses.contains(name)) {
             throw new ClassNotFoundException(name);
         }
-        if (VERSION_DEPENDENT_CLASSES.stream().noneMatch(name::startsWith)) {
+        if (redefinedClasses.stream().noneMatch(name::startsWith)) {
             return super.loadClass(name, resolve);
         }
         synchronized (getClassLoadingLock(name)) {
