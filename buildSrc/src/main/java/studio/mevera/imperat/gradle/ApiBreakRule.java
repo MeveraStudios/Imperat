@@ -187,13 +187,13 @@ public final class ApiBreakRule implements ViolationRule {
     }
 
     /**
-     * When a method moves to or from a package-private superclass, the compiler replaces it with a bridge or the other way round.
-     * japicmp compares the method with the bridge, {@link Inheritance#breaksInMembers} with the inherited method.
+     * The compiler leaves a bridge behind when a method moves to a package-private superclass or gets a more specific return type.
+     * japicmp compares the method with that bridge, {@link Inheritance#breaksInMembers} with the method that plugins find.
      */
     private static boolean isBridgeInOneVersion(JApiMethod method) {
         return Stream.of(method.getOldMethod(), method.getNewMethod())
                        .flatMap(Optional::stream)
-                       .anyMatch(Inheritance::isBridgeToInherited);
+                       .anyMatch(Inheritance::isBridge);
     }
 
     /**

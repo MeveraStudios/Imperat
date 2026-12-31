@@ -497,6 +497,35 @@ class ApiBreakRuleTest {
         );
     }
 
+    /**
+     * The new method has a bridge with the old signature, which hides these changes from japicmp.
+     */
+    @Test
+    void reportsMethodReplacedByOneWithMoreSpecificReturnType() throws IOException {
+        assertBreaks(
+                "import java.util.concurrent.Callable;"
+                        + "public class Api implements Callable<Object> { public Object call() throws Exception { return null; }"
+                        + " public static class Open implements Callable<Object> { public Object call() { return null; } }"
+                        + " public static final class Closed implements Callable<Object> { public Object call() { return null; } } }",
+                "import java.util.concurrent.Callable;"
+                        + "public class Api implements Callable<Object> { public final String call() { return null; }"
+                        + " public static class Open implements Callable<Object> { public String call() { return null; } }"
+                        + " public static final class Closed implements Callable<Object> { public String call() { return null; } } }",
+                "Class Api$Open: METHOD_RETURN_TYPE_CHANGED call() java.lang.Object -> java.lang.String",
+                "Class Api: METHOD_NOW_FINAL call(), METHOD_NO_LONGER_THROWS_CHECKED_EXCEPTION call() java.lang.Exception,"
+                        + " METHOD_RETURN_TYPE_CHANGED call() java.lang.Object -> java.lang.String"
+        );
+    }
+
+    @Test
+    void allowsMoreSpecificReturnTypeWithBridgeInSupertype() throws IOException {
+        String named = "interface Named { default Object name() { return null; } }";
+        assertBreaks(
+                "public final class Api implements Titled { } interface Titled extends Named { } " + named,
+                "public final class Api implements Titled { } interface Titled extends Named { default String name() { return null; } } " + named
+        );
+    }
+
     @Test
     void doesNotTakeAnotherMethodForBridge() throws IOException {
         assertBreaks(
@@ -588,6 +617,20 @@ class ApiBreakRuleTest {
                 "public class Api { }",
                 "Class Api: INTERFACE_REMOVED java.util.function.Consumer",
                 "Method Api.accept(java.lang.String): METHOD_REMOVED"
+        );
+    }
+
+    @Test
+    void reportsMethodRemovedFromHiddenSuperclassWithoutItsBridge() throws IOException {
+        String base = " class Base implements java.util.function.Consumer<String> { public void accept(String name) {} }";
+        assertBreaks(
+                "public class Api extends Base { }" + base,
+                "public class Api implements java.util.function.Consumer<String> { public void accept(String name) {} }" + base
+        );
+        assertBreaks(
+                "public class Api extends Base { }" + base,
+                "public class Api { }" + base,
+                "Class Api: INTERFACE_REMOVED java.util.function.Consumer, METHOD_REMOVED_IN_SUPERCLASS accept(java.lang.String)"
         );
     }
 

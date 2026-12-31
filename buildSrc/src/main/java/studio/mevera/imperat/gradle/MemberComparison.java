@@ -15,7 +15,8 @@ import java.util.stream.Stream;
 
 /**
  * Compares a method or field that plugins find in the old version of a type with what they find in the new version. It looks
- * for the same breaks as japicmp, which compares only members that the same type declares in both versions.
+ * for the same breaks as japicmp, which compares only members that the same type declares in both versions, and which confuses
+ * methods with the bridges that the compiler adds.
  */
 final class MemberComparison {
 
@@ -92,10 +93,7 @@ final class MemberComparison {
      * An override with a more specific return type keeps the old method as a bridge, so that old plugins can still call it.
      */
     private boolean hasBridge(CtClass type) {
-        return Stream.of(type.getDeclaredMethods())
-                       .filter(Inheritance::isBridge)
-                       .anyMatch(method -> method.getName().equals(oldMember.getName()) && method.getSignature().equals(oldMember.getSignature()))
-                       || Inheritance.supertypes(type).stream().anyMatch(this::hasBridge);
+        return Inheritance.declaresBridgeFor(type, oldMember) || Inheritance.supertypes(type).stream().anyMatch(this::hasBridge);
     }
 
     private static List<String> checkedExceptions(CtMethod method) {

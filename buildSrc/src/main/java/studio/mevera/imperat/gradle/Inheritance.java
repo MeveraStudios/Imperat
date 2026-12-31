@@ -40,8 +40,9 @@ final class Inheritance {
     }
 
     /**
-     * @return the breaks in the members that the type inherits from hidden types, and in those that only one version declares
-     *         while the other one inherits them. japicmp finds the others, and declared members that are gone.
+     * @return the breaks in the members that the type inherits from hidden types, in those that only one version declares while
+     *         the other one inherits them, and in methods that a bridge hides from japicmp. japicmp finds the others, and
+     *         declared members that are gone.
      */
     static List<String> breaksInMembers(CtClass oldType, CtClass newType) {
         Map<String, CtMember> newMembers = members(newType);
@@ -49,7 +50,7 @@ final class Inheritance {
         members(oldType).forEach((name, oldMember) -> {
             CtMember newMember = newMembers.get(name);
             boolean belongsToType = belongsTo(oldType, oldMember) || newMember != null && belongsTo(newType, newMember);
-            if (!isVisible(oldMember) || !belongsToType) {
+            if (isBridge(oldMember) || !isVisible(oldMember) || !belongsToType) {
                 return;
             }
             CtClass oldOwner = oldMember.getDeclaringClass();
@@ -58,7 +59,7 @@ final class Inheritance {
                 if (!wasDeclared) {
                     breaks.add(kindOf(oldMember) + "_REMOVED_IN_" + (oldOwner.isInterface() ? "INTERFACE " : "SUPERCLASS ") + name);
                 }
-            } else if (!wasDeclared || !newMember.getDeclaringClass().equals(newType)) {
+            } else if (!wasDeclared || !newMember.getDeclaringClass().equals(newType) || declaresBridgeFor(newType, oldMember)) {
                 breaks.addAll(MemberComparison.breaksBetween(oldType, newType, oldMember, newMember));
             }
         });
@@ -222,11 +223,12 @@ final class Inheritance {
     }
 
     /**
-     * @return whether the type of the method declares it only as a bridge to the one that it inherits
+     * @return whether the type declares a bridge with the name, parameter types and return type of the member
      */
-    static boolean isBridgeToInherited(CtMethod method) {
-        CtClass type = method.getDeclaringClass();
-        return isBridge(method) && !members(type).get(describe(method)).getDeclaringClass().equals(type);
+    static boolean declaresBridgeFor(CtClass type, CtMember member) {
+        return Stream.of(type.getDeclaredMethods())
+                       .filter(Inheritance::isBridge)
+                       .anyMatch(bridge -> bridge.getName().equals(member.getName()) && bridge.getSignature().equals(member.getSignature()));
     }
 
     static boolean isBridge(CtMember member) {
