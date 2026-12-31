@@ -2,6 +2,7 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
 import studio.mevera.imperat.context.CommandContext;
@@ -120,6 +121,12 @@ public final class CompletableFutureArgument<S extends CommandSource, T> extends
     @Override
     public int getNumberOfParametersToConsume(Argument<S> argument) {
         return typeResolver.getNumberOfParametersToConsume(argument);
+    }
+
+    /** Always {@code false}: every attempt to parse a value would start the asynchronous work again. */
+    @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return false;
     }
 
     /** {@link #parse} takes a fixed number of tokens, so a type of one token has to find the whole text in it. */

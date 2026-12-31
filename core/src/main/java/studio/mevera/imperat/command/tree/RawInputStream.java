@@ -1,5 +1,8 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -10,16 +13,17 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
 
     private final CommandContext<S> context;
     private final ArgumentInput immutableInput;
+    private final FlagValueSpans<S> flagValueSpans;
     private int rawIndex = -1;
 
     private RawInputStream(CommandContext<S> context, ArgumentInput immutableInput) {
-        this.context = context;
-        this.immutableInput = immutableInput;
+        this(context, immutableInput, new FlagValueSpans<>(context), -1);
     }
 
 
-    private RawInputStream(CommandContext<S> context, ArgumentInput immutableInput, int rawIndex) {
+    private RawInputStream(CommandContext<S> context, ArgumentInput immutableInput, FlagValueSpans<S> flagValueSpans, int rawIndex) {
         this.immutableInput = immutableInput;
+        this.flagValueSpans = flagValueSpans;
         this.rawIndex = rawIndex;
         this.context = context;
     }
@@ -62,19 +66,34 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
         return immutableInput.getOr(++rawIndex, null);
     }
 
+    /** The token that was read last. */
+    @Nullable String current() {
+        return immutableInput.getOr(rawIndex, null);
+    }
+
     public void backward() {
         rawIndex--;
     }
 
     public RawInputStream<S> copy() {
-        return new RawInputStream<>(context, immutableInput, rawIndex);
+        return new RawInputStream<>(context, immutableInput, flagValueSpans, rawIndex);
     }
 
     public RawInputStream<S> copyAndSetAtIndex(int index) {
-        return new RawInputStream<>(context, immutableInput, index);
+        return new RawInputStream<>(context, immutableInput, flagValueSpans, index);
     }
 
     public CommandContext<S> getContext() {
         return context;
+    }
+
+    /**
+     * How many tokens the flag values of this line take; shared by every copy of this stream.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public @NotNull FlagValueSpans<S> flagValueSpans() {
+        return flagValueSpans;
     }
 }
