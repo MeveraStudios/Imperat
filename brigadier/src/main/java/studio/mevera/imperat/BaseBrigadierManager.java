@@ -167,8 +167,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (!main.isCommand()) {
             ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
                     isGreedy
-                            ? createGreedyDelegateProvider(rootCommand)
-                            : createSuggestionProvider(rootCommand, main)
+                            ? createGreedyDelegateProvider(rootCommand, argumentsBeside(parentScope, projected))
+                            : positionalSuggestions(rootCommand, parentScope, main)
             );
         }
 
@@ -274,7 +274,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String headName = partNames != null ? partNames[0] : main.getName();
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
         head.requires(visibility::test);
-        head.suggests(createSuggestionProvider(rootCommand, main));
+        head.suggests(positionalSuggestions(rootCommand, parentScope, main));
         executor(rootCommand, head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
@@ -457,6 +457,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * per-pathway scoping, and permission checks — this provider adds
      * nothing on top, so Brigadier and the core suggester can never
      * disagree about which flags are offered.
+     *
+     * <p>The arguments beside the flags have nodes of their own, so they are
+     * left out here: a provider that is slow or fails must not hold back the
+     * flags, nor be asked and reported a second time.</p>
      */
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
     createFlagSuggestionProvider(Command<S> command) {
@@ -464,18 +468,25 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> suggestion.startsWith("-"));
+            return suggestFromTree(command, ctx, alignedBuilder, argument -> false, suggestion -> suggestion.startsWith("-"));
         };
     }
 
-    /** Fills {@code builder} with the accepted suggestions of the Imperat tree suggester, see {@link #suggestionsOf}. */
+    /**
+     * Fills {@code builder} with the accepted suggestions of the Imperat tree suggester, see {@link #suggestionsOf}.
+     *
+     * @param included which arguments and subcommands may suggest something, besides the flags
+     */
     private CompletableFuture<Suggestions> suggestFromTree(
             Command<S> command,
             SuggestionContext<S> context,
             SuggestionsBuilder builder,
+            Predicate<Argument<S>> included,
             Predicate<String> accepted
     ) {
-        return suggestionsOf(() -> command.tree().tabCompleteAsync(context), context, "suggestFromTree").thenApply(suggestions -> {
+        return suggestionsOf(
+                () -> command.tree().tabCompleteAsync(context, included), context, "suggestFromTree"
+        ).thenApply(suggestions -> {
             suggestions.stream().filter(accepted).forEach(builder::suggest);
             return builder.build();
         });
@@ -526,7 +537,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
+            return suggestFromTree(command, ctx, alignedBuilder, argument -> true, suggestion -> true);
         };
     }
 
@@ -537,14 +548,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * flag names (the flag names the skipped cyclic {@code <flag>} node would
      * otherwise have offered). This keeps {@code -flag} suggested before / at
      * greedy text while avoiding the greedy-sibling cycle Paper rejects.
+     *
+     * @param beside the arguments whose own nodes stand beside this one, see {@link #createFlagSuggestionProvider}
      */
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
-    createGreedyDelegateProvider(Command<S> command) {
+    createGreedyDelegateProvider(Command<S> command, Set<Argument<S>> beside) {
         return (context, builder) -> {
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
+            return suggestFromTree(
+                    command, ctx, alignedBuilder, argument -> !beside.contains(argument), suggestion -> true
+            );
         };
     }
 
@@ -746,6 +761,20 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return false;
     }
 
+    /**
+     * The arguments that are suggested by nodes beside that of {@code child}. Subcommands are not among them.
+     */
+    private Set<Argument<S>> argumentsBeside(ProjectedNode<S> scope, ProjectedNode<S> child) {
+        Set<Argument<S>> beside = Collections.newSetFromMap(new IdentityHashMap<>());
+        scope.children().stream()
+                .filter(sibling -> sibling != child && !sibling.mainArgument().isCommand())
+                .forEach(sibling -> beside.add(sibling.mainArgument()));
+        // With overlapping suggestions the core suggests the later ones too, while only the first one has a node here.
+        boolean overlapping = dispatcher.config().isOptionalParameterSuggestionOverlappingEnabled();
+        scope.optionalArguments().stream().limit(overlapping ? 1 : Long.MAX_VALUE).forEach(beside::add);
+        return beside;
+    }
+
     private <BS> CommandNode<BS> createOptionalContinuation(
             Command<S> rootCommand,
             ProjectedNode<S> scope,
@@ -770,7 +799,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires(visibility::test);
-        optionalBuilder.suggests(createSuggestionProvider(rootCommand, optional));
+        optionalBuilder.suggests(positionalSuggestions(rootCommand, scope, optional));
         executor(rootCommand, optionalBuilder);
 
         // Chain string-typed filler nodes for fixed-arity types whose
@@ -881,6 +910,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
+     * A backend may opt out: flags won't parse client-side then (render red), but completions
+     * still flow through sibling providers that delegate to the Imperat tree, and execution
+     * parses server-side.
+     */
+    private boolean supportsFlagNodes() {
+        return flagTokenArgumentType(token -> true) != null;
+    }
+
+    /**
      * The flags of every anchor and of every optional-argument depth. Their nodes are added when all
      * other nodes are linked, so that no flag node is ever joined with another one, and the names
      * of the arguments and subcommands beside it are known.
@@ -889,10 +927,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> command,
             BuildCache<S, BS> cache
     ) {
-        // A backend may opt out: flags won't parse client-side then (render red), but completions
-        // still flow through sibling providers that delegate to the Imperat tree, and execution
-        // parses server-side.
-        boolean hasFlagNodes = flagTokenArgumentType(token -> true) != null;
+        boolean hasFlagNodes = supportsFlagNodes();
 
         Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> flagNodes = new IdentityHashMap<>();
         cache.linker.scopes().forEach((attachPoint, scopes) -> {
@@ -952,7 +987,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         @Override
         public CommandNode<BS> createSwitch(String name) {
             var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
-            return builder(name, type, createFlagSuggestionProvider(command)).build();
+            // The <flag> node beside it suggests every flag.
+            return builder(name, type, (context, suggestions) -> suggestions.buildFuture()).build();
         }
 
         @Override
@@ -1029,6 +1065,31 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
+     * The suggestions of {@link #createSuggestionProvider} for an argument of {@code scope}. The value in
+     * {@code -name=value} is left to the flag nodes, if there are any beside it.
+     */
+    private <BS> SuggestionProvider<BS> positionalSuggestions(
+            Command<S> command,
+            ProjectedNode<S> scope,
+            Argument<S> argument
+    ) {
+        SuggestionProvider<BS> suggestions = createSuggestionProvider(command, argument);
+        if (!emitsFlagNodes(scope) || !supportsFlagNodes()) {
+            return suggestions;
+        }
+        return (context, builder) -> {
+            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, argument);
+            return isInlineFlag(ctx.getArgToComplete().value())
+                           ? builder.buildFuture()
+                           : suggestions.getSuggestions(context, builder);
+        };
+    }
+
+    private static boolean isInlineFlag(@Nullable String token) {
+        return token != null && token.indexOf('=') >= 0 && Patterns.isInputFlag(token);
+    }
+
+    /**
      * The type of a positional node that sits beside flag nodes. String-backed positionals
      * leave {@code reserved} tokens to those nodes; native types reject them on their own.
      */
@@ -1075,16 +1136,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             // own suggester has no idea how to complete a flag value, so we
             // delegate to Imperat's tree suggester which DOES handle the
             // inline form natively (single-node flag completion).
-            String currentToken = arg.value();
-            if (currentToken != null
-                        && currentToken.indexOf('=') >= 0
-                        && Patterns.isInputFlag(currentToken)) {
+            if (isInlineFlag(arg.value())) {
                 // No tooltip on purpose: the inline-flag catch-all
                 // sibling node emits the same texts without one, and
                 // Brigadier's merge only dedups suggestions that are
                 // FULLY equal (text + range + tooltip). A tooltip here
                 // would surface every inline value twice client-side.
-                return suggestFromTree(command, ctx, alignedBuilder, suggestion -> true);
+                return suggestFromTree(command, ctx, alignedBuilder, argument -> true, suggestion -> true);
             }
 
             boolean nothingTyped = startsNewValue(command, context, builder.getRemaining());

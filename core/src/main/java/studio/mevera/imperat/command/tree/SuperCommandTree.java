@@ -26,6 +26,7 @@ import studio.mevera.imperat.util.TypeUtility;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * N-ary tree representation of a {@link Command}. Acts as a façade over the
@@ -228,6 +229,14 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     @Override
     public @NotNull CompletableFuture<List<String>> tabCompleteAsync(@NotNull SuggestionContext<S> context) {
         return suggester.tabCompleteAsync(context);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<String>> tabCompleteAsync(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return suggester.tabCompleteAsync(context, included);
     }
 
     @Override

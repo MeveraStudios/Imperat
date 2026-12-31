@@ -1,8 +1,6 @@
 package studio.mevera.imperat.bukkit.test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
@@ -11,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -38,7 +37,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
@@ -105,6 +106,16 @@ class BukkitBrigadierPlaceholderTest {
         ) {
         }
 
+        @SubCommand("asked")
+        public void asked(
+                BukkitCommandSource source,
+                @Named("who") @SuggestionProvider(Names.class) String who,
+                @Switch("silent") boolean silent,
+                @Flag("reason") @Suggest("late") String reason,
+                @Flag("at") @SuggestionProvider(Broken.class) QuadCoord at
+        ) {
+        }
+
         @SubCommand("number")
         public void number(BukkitCommandSource source, @Named("amount") Integer amount) {
         }
@@ -164,6 +175,23 @@ class BukkitBrigadierPlaceholderTest {
         }
     }
 
+    /** Its text is an overload of a word that may be followed by another one. */
+    @RootCommand("memo")
+    public static final class MemoCommand {
+
+        @Execute
+        public void text(BukkitCommandSource source, @Named("text") @Greedy @Suggest({"hello", "bye"}) String text) {
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source,
+                @Named("name") @SuggestionProvider(Names.class) String name,
+                @Named("amount") @Suggest({"5", "50"}) Integer amount
+        ) {
+        }
+    }
+
     private final List<Throwable> handled = Collections.synchronizedList(new ArrayList<>());
     private BukkitImperat<BukkitCommandSource> imperat;
     private PlayerMock player;
@@ -174,7 +202,8 @@ class BukkitBrigadierPlaceholderTest {
         imperat = MockBukkit.load(TestImperatPlugin.class).getImperat();
         imperat.config().registerArgType(QuadCoord.class, new QuadCoordArgumentType());
         imperat.config().setErrorHandler(IllegalStateException.class, (error, context) -> handled.add(error));
-        imperat.registerCommands(new HintCommand(), new BesideCommand(), new PairCommand(), new SayCommand(), new PayCommand());
+        imperat.registerCommands(new HintCommand(), new BesideCommand(), new PairCommand(), new SayCommand(), new PayCommand(),
+                new MemoCommand());
         player = server.addPlayer();
         answer = () -> CompletableFuture.completedFuture(List.of());
     }
@@ -184,14 +213,20 @@ class BukkitBrigadierPlaceholderTest {
         MockBukkit.unmock();
     }
 
-    /** The same for every backend's kind of argument types. */
+    /** The command with every backend's kind of argument types. */
+    private List<BrigadierHarness> everyKindOf(String command) {
+        return List.of(
+                new BrigadierHarness(imperat, command),
+                BrigadierHarness.withNativeTypes(imperat, command),
+                new BrigadierHarness(new ModernPaperBrigadierManager<>(imperat), imperat, command)
+        );
+    }
+
+    /** The same for each of them. */
     private List<String> suggest(String line) {
-        String command = line.split(" ")[0];
-        var suggestions = new BrigadierHarness(imperat, command).suggest(player, line);
-        assertEquals(suggestions, BrigadierHarness.withNativeTypes(imperat, command).suggest(player, line));
-        var modernPaper = new BrigadierHarness(new ModernPaperBrigadierManager<>(imperat), imperat, command);
-        assertEquals(suggestions, modernPaper.suggest(player, line));
-        return suggestions;
+        var suggestions = everyKindOf(line.split(" ")[0]).stream().map(harness -> harness.suggest(player, line)).distinct().toList();
+        assertEquals(1, suggestions.size(), suggestions::toString);
+        return suggestions.get(0);
     }
 
     private static void answerWith(String... names) {
@@ -350,11 +385,81 @@ class BukkitBrigadierPlaceholderTest {
         assertEquals(List.of(FAILURE, FAILURE), handled);
     }
 
+    /** The names of the flags do not depend on the argument, whose own node reports the failure. */
     @ParameterizedTest
-    @ValueSource(strings = {"hint flags bo -broken ", "hint flags bo -broken a", "hint flags bo -broken="})
+    @MethodSource("failures")
+    void aFailedProviderLeavesTheFlagsBesideItsArgument(Supplier<CompletableFuture<List<String>>> failure) {
+        Map<String, List<String>> expected = Map.of(
+                "hint asked ", List.of("-at", "-reason", "-silent", "<who>"),
+                "hint asked -", List.of("-at", "-reason", "-silent"),
+                "hint asked -s", List.of("-silent"),
+                "hint asked -silent ", List.of("-at", "-reason", "<who>")
+        );
+        answer = failure;
+
+        for (BrigadierHarness harness : everyKindOf("hint")) {
+            expected.forEach((line, suggestions) -> {
+                handled.clear();
+                assertEquals(suggestions, harness.suggest(player, line), line);
+                assertEquals(List.of(FAILURE), handled, line);
+            });
+        }
+    }
+
+    /** The node of a greedy text suggests more than its own argument, but not what the word beside it does. */
+    @ParameterizedTest
+    @MethodSource("failures")
+    void aFailedProviderLeavesTheTextBesideItsArgument(Supplier<CompletableFuture<List<String>>> failure) {
+        answer = failure;
+
+        for (BrigadierHarness harness : everyKindOf("memo")) {
+            handled.clear();
+            assertEquals(List.of("hello"), harness.suggest(player, "memo h"));
+            assertEquals(List.of(FAILURE), handled);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "'hint asked '|-at,-reason,-silent,bob", "'hint asked b'|bob", "'hint asked -s'|-silent", "'memo b'|bob,bye"
+    })
+    void aProviderIsAskedOnceForEachRequest(String line, String expected) {
+        for (BrigadierHarness harness : everyKindOf(line.split(" ")[0])) {
+            AtomicInteger requests = new AtomicInteger();
+            answer = () -> {
+                requests.incrementAndGet();
+                return CompletableFuture.completedFuture(List.of("bob"));
+            };
+
+            assertEquals(List.of(expected.split(",")), harness.suggest(player, line));
+            assertEquals(1, requests.get());
+        }
+    }
+
+    @Test
+    void flagsDoNotAskForTheArgumentOnceItIsTyped() {
+        answer = () -> {
+            throw FAILURE;
+        };
+
+        assertEquals(List.of("-at", "-reason", "-silent"), suggest("hint asked bob "));
+        assertEquals(List.of("late"), suggest("hint asked bob -reason "));
+        assertEquals(List.of("-reason=late"), suggest("hint asked -reason="));
+        assertEquals(List.of("-reason=late"), suggest("hint asked bob -reason=l"));
+        assertEquals(List.of("50"), suggest("memo bob 5"));
+        assertEquals(List.of(), handled);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "hint flags bo -broken ", "hint flags bo -broken a", "hint flags bo -broken=", "hint flags -broken=", "hint flags -broken=a",
+            "hint asked bob -at 1 "
+    })
     void aFlagValueProviderThatThrowsIsReported(String line) {
-        assertEquals(List.of(), suggest(line));
-        assertFalse(handled.isEmpty());
-        handled.forEach(error -> assertSame(FAILURE, error));
+        for (BrigadierHarness harness : everyKindOf("hint")) {
+            handled.clear();
+            assertEquals(List.of(), harness.suggest(player, line));
+            assertEquals(List.of(FAILURE), handled);
+        }
     }
 }
