@@ -51,7 +51,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 /**
@@ -156,6 +158,46 @@ final class NativeArgumentTypesTest {
 
         assertThat(console.messages).isEmpty();
         assertThat(command.value).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> greedyTexts() {
+        return Stream.of(
+                arguments("integer-and-text 5  hello   \"big  world\"  it's  ", List.of(5, "hello   \"big  world\"  it's")),
+                arguments("integer-and-text 5 \"hello world\"", List.of(5, "\"hello world\"")),
+                arguments("integer-and-text 5 C:\\temp\\\\new  \\\"x\\\"", List.of(5, "C:\\temp\\\\new  \\\"x\\\"")),
+                arguments("limited-text one  \"two  and\"  three  four", "one  \"two  and\"  three"),
+                arguments("text-and-integer very  \"good  food\"  5", List.of("very  \"good  food\"", 5)),
+                arguments("text-and-flag say  \"it  now\"  -c red", List.of("say  \"it  now\"", new Color(NamedTextColor.RED))),
+                arguments("text-and-flag -c red  say  \"it  now\"", List.of("say  \"it  now\"", new Color(NamedTextColor.RED))),
+                arguments("text-and-flag say  \"it  now\" -c red  loud", List.of("say it  now loud", new Color(NamedTextColor.RED))),
+                arguments("optional-text a  \"b  c\"", "a  \"b  c\""),
+                arguments("future-text a  \"b  c\"", "a  \"b  c\""),
+                arguments("words a  \"b\"   'c'", List.of("a", "b", "c"))
+        );
+    }
+
+    /** Minestom has a String type of its own, which has to treat greedy text like the one of the core. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("greedyTexts")
+    void deliversGreedyTextAsItWasTyped(String input, Object expected) {
+        execute("read " + input);
+
+        assertThat(console.messages).isEmpty();
+        assertThat(command.value).isEqualTo(expected);
+    }
+
+    @Test
+    void theRawInputOfGreedyTextIsWhatWasTyped() {
+        assertThat(rawInput("integer-and-text 5  a  \"b  c\" ", "second")).isEqualTo("a  \"b  c\"");
+        assertThat(rawInput("optional-text a  \"b  c\"", "value")).isEqualTo("a  \"b  c\"");
+        assertThat(rawInput("string-and-integer \"b  c\"  5", "first")).isEqualTo("b  c");
+        assertThat(rawInput("point 1  2   3", "value")).isEqualTo("1 2 3");
+    }
+
+    private String rawInput(String input, String argument) {
+        var result = imperat.execute(imperat.wrapSender(console), "read " + input);
+        assertThat(result.getError()).isNull();
+        return Objects.requireNonNull(result.getExecutionContext().getParsedArgument(argument)).getArgumentRawInput();
     }
 
     @Test
@@ -384,6 +426,38 @@ final class NativeArgumentTypesTest {
         @SubCommand("integer-and-text")
         public void integerAndText(MinestomCommandSource source, @Named("first") int first, @Named("second") @Greedy String second) {
             this.value = List.of(first, second);
+        }
+
+        @SubCommand("limited-text")
+        public void limitedText(MinestomCommandSource source, @Named("value") @Greedy(limit = 3) String value) {
+            this.value = value;
+        }
+
+        @SubCommand("text-and-integer")
+        public void textAndInteger(
+                MinestomCommandSource source, @Named("first") @Greedy(limit = 9) String first, @Named("second") int second
+        ) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("text-and-flag")
+        public void textAndFlag(MinestomCommandSource source, @Named("text") @Greedy String text, @Flag({"color", "c"}) Color color) {
+            this.value = List.of(text, color);
+        }
+
+        @SubCommand("optional-text")
+        public void optionalText(MinestomCommandSource source, @Named("value") @Greedy Optional<String> value) {
+            this.value = value.orElse(null);
+        }
+
+        @SubCommand("future-text")
+        public void futureText(MinestomCommandSource source, @Named("value") @Greedy CompletableFuture<String> value) {
+            this.value = value.join();
+        }
+
+        @SubCommand("words")
+        public void words(MinestomCommandSource source, @Named("value") List<String> value) {
+            this.value = value;
         }
 
         @SubCommand("integer-and-flags")
