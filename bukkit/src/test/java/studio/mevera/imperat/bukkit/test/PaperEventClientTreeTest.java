@@ -109,6 +109,15 @@ class PaperEventClientTreeTest extends LegacyClientTreeTest {
                 @Named("text") @Suggest("good view") @Greedy String text
         ) {
         }
+
+        @SubCommand("flagor")
+        public void flagWithPlaceOrName(
+                BukkitCommandSource source,
+                @Named("name") String name,
+                @Flag("at") Either<QuadCoord, String> at,
+                @Named("text") @Suggest("good view") @Greedy String text
+        ) {
+        }
     }
 
     @RootCommand("warn")
@@ -138,6 +147,10 @@ class PaperEventClientTreeTest extends LegacyClientTreeTest {
             "/mark either 1 2 3 4 good v        | /mark either 1 2 3 4 good view",
             "/mark either \"my home\" good v      | /mark either \"my home\" good view",
             "/mark flag home -at 1 2 3 4 good v | /mark flag home -at 1 2 3 4 good view",
+            "/mark flagor home -at 1 2 3 4 good v | /mark flagor home -at 1 2 3 4 good view",
+            "/mark flagor home -at spawn good v | /mark flagor home -at spawn good view",
+            "/mark flagor -at spawn home good v | /mark flagor -at spawn home good view",
+            "/mark flagor home -at=spawn good v | /mark flagor home -at=spawn good view",
             "/warn Steve bad m                  | /warn Steve bad manners",
             "/warn 5 6 bad w                    | /warn 5 6 bad words"
     })
@@ -150,6 +163,17 @@ class PaperEventClientTreeTest extends LegacyClientTreeTest {
     }
 
     /** Player names are the default, whose provider compares them with the typed value itself. */
+    /** Every flag here can end in two places, so there would be text to complete all over the line. */
+    @ParameterizedTest
+    @ValueSource(strings = {" -at a", " -at a a a a", " -at a a a a a"})
+    void aVeryLongLineOfFlagsWithVaryingLengthIsCompletedInTime(String words) {
+        imperat().config().registerArgType(QuadCoord.class, new QuadCoordArgumentType());
+        imperat().registerCommand(new Mark());
+        String line = "/mark flagor" + words.repeat(32_000 / words.length()) + " good v";
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> completions(line));
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '^', value = {
             "/chat send ~             | /chat send Steve, /chat send -scenario, /chat send -sc",

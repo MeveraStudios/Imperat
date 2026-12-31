@@ -21,9 +21,9 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.CompletionArg;
-import studio.mevera.imperat.command.tree.FlagValueDrain;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.projection.CommandTreeProjection;
 import studio.mevera.imperat.command.tree.projection.ProjectedFlag;
@@ -36,8 +36,12 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
@@ -58,6 +62,9 @@ import java.util.function.Supplier;
  */
 @SuppressWarnings("unchecked")
 public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> implements BrigadierManager<S> {
+
+    /** Completing a text costs a pass over the line. Only a line with many flags of varying length has this many places for it. */
+    private static final int MAX_TEXT_STARTS = 16;
 
     protected final Imperat<S> dispatcher;
 
@@ -218,14 +225,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * tokens server-side via {@link #executor}.
      */
     private SortedSet<Integer> tokenCountsOf(Argument<S> argument) {
-        if (!argument.isCommand() && !argument.isGreedy()) {
-            try {
-                return argument.type().getTokenCounts(argument, dispatcher.config());
-            } catch (RuntimeException ignored) {
-                // Custom types may refuse to report a count; treat them as one token.
-            }
+        return argument.isCommand() || argument.isGreedy()
+                       ? new TreeSet<>(Set.of(1))
+                       : tokenCountsOf(argument, argument.type());
+    }
+
+    private SortedSet<Integer> tokenCountsOf(Argument<S> argument, ArgumentType<S, ?> type) {
+        try {
+            return type.getTokenCounts(argument, dispatcher.config());
+        } catch (RuntimeException ignored) {
+            // Custom types may refuse to report a count; treat them as one token.
+            return new TreeSet<>(Set.of(1));
         }
-        return new TreeSet<>(Set.of(1));
     }
 
     /**
@@ -576,7 +587,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     /**
      * Where greedy text can start that is not the same as the word under the cursor: at an earlier word, or at the
      * cursor behind a space, where the text is empty while Imperat completes a blank word. There is more than one place
-     * if overloads have a different number of values before their text, or if one of these values has several lengths.
+     * if overloads have a different number of values before their text, or if a value or flag has several lengths.
      *
      * <p>This looks at each token once, because a client can send a very long line.</p>
      */
@@ -588,24 +599,30 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
         List<CommandPathway<S>> pathways = pathwaysOf(scope.command());
         List<Integer> starts = new ArrayList<>();
+        // How many tokens of values, without the flags, can be before a token. Tokens inside a flag value have no entry.
+        Map<Integer, Set<Integer>> valueTokensBefore = new HashMap<>(Map.of(0, Set.of(0)));
         int lastWord = line.lastIndexOf(' ') + 1;
-        int tokens = 0;
-        int flagValueTokens = 0;
         int start = scope.argsStart();
-        while (start < lastWord && tokens <= tokensBeforeText.last()) {
+        int index = 0;
+        for (; start < lastWord && !valueTokensBefore.isEmpty() && starts.size() < MAX_TEXT_STARTS; index++) {
             int end = StringUtils.endOfToken(line, start);
-            if (flagValueTokens > 0) {
-                flagValueTokens--;
-            } else {
+            Set<Integer> before = valueTokensBefore.remove(index);
+            if (before != null) {
                 String token = ArgumentInput.parse(line.substring(start, end)).getFirst();
                 Set<FlagArgument<S>> flags = Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
                 if (!flags.isEmpty()) {
-                    flagValueTokens = Patterns.inlineFlagValue(token) == null ? FlagValueDrain.requiredTokenCount(flags) : 0;
+                    for (int length : Patterns.inlineFlagValue(token) == null ? valueTokenCounts(flags) : Set.of(0)) {
+                        valueTokensBefore.computeIfAbsent(index + 1 + length, next -> new HashSet<>()).addAll(before);
+                    }
                 } else {
-                    if (tokensBeforeText.contains(tokens)) {
+                    if (!Collections.disjoint(before, tokensBeforeText)) {
                         starts.add(start);
                     }
-                    tokens++;
+                    for (int count : before) {
+                        if (count < tokensBeforeText.last()) {
+                            valueTokensBefore.computeIfAbsent(index + 1, next -> new HashSet<>()).add(count + 1);
+                        }
+                    }
                 }
             }
             start = end;
@@ -613,10 +630,21 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 start++;
             }
         }
-        if (start == line.length() && flagValueTokens == 0 && tokensBeforeText.contains(tokens)) {
+        if (start == line.length() && !Collections.disjoint(valueTokensBefore.getOrDefault(index, Set.of()), tokensBeforeText)) {
             starts.add(start);
         }
         return starts;
+    }
+
+    /** How many tokens the value behind {@code flags} can have. */
+    private SortedSet<Integer> valueTokenCounts(Set<FlagArgument<S>> flags) {
+        SortedSet<Integer> counts = new TreeSet<>();
+        for (FlagArgument<S> flag : flags) {
+            if (!flag.isSwitch()) {
+                counts.addAll(tokenCountsOf(flag, flag.flagData().inputType()));
+            }
+        }
+        return counts.isEmpty() ? new TreeSet<>(Set.of(0)) : counts;
     }
 
     /** How many tokens the values before a greedy argument of {@code command} can have, or nothing without such an argument. */
