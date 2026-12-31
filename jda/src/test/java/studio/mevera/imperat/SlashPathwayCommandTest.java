@@ -231,6 +231,21 @@ final class SlashPathwayCommandTest {
     }
 
     @Test
+    void theOrderOfASubcommandAndThePathwayThatExtendsItDoesNotMatter() {
+        invoker.register("warp", new SubcommandFirst());
+        invoker.register("jump", new PathwayFirst());
+
+        assertThat(shown("warp")).containsExactly("set: world slot");
+        assertThat(shown("jump")).containsExactly("set: world slot");
+
+        for (String root : List.of("warp", "jump")) {
+            invoker.invoke(root + " set", Map.of("slot", integer(2)));
+            invoker.invoke(root + " set", Map.of("world", text("nether")));
+        }
+        assertThat(calls).containsExactly("slot 2", "world nether", "slot 2", "world nether");
+    }
+
+    @Test
     void aSubcommandAttachedToAnArgumentOfAPathwayKeepsThatOption() {
         invoker.register("rank", new RankWithTop());
 
@@ -567,6 +582,34 @@ final class SlashPathwayCommandTest {
         @PathwayCommand("warp set <name> <world>")
         public void set(JdaCommandSource source, @Named("name") String name, @Named("world") String world) {
             calls.add("set " + name + " in " + world);
+        }
+    }
+
+    @RootCommand("warp")
+    public final class SubcommandFirst {
+
+        @SubCommand("set")
+        public void slot(JdaCommandSource source, @Named("slot") int slot) {
+            calls.add("slot " + slot);
+        }
+
+        @PathwayCommand("warp set <world>")
+        public void world(JdaCommandSource source, @Named("world") String world) {
+            calls.add("world " + world);
+        }
+    }
+
+    @RootCommand("jump")
+    public final class PathwayFirst {
+
+        @PathwayCommand("jump set <world>")
+        public void world(JdaCommandSource source, @Named("world") String world) {
+            calls.add("world " + world);
+        }
+
+        @SubCommand("set")
+        public void slot(JdaCommandSource source, @Named("slot") int slot) {
+            calls.add("slot " + slot);
         }
     }
 
