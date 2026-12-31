@@ -10,6 +10,7 @@ import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.FlagData;
+import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 
 import java.util.ArrayList;
@@ -40,6 +41,10 @@ import java.util.TreeSet;
  * <p>So, from left to right, each flag takes the most tokens that still leave a match for the rest
  * of the line, including its required arguments. The repeated walks also keep these limits:</p>
  * <ul>
+ *   <li>A line stays with its subcommand: {@code arena delete -tags a b home} deletes {@code home}
+ *       and never runs {@code arena} with the argument {@code delete}, if {@code delete} knows one of
+ *       the flags after it or the first walk ended in it. If no count completes the subcommand, the
+ *       line stays rejected.</li>
  *   <li>A value ends before the next flag, also if only another overload or a subcommand knows it.</li>
  *   <li>From its second token on, a value ends before the name of a subcommand that can still
  *       follow, so {@code -tags a b list} runs {@code list}.</li>
@@ -80,6 +85,52 @@ public final class FlagValueSpans<S extends CommandSource> {
     /** Whether the walk met a flag whose value may span another number of tokens than declared. */
     public boolean hasAlternatives() {
         return hasAlternatives;
+    }
+
+    /**
+     * Fails if the token at {@code index} names a subcommand that can stand there and knows one of the
+     * following flags. In a repeated walk no argument may take such a token: the line is meant for the
+     * subcommand, and must not run the command above it just because a longer value makes it match.
+     *
+     * @param node     the node that reads the token
+     * @param argument the main argument of {@code node} or one of its optional arguments
+     */
+    public void rejectSubcommandName(
+            @NotNull RawInputStream<S> line, int index, @NotNull Node<S> node, @NotNull Argument<S> argument
+    ) throws CommandException {
+        Node<S> position = argument == node.getMainArgument() ? node.parent : node;
+        if (!tryingAlternatives || argument.isCommand() || position == null) {
+            return;
+        }
+        RawInputStream<S> rest = line.copyAndSetAtIndex(index);
+        String token = rest.current();
+        for (Node<S> child : position.children) {
+            if (child.getMainArgument().isCommand() && child.getMainArgument().asCommand().hasName(token) && knowsFlagIn(rest, child)) {
+                throw new CommandException("The subcommand '" + token + "' is no value for '" + argument.getName() + "'");
+            }
+        }
+    }
+
+    private boolean knowsFlagIn(RawInputStream<S> rest, Node<S> subcommand) {
+        RawInputStream<S> tokens = rest.copy();
+        while (tokens.hasNext()) {
+            if (subcommand.knowsFlag(tokens.next())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** How many tokens of {@code line} name a subcommand below {@code root}; no walk can match more of them. */
+    public int countSubcommandNames(@NotNull RawInputStream<S> line, @NotNull Node<S> root) {
+        int names = 0;
+        RawInputStream<S> tokens = line.copyAndSetAtIndex(-1);
+        while (tokens.hasNext()) {
+            if (root.leadsToSubcommand(tokens.next())) {
+                names++;
+            }
+        }
+        return names;
     }
 
     /** Lets the flags of the following walks take the largest count they can parse. */

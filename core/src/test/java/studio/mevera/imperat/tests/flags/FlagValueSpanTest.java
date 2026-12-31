@@ -14,6 +14,8 @@ import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.ParseOrder;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
@@ -153,6 +155,28 @@ class FlagValueSpanTest {
         }
     }
 
+    /** A world, optionally followed by up to two numbers. */
+    record Loc(String raw) {
+
+        @Override
+        public String toString() {
+            return raw;
+        }
+    }
+
+    private static final class LocType extends ArgumentType<TestCommandSource, Loc> {
+
+        @Override
+        public Loc parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) {
+            String input = cursor.collectRemaining();
+            if (!input.matches("[a-z]\\w*( \\d+){0,2}")) {
+                throw new IllegalArgumentException("not a location: " + input);
+            }
+            return new Loc(input);
+        }
+    }
+
     /** Stands for a type whose parsing is expensive, such as a player lookup. */
     record Account(String name) {
 
@@ -280,14 +304,17 @@ class FlagValueSpanTest {
         }
     }
 
+    /** Overloads share nodes, so what they accept depends on which one is parsed first; the JVM returns methods in any order. */
     @RootCommand("warp")
     public final class Overloads {
 
+        @ParseOrder(1)
         @Execute
         public void toName(TestCommandSource source, @Named("name") String name, @Flag("at") Either<Coord, String> at) {
             handled.add("name=" + name + " at=" + show(at));
         }
 
+        @ParseOrder(2)
         @Execute
         public void toNameInWorld(
                 TestCommandSource source, @Named("name") String name, @Named("world") String world, @Flag("at") Either<Coord, String> at
@@ -295,6 +322,7 @@ class FlagValueSpanTest {
             handled.add("name=" + name + " world=" + world + " at=" + show(at));
         }
 
+        @ParseOrder(3)
         @SubCommand("set")
         public void set(TestCommandSource source, @Named("name") String name, @Flag("exact") Exact exact) {
             handled.add("set name=" + name + " exact=" + exact);
@@ -359,11 +387,13 @@ class FlagValueSpanTest {
     @RootCommand("mk")
     public final class OverloadsWithTheirOwnFlags {
 
+        @ParseOrder(1)
         @Execute
         public void named(TestCommandSource source, @Named("name") String name, @Flag("tags") List<String> tags) {
             handled.add("name=" + name + " tags=" + tags);
         }
 
+        @ParseOrder(2)
         @Execute
         public void inWorld(
                 TestCommandSource source,
@@ -380,11 +410,13 @@ class FlagValueSpanTest {
     @RootCommand("over")
     public final class OverloadsWithOneFlagOfTwoTypes {
 
+        @ParseOrder(1)
         @Execute
         public void a(TestCommandSource source, @Named("name") String name, @Flag("at") Either<Coord, String> at) {
             handled.add("name=" + name + " at=" + show(at));
         }
 
+        @ParseOrder(2)
         @Execute
         public void b(TestCommandSource source, @Named("name") String name, @Named("world") String world, @Flag("at") Exact at) {
             handled.add("name=" + name + " world=" + world + " at=" + at);
@@ -433,6 +465,166 @@ class FlagValueSpanTest {
         }
     }
 
+    /** The name of a subcommand is also a valid first argument, and both declare the same flags. */
+    @RootCommand("arena")
+    public final class SubcommandsBesideAnArgument {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("name") @Suggest("desert") String name,
+                @Flag("tags") @Suggest({"t1", "t2"}) List<String> tags,
+                @Flag("loc") @Suggest("world") Loc loc
+        ) {
+            handled.add("ARENA name=" + name + " tags=" + tags + " loc=" + loc);
+        }
+
+        @SubCommand("delete")
+        public void delete(
+                TestCommandSource source,
+                @Named("name") @Suggest({"d1", "d2"}) String name,
+                @Flag("tags") @Suggest({"t1", "t2"}) List<String> tags,
+                @Flag("loc") @Suggest("world") Loc loc
+        ) {
+            handled.add("delete name=" + name + " tags=" + tags + " loc=" + loc);
+        }
+
+        @SubCommand("resize")
+        public void resize(
+                TestCommandSource source,
+                @Named("size") @Suggest({"5", "10"}) int size,
+                @Flag("tags") @Suggest({"t1", "t2"}) List<String> tags,
+                @Flag("loc") @Suggest("world") Loc loc
+        ) {
+            handled.add("resize size=" + size + " tags=" + tags + " loc=" + loc);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source) {
+            handled.add("list");
+        }
+    }
+
+    @RootCommand("team")
+    public final class SubcommandBesideAnOptionalArgument {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("name") @Optional String name, @Flag("members") List<String> members) {
+            handled.add("TEAM name=" + name + " members=" + members);
+        }
+
+        @SubCommand("remove")
+        public void remove(TestCommandSource source, @Named("name") String name, @Flag("members") List<String> members) {
+            handled.add("remove name=" + name + " members=" + members);
+        }
+    }
+
+    /** The outer command takes any words, so it can read every line that a subcommand rejects. */
+    @RootCommand("ban")
+    public final class SubcommandsBesideAMessage {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("player") String player,
+                @Named("reason") @Greedy String reason,
+                @Flag("tags") List<String> tags,
+                @Flag("n") Integer n
+        ) {
+            handled.add("BAN player=" + player + " reason=" + reason + " tags=" + tags + " n=" + n);
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @Named("page") @Optional Integer page, @Flag("tags") List<String> tags, @Flag("n") Integer n) {
+            handled.add("list page=" + page + " tags=" + tags + " n=" + n);
+        }
+
+        @SubCommand("info")
+        public void info(
+                TestCommandSource source, @Named("who") String who, @Named("page") @Optional Integer page, @Flag("tags") List<String> tags
+        ) {
+            handled.add("info who=" + who + " page=" + page + " tags=" + tags);
+        }
+
+        @SubCommand("limit")
+        public void limit(TestCommandSource source, @Named("size") int size, @Flag("tags") List<String> tags) {
+            handled.add("limit size=" + size + " tags=" + tags);
+        }
+    }
+
+    /** With the largest count for the flag, {@code paint} cannot read its color, but the outer command matches. */
+    @RootCommand("wall")
+    public final class SubcommandWithAPickyArgument {
+
+        @Execute
+        public void run(
+                TestCommandSource source, @Named("name") String name, @Named("mode") @Optional String mode, @Flag("loc") Loc loc, @Flag("tags") List<String> tags
+        ) {
+            handled.add("WALL name=" + name + " mode=" + mode + " loc=" + loc + " tags=" + tags);
+        }
+
+        @SubCommand("paint")
+        public void paint(
+                TestCommandSource source, @Named("shade") int shade, @Named("mode") @Optional String mode, @Flag("loc") Loc loc, @Flag("tags") List<String> tags
+        ) {
+            handled.add("paint shade=" + shade + " mode=" + mode + " loc=" + loc + " tags=" + tags);
+        }
+    }
+
+    @RootCommand("guild")
+    public final class NestedSubcommands {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("guild") String guild, @Flag("tags") List<String> tags) {
+            handled.add("GUILD guild=" + guild + " tags=" + tags);
+        }
+
+        @SubCommand("rank")
+        public final class Rank {
+
+            @Execute
+            public void run(TestCommandSource source, @Named("rank") String rank, @Flag("tags") List<String> tags) {
+                handled.add("RANK rank=" + rank + " tags=" + tags);
+            }
+
+            @SubCommand("set")
+            public void set(TestCommandSource source, @Named("level") int level, @Flag("tags") List<String> tags) {
+                handled.add("set level=" + level + " tags=" + tags);
+            }
+        }
+    }
+
+    /** {@code clear} has nothing but a flag, which may therefore come before its name. */
+    @RootCommand("box")
+    public final class SubcommandWithOnlyAFlag {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("name") @Suggest("blue") String name, @Flag("tags") @Suggest("t1") List<String> tags) {
+            handled.add("BOX name=" + name + " tags=" + tags);
+        }
+
+        @SubCommand("clear")
+        public void clear(TestCommandSource source, @Flag("tags") @Suggest("t1") List<String> tags) {
+            handled.add("clear tags=" + tags);
+        }
+    }
+
+    /** The literals are part of the pathway here, and both pathways share the nodes up to {@code mark}. */
+    public final class LiteralsAfterAnArgument {
+
+        @ParseOrder(1)
+        @PathwayCommand("zone <zone> mark <spot> -tags")
+        public void mark(TestCommandSource source, String zone, String spot, @Flag("tags") List<String> tags) {
+            handled.add("mark zone=" + zone + " spot=" + spot + " tags=" + tags);
+        }
+
+        @ParseOrder(2)
+        @PathwayCommand("zone <zone> mark <spot> <color> -tags")
+        public void markInColor(TestCommandSource source, String zone, String spot, String color, @Flag("tags") List<String> tags) {
+            handled.add("mark zone=" + zone + " spot=" + spot + " color=" + color + " tags=" + tags);
+        }
+    }
+
     private TestImperat imperat;
     private final TestCommandSource source = new TestCommandSource(System.out) {
         @Override
@@ -449,11 +641,14 @@ class FlagValueSpanTest {
                           .argType(Spot.class, new SpotType())
                           .argType(Color.class, new ColorType())
                           .argType(Account.class, new AccountType())
+                          .argType(Loc.class, new LocType())
                           .build();
         for (Object command : List.of(new RequiredTarget(), new OptionalTarget(), new NoPositional(), new UndeclaredCount(),
                 new GreedyValue(), new GreedyMessage(), new LimitedMessage(), new Overloads(), new Wrapped(), new SubcommandFlags(),
                 new OverloadsWithTheirOwnFlags(), new OverloadsWithOneFlagOfTwoTypes(), new SubcommandBesidesAnArgument(), new TwoRequired(),
-                new OptionalAfterTheFlag())) {
+                new OptionalAfterTheFlag(), new SubcommandsBesideAnArgument(), new SubcommandBesideAnOptionalArgument(),
+                new SubcommandsBesideAMessage(), new SubcommandWithAPickyArgument(), new NestedSubcommands(), new LiteralsAfterAnArgument(),
+                new SubcommandWithOnlyAFlag())) {
             imperat.registerCommand(command);
         }
     }
@@ -566,6 +761,107 @@ class FlagValueSpanTest {
         assertHandled(line, expected);
     }
 
+    /** The outer command could read these lines too, with the name of the subcommand as its argument. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "arena delete -tags a b d1            | delete name=d1 tags=[a, b] loc=null",
+            "arena delete -tags a b c d1          | delete name=d1 tags=[a, b, c] loc=null",
+            "arena delete d1 -tags a b            | delete name=d1 tags=[a, b] loc=null",
+            "arena delete -loc w1 2 d1            | delete name=d1 tags=null loc=w1 2",
+            "arena delete -loc w1 2 3 -tags a b d1 | delete name=d1 tags=[a, b] loc=w1 2 3",
+            "arena delete d1 -loc w1 2 3          | delete name=d1 tags=null loc=w1 2 3",
+            "arena resize -tags a b 5             | resize size=5 tags=[a, b] loc=null",
+            "arena resize -loc w1 2 5             | resize size=5 tags=null loc=w1 2",
+            "arena resize -loc w1 2 3 5           | resize size=5 tags=null loc=w1 2 3",
+            "arena resize 5 -loc w1 2 3           | resize size=5 tags=null loc=w1 2 3",
+            "team remove -members a b red         | remove name=red members=[a, b]",
+            "team remove red -members a b         | remove name=red members=[a, b]",
+            "team remove -members a b remove      | remove name=remove members=[a, b]",
+            "ban list 1 -tags a b                 | list page=1 tags=[a, b] n=null",
+            "wall paint -tags a b 5 x             | paint shade=5 mode=x loc=null tags=[a, b]",
+            "wall paint -loc w1 2 3 x             | paint shade=3 mode=x loc=w1 2 tags=null",
+            "guild rank set -tags a b 5           | set level=5 tags=[a, b]",
+            "guild rank vip -tags a b             | RANK rank=vip tags=[a, b]",
+            "guild rank -tags a b vip             | RANK rank=vip tags=[a, b]",
+            "box clear -tags a b                  | clear tags=[a, b]",
+            "box -tags a b clear                  | clear tags=[a, b]",
+            "box -tags a b blue                   | BOX name=blue tags=[a, b]",
+            "box blue -tags a b                   | BOX name=blue tags=[a, b]",
+            "zone north mark -tags a b c well     | mark zone=north spot=well tags=[a, b, c]",
+            "zone north mark well red -tags a b   | mark zone=north spot=well color=red tags=[a, b]",
+            // The argument of the outer command has the same name, but does not stand in for the missing one.
+            "team red remove -members a b c       | remove name=c members=[a, b]",
+            // Not a subcommand at that place.
+            "arena spawn -tags a delete d1        | ARENA name=spawn tags=[a, delete, d1] loc=null",
+            "arena spawn -tags a b                | ARENA name=spawn tags=[a, b] loc=null",
+            "team red -members a b                | TEAM name=red members=[a, b]"
+    })
+    void theOuterCommandDoesNotRunInsteadOfASubcommand(String line, String expected) {
+        assertHandled(line, expected);
+    }
+
+    /** As with a value of one token, the outer command still gets a flag that the subcommand does not know. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "arena list -tags a b                 | ARENA name=list tags=[a, b] loc=null",
+            "arena list -loc w1 2 3               | ARENA name=list tags=null loc=w1 2 3",
+            "kit list -tags a b                   | target=list tags=[a, b]",
+            // The arena command does not accept a flag before its subcommands.
+            "arena -tags a b delete               | ARENA name=delete tags=[a, b] loc=null"
+    })
+    void theOuterCommandRunsIfTheSubcommandDoesNotKnowTheFlag(String line, String expected) {
+        assertHandled(line, expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // The flag takes just the token it declares, so there is nothing to retry.
+            "ban list 1 2 -tags a", "ban info bob 1 2 -tags a", "ban list 1 2", "ban list 1 2 -n 5", "ban list 1 2 -tags a -n 5",
+            "ban list 1 2 -tags a b", "ban info bob 1 2 -tags a b",
+            // One of the counts gives the subcommand its argument, but then something is left over.
+            "arena resize -tags a 5 b", "arena resize -loc w1 2 3 4 5", "arena delete -loc w1 2 3 4 5",
+            // The subcommand knows the flag, but its argument is no number with any of the counts.
+            "arena resize -tags a x", "arena resize -tags a b x", "wall paint -tags a b x", "wall paint x -tags a b", "wall paint x -loc w1 2 3",
+            // The flag before the subcommand is not accepted.
+            "arena -loc w1 delete -tags a b d1", "arena -tags a b resize -loc w1 5",
+            "guild rank set -tags a x", "guild rank set -tags a b x"
+    })
+    void aLineOfASubcommandIsRejectedInsteadOfRunningTheOuterCommand(String line) {
+        assertThat(run(line).hasFailed()).as("handled: %s", handled).isTrue();
+        assertThat(handled).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "arena delete -tags a b     | delete name=  | d1 d2 t1 t2",
+            "arena delete -loc w1 2     | delete name=  | d1 d2 world",
+            "arena resize -tags a b     | resize size=  | 5 10",
+            "arena resize -loc w1 2     | resize size=  | 5 10",
+            "arena resize -loc w1 2 3   | resize size=  | 5 10",
+            "arena resize -tags a       | resize size=  | 5 10",
+            "arena spawn -tags a b      | ARENA name=spawn | t1 t2"
+    })
+    void anOfferedArgumentRunsTheCommandItBelongsTo(String line, String handledBy, String arguments) {
+        assertThat(complete(line + " ")).contains(arguments.split(" "));
+        for (String argument : arguments.split(" ")) {
+            handled.clear();
+            assertThat(run(line + " " + argument).getError()).isNull();
+            assertThat(handled).singleElement().asString().startsWith(handledBy);
+        }
+    }
+
+    /** What only the outer command could take is not offered. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "arena delete -tags a b     | -loc d1 d2 t1 t2",
+            "arena resize -loc w1 2 3 5 | -tags",
+            "ban list 1 2 -tags a       | -tags -n",
+            "ban list 1 2 -tags a b     | -tags -n"
+    })
+    void completionStaysInTheSubcommand(String line, String expected) {
+        assertThat(complete(line + " ")).containsExactly(expected.split(" "));
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "mk spawn -tags a b nether -fast        | name=spawn world=nether tags=[a, b] exact=null fast=true",
@@ -598,6 +894,22 @@ class FlagValueSpanTest {
             "warp spawn -at 1 2             | name=spawn world=2 at=1",
             "home -coord 1 2                | at=null block=null exact=null coord=(1 2)",
             "home list                      | list",
+            // The name of a subcommand is an argument of the outer command if the subcommand misses its own.
+            "arena delete -tags a           | ARENA name=delete tags=[a] loc=null",
+            "arena delete -loc w1           | ARENA name=delete tags=null loc=w1",
+            "arena list -tags a             | ARENA name=list tags=[a] loc=null",
+            "team remove -members a         | TEAM name=remove members=[a]",
+            "team red remove -members a     | remove name=null members=[a]",
+            "team -members a b remove -members c | remove name=null members=[c]",
+            "zone north mark well -tags a b | mark zone=north spot=well color=b tags=[a]",
+            "zone north mark -tags a b well | mark zone=north spot=b color=well tags=[a]",
+            "team -members a b remove red   | remove name=red members=[a]",
+            "ban limit x -tags a            | BAN player=limit reason=x tags=[a] n=null",
+            "ban limit x -tags a b          | BAN player=limit reason=x b tags=[a] n=null",
+            "ban limit -tags a b 5          | BAN player=limit reason=b 5 tags=[a] n=null",
+            "ban info -tags a b bob         | BAN player=info reason=b bob tags=[a] n=null",
+            "wall paint -tags a x           | WALL name=paint mode=x loc=null tags=[a]",
+            "wall paint x -loc w1           | WALL name=paint mode=x loc=w1 tags=null",
             "wrap -maybe home               | maybe=home later=null words=null",
             "wrap -later 1 2                | maybe=null later=(1 2) words=null",
             "wrap -words a                  | maybe=null later=null words=[a]",

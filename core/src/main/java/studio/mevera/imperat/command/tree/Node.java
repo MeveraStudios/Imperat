@@ -385,6 +385,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         Cursor<S> probe = rootCursor.snapshot();
 
         try {
+            inputStream.flagValueSpans().rejectSubcommandName(inputStream, beforeIndex + 1, this, argument);
             var value = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
 
@@ -647,7 +648,12 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         while (root.parent != null) {
             root = root.parent;
         }
-        return root.isRegisteredFlagHereOrBelow(token, true);
+        return root.knowsFlag(token);
+    }
+
+    /** Whether {@code token} is a flag of this node or of anything below it. */
+    boolean knowsFlag(String token) {
+        return isRegisteredFlagHereOrBelow(token, true);
     }
 
     private boolean isRegisteredFlagHereOrBelow(String token, boolean inSubcommands) {

@@ -145,7 +145,8 @@ public final class TreeSuggester<S extends CommandSource> {
      * The ways to read the typed tokens, best one first. There is more than one only if a flag value
      * can span different numbers of tokens: {@code -at 1 2 } may continue after the position
      * {@code 1 2}, or after the place {@code 1} followed by the argument {@code 2}. The token under
-     * the cursor decides between them, so completion has to offer what any of them allows.
+     * the cursor decides between them, so completion has to offer what any of them allows. Like the
+     * parser, it does not leave a subcommand to read the line with another number of tokens.
      */
     private List<Candidate<S>> readTypedInput(RawInputStream<S> stream) {
         FlagValueSpans<S> spans = stream.flagValueSpans();
@@ -161,7 +162,8 @@ public final class TreeSuggester<S extends CommandSource> {
         spans.tryAlternatives();
         do {
             Candidate<S> alternative = findBestCandidate(stream.copyAndSetAtIndex(-1));
-            if (alternative != null && isCleanReading(alternative, stream.size())) {
+            if (alternative != null && isCleanReading(alternative, stream.size())
+                        && (declared == null || WalkScoring.commandLiterals(alternative) >= WalkScoring.commandLiterals(declared))) {
                 readings.putIfAbsent(positionOf(alternative), alternative);
             }
         } while (spans.next());
@@ -354,7 +356,7 @@ public final class TreeSuggester<S extends CommandSource> {
     ) {
         Map<String, ParseResult<S>> parseResultMap = new HashMap<>();
         if (!node.isRoot()) {
-            ParseResult<S> mainParse = parseArgument(node.getMainArgument(), inputStream);
+            ParseResult<S> mainParse = parseArgument(node, node.getMainArgument(), inputStream);
             if (mainParse.isUnAcceptableScore()) {
                 return null;
             }
@@ -384,7 +386,7 @@ public final class TreeSuggester<S extends CommandSource> {
                 break;
             }
             Argument<S> optional = optionalsIterator.next();
-            ParseResult<S> optionalParseResult = parseArgument(optional, inputStream);
+            ParseResult<S> optionalParseResult = parseArgument(node, optional, inputStream);
             parseResultMap.put(optional.getName(), optionalParseResult);
         }
 
@@ -549,7 +551,7 @@ public final class TreeSuggester<S extends CommandSource> {
      * completion walk's relaxed "blank input → failure result rather than
      * throw" handling intact.
      */
-    private ParseResult<S> parseArgument(Argument<S> argument, RawInputStream<S> inputStream) {
+    private ParseResult<S> parseArgument(Node<S> node, Argument<S> argument, RawInputStream<S> inputStream) {
         int beforeIndex = inputStream.getRawIndex();
         List<String> tokens = collectTokensForCompletion(argument, inputStream);
 
@@ -565,6 +567,7 @@ public final class TreeSuggester<S extends CommandSource> {
         Cursor<S> probe = rootCursor.snapshot();
 
         try {
+            inputStream.flagValueSpans().rejectSubcommandName(inputStream, beforeIndex + 1, node, argument);
             var result = inputStream.flagValueSpans().parse(argument.type(), argument, probe);
             rootCursor.commitFrom(probe);
             int consumedTokenCount = probe.position();

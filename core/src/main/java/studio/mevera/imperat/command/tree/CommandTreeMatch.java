@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
@@ -67,6 +68,7 @@ public record CommandTreeMatch<S extends CommandSource>(
      * @param inputSize the number of tokens in the input
      * @since 4.5.0
      */
+    @ApiStatus.Internal
     public boolean isComplete(int inputSize) {
         if (pathway == null || leavesInput(inputSize)) {
             return false;
@@ -92,12 +94,53 @@ public record CommandTreeMatch<S extends CommandSource>(
                 return false;
             }
         }
+        return coversRequiredArguments(matched);
+    }
+
+    /**
+     * Whether every required argument has a value of its own. The execution looks arguments up by name,
+     * so for {@link #isComplete} the argument of a command above, or the name of the subcommand itself,
+     * also counts as the value of an argument with the same name; the handler would then get {@code null}.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public boolean bindsEveryRequiredArgument() {
+        if (pathway == null) {
+            return false;
+        }
+        Set<String> bound = new HashSet<>();
+        for (ParsedNode<S> node : parsedNodes) {
+            if (node.getMainArgument().isCommand() && !passesThrough(node.getMainArgument())) {
+                // The pathway of a subcommand does not include what was read before the subcommand.
+                bound.clear();
+            }
+            for (ParseResult<S> result : node.getParseResults().values()) {
+                if (!result.isFailureScore() && !result.getArgument().isCommand()) {
+                    bound.add(result.getArgument().getName());
+                }
+            }
+        }
+        return coversRequiredArguments(bound);
+    }
+
+    private boolean coversRequiredArguments(Set<String> names) {
         for (Argument<S> argument : pathway) {
-            if (argument.isRequired() && !argument.isCommand() && !argument.isFlag() && !matched.contains(argument.getName())) {
+            if (argument.isRequired() && !argument.isCommand() && !argument.isFlag() && !names.contains(argument.getName())) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** Whether the pathway itself goes through {@code literal}. Pathways that share its node may each have their own instance. */
+    private boolean passesThrough(Argument<S> literal) {
+        for (Argument<S> argument : pathway) {
+            if (argument.isCommand() && argument.getName().equals(literal.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -108,6 +151,7 @@ public record CommandTreeMatch<S extends CommandSource>(
      *
      * @since 4.5.0
      */
+    @ApiStatus.Internal
     public boolean bindsEveryFlag() {
         if (pathway == null) {
             return false;
@@ -144,6 +188,7 @@ public record CommandTreeMatch<S extends CommandSource>(
      * @param inputSize the number of tokens in the input
      * @since 4.5.0
      */
+    @ApiStatus.Internal
     public boolean leavesInput(int inputSize) {
         return consumedIndex + 1 < inputSize && !endsWithLimitedGreedy();
     }

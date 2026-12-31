@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.arguments.FlagArgument;
@@ -74,6 +75,7 @@ public final class FlagValueDrain {
      * @return the tokens, or an empty list if the value is missing
      * @since 4.5.0
      */
+    @ApiStatus.Internal
     public static <S extends CommandSource> @NotNull List<String> drain(
             @NotNull RawInputStream<S> stream,
             @NotNull Collection<FlagArgument<S>> flags,

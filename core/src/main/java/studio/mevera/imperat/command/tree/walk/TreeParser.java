@@ -84,63 +84,92 @@ public final class TreeParser<S extends CommandSource> {
         RawInputStream<S> stream = RawInputStream.newStream(context, input);
         FlagValueSpans<S> spans = stream.flagValueSpans();
 
-        CommandTreeMatch<S> match = null;
+        Candidate<S> declared = null;
         CommandException failure = null;
         try {
-            match = walk(stream);
+            declared = walk(stream);
         } catch (studio.mevera.imperat.exception.DuplicateFlagException dup) {
             throw dup;
         } catch (CommandException ce) {
             failure = ce;
         }
 
-        if (spans.hasAlternatives() && (match == null || !match.isComplete(stream.size()))) {
-            CommandTreeMatch<S> alternative = walkAlternatives(stream);
+        if (spans.hasAlternatives() && (declared == null || !toMatch(declared).isComplete(stream.size()))) {
+            Candidate<S> alternative = walkAlternatives(stream, declared);
             if (alternative != null) {
-                return alternative;
+                return toMatch(alternative);
             }
         }
         if (failure != null) {
             throw failure;
         }
-        return match;
+        return declared == null ? CommandTreeMatch.empty(root.getMainArgument().asCommand()) : toMatch(declared);
     }
 
     /**
-     * Repeats the walk with other token counts for the flag values. Returns the first match that
-     * uses the whole line and every flag in it, or {@code null} to keep the outcome of the declared
+     * Repeats the walk with other token counts for the flag values. Of the matches that use the whole
+     * line and bind every flag and required argument, returns the one of the innermost subcommand, and
+     * the first one if several are equal. Returns {@code null} to keep the outcome of the declared
      * counts, error included. A repeated flag is reported right away: a value never contains a flag
      * here, so no other count hides the repetition.
+     *
+     * @param declared the outcome of the declared counts; a match must not leave its subcommand
      */
-    private @Nullable CommandTreeMatch<S> walkAlternatives(RawInputStream<S> stream) throws CommandException {
+    private @Nullable Candidate<S> walkAlternatives(
+            RawInputStream<S> stream, @Nullable Candidate<S> declared
+    ) throws CommandException {
         FlagValueSpans<S> spans = stream.flagValueSpans();
+        int highestRank = rank(spans.countSubcommandNames(stream, root), true);
+        Candidate<S> match = null;
         spans.tryAlternatives();
         do {
-            List<Candidate<S>> candidates = new ArrayList<>();
-            traverseRoot(root, stream.copyAndSetAtIndex(-1), new ArrayList<>(), candidates);
-            candidates.removeIf(candidate -> !usesWholeLine(toMatch(candidate), stream.size()));
-
-            Candidate<S> best = findBest(candidates, stream.size());
-            if (best != null) {
-                return toMatch(best);
+            Candidate<S> found = findWholeLineMatch(stream);
+            if (found != null && (match == null || rank(found) > rank(match))) {
+                match = found;
             }
-        } while (spans.next());
-        return null;
+        } while ((match == null || rank(match) < highestRank) && spans.next());
+
+        boolean leavesSubcommand = match != null && declared != null
+                                           && WalkScoring.commandLiterals(match) < WalkScoring.commandLiterals(declared);
+        return leavesSubcommand ? null : match;
+    }
+
+    private @Nullable Candidate<S> findWholeLineMatch(RawInputStream<S> stream) throws CommandException {
+        List<Candidate<S>> candidates = new ArrayList<>();
+        traverseRoot(root, stream.copyAndSetAtIndex(-1), new ArrayList<>(), candidates);
+
+        // A subcommand that is not complete still wins against the commands above it, as in the first walk.
+        Candidate<S> best = findBest(candidates, stream.size());
+        int depth = best == null ? 0 : WalkScoring.commandLiterals(best);
+        return candidates.stream()
+                       .filter(candidate -> WalkScoring.commandLiterals(candidate) >= depth)
+                       .filter(candidate -> usesWholeLine(toMatch(candidate), stream.size()))
+                       .max(Comparator.<Candidate<S>>comparingInt(this::rank)
+                                    .thenComparingInt(candidate -> WalkScoring.scoreCandidate(candidate, stream.size())))
+                       .orElse(null);
+    }
+
+    /** Matches of an inner subcommand rank higher, and then those that run a handler instead of reporting the usage. */
+    private int rank(Candidate<S> match) {
+        return rank(WalkScoring.commandLiterals(match), match.pathway() != null && match.pathway().isExecutable());
+    }
+
+    private int rank(int subcommands, boolean runsHandler) {
+        return 2 * subcommands + (runsHandler ? 1 : 0);
     }
 
     private boolean usesWholeLine(CommandTreeMatch<S> match, int totalTokens) {
-        return match.isComplete(totalTokens) && match.bindsEveryFlag();
+        return match.isComplete(totalTokens) && match.bindsEveryRequiredArgument() && match.bindsEveryFlag();
     }
 
-    private @NotNull CommandTreeMatch<S> walk(RawInputStream<S> stream) throws CommandException {
+    private @Nullable Candidate<S> walk(RawInputStream<S> stream) throws CommandException {
         List<Candidate<S>> candidates = new ArrayList<>();
         Failed failure = traverseRoot(root, stream, new ArrayList<>(), candidates);
         if (failure != null && candidates.isEmpty()) {
             throw failure.error();
         }
 
-        Candidate<S> best = findBest(candidates, stream.size());
-        return best == null ? CommandTreeMatch.empty(root.getMainArgument().asCommand()) : toMatch(best);
+        return findBest(candidates, stream.size());
     }
 
     private @Nullable Candidate<S> findBest(List<Candidate<S>> candidates, int totalTokens) {
