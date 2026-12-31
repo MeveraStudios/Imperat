@@ -25,6 +25,7 @@
 
 package studio.mevera.imperat.commodore;
 
+import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
@@ -42,6 +43,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -143,14 +146,67 @@ abstract class AbstractCommodore implements Commodore<Command> {
         }
     }
 
+    /**
+     * Copies the whole tree of {@code node} under another name. A redirect to a node of the tree leads to the copy
+     * of that node, and below the alias of a subcommand it leads to the alias.
+     *
+     * <p>That way a redirect always leads to a node above it, which the server has already sent to the client. The
+     * server drops a redirect to a node that comes later.</p>
+     */
     protected static <S> LiteralCommandNode<S> renameLiteralNode(LiteralCommandNode<S> node, String newLiteral) {
         LiteralCommandNode<S> clone =
                 new LiteralCommandNode<>(newLiteral, node.getCommand(), node.getRequirement(), node.getRedirect(), node.getRedirectModifier(),
                         node.isFork());
-        for (CommandNode<S> child : node.getChildren()) {
-            clone.addChild(child);
-        }
+        Map<CommandNode<S>, CommandNode<S>> copies = new IdentityHashMap<>();
+        copies.put(node, clone);
+        copyChildren(node, clone, copies);
         return clone;
+    }
+
+    private static <S> void copyChildren(CommandNode<S> from, CommandNode<S> to, Map<CommandNode<S>, CommandNode<S>> copies) {
+        for (CommandNode<S> child : from.getChildren()) {
+            CommandNode<S> copy = copies.get(child);
+            if (copy == null) {
+                copy = copyWithoutChildren(child, copies);
+                copies.put(child, copy);
+                copyChildren(child, copy, copiesBelow(child, copy, from, copies));
+            }
+            to.addChild(copy);
+        }
+    }
+
+    private static <S> CommandNode<S> copyWithoutChildren(CommandNode<S> node, Map<CommandNode<S>, CommandNode<S>> copies) {
+        ArgumentBuilder<S, ?> builder = node.createBuilder();
+        if (node.getRedirect() != null) {
+            builder.forward(copies.getOrDefault(node.getRedirect(), node.getRedirect()), node.getRedirectModifier(), node.isFork());
+        }
+        return builder.build();
+    }
+
+    /**
+     * The aliases of a subcommand are siblings that share their children. Each of them needs its own copies of those,
+     * in which it takes the place of the others.
+     */
+    private static <S> Map<CommandNode<S>, CommandNode<S>> copiesBelow(
+            CommandNode<S> node,
+            CommandNode<S> copy,
+            CommandNode<S> parent,
+            Map<CommandNode<S>, CommandNode<S>> copies
+    ) {
+        List<CommandNode<S>> aliases = parent.getChildren().stream().filter(sibling -> isAlias(node, sibling)).toList();
+        if (aliases.isEmpty()) {
+            return copies;
+        }
+        Map<CommandNode<S>, CommandNode<S>> below = new IdentityHashMap<>(copies);
+        aliases.forEach(alias -> below.put(alias, copy));
+        return below;
+    }
+
+    private static boolean isAlias(CommandNode<?> node, CommandNode<?> sibling) {
+        return node != sibling
+                       && node instanceof LiteralCommandNode
+                       && sibling instanceof LiteralCommandNode
+                       && node.getChildren().stream().anyMatch(child -> sibling.getChild(child.getName()) == child);
     }
 
     /**

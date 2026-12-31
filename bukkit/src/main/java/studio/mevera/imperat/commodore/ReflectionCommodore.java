@@ -26,18 +26,20 @@
 package studio.mevera.imperat.commodore;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 import org.bukkit.event.server.ServerLoadEvent;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.Version;
 import studio.mevera.imperat.util.ImperatDebugger;
@@ -48,7 +50,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -63,6 +64,9 @@ final class ReflectionCommodore extends AbstractCommodore {
 
     // nms.MinecraftServer#getCommandDispatcher method
     private static final Method GET_COMMAND_DISPATCHER_METHOD;
+
+    // nms.MinecraftServer#vanillaCommandDispatcher field, which CraftBukkit adds
+    private static final @Nullable Field VANILLA_COMMAND_DISPATCHER_FIELD;
 
     // nms.CommandDispatcher#getDispatcher (obfuscated) method
     private static final Method GET_BRIGADIER_DISPATCHER_METHOD;
@@ -97,6 +101,8 @@ final class ReflectionCommodore extends AbstractCommodore {
                                                     .findFirst().orElseThrow(NoSuchMethodException::new);
             GET_COMMAND_DISPATCHER_METHOD.setAccessible(true);
 
+            VANILLA_COMMAND_DISPATCHER_FIELD = findVanillaDispatcherField(minecraftServer);
+
             GET_BRIGADIER_DISPATCHER_METHOD = Arrays.stream(commandDispatcher.getDeclaredMethods())
                                                       .filter(method -> method.getParameterCount() == 0)
                                                       .filter(method -> CommandDispatcher.class.isAssignableFrom(method.getReturnType()))
@@ -112,18 +118,47 @@ final class ReflectionCommodore extends AbstractCommodore {
     }
 
     private final Plugin plugin;
-    private final List<LiteralCommandNode<?>> registeredNodes = new ArrayList<>();
+    private final List<Registration> registrations = new ArrayList<>();
 
     ReflectionCommodore(Plugin plugin) {
         this.plugin = plugin;
         // The event was added in 1.13.1: on 1.13.0 Bukkit would log an error for this listener.
         if (Reflections.findClass("org.bukkit.event.server.ServerLoadEvent")) {
-            this.plugin.getServer().getPluginManager().registerEvents(new ServerReloadListener(this), this.plugin);
+            this.plugin.getServer().getPluginManager().registerEvents(new ServerLoadListener(this), this.plugin);
+        } else {
+            // The first tick after a (re)load comes when all plugins are enabled.
+            this.plugin.getServer().getScheduler().runTask(this.plugin, this::restoreNodes);
         }
     }
 
     static void ensureSetup() {
         // do nothing - this is only called to trigger the static initializer
+    }
+
+    private static @Nullable Field findVanillaDispatcherField(Class<?> minecraftServer) {
+        try {
+            Field field = minecraftServer.getDeclaredField("vanillaCommandDispatcher");
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException e) {
+            return null;
+        }
+    }
+
+    /**
+     * True until the server has enabled all plugins. Its dispatcher is still the one of the vanilla commands then:
+     * CraftBukkit takes every node in there for a vanilla command, and replaces the dispatcher afterwards.
+     */
+    private boolean isServerStarting() {
+        if (VANILLA_COMMAND_DISPATCHER_FIELD == null) {
+            return false;
+        }
+        try {
+            Object mcServerObject = CONSOLE_FIELD.get(Bukkit.getServer());
+            return VANILLA_COMMAND_DISPATCHER_FIELD.get(mcServerObject) == GET_COMMAND_DISPATCHER_METHOD.invoke(mcServerObject);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private CommandDispatcher<?> getDispatcher() {
@@ -136,20 +171,13 @@ final class ReflectionCommodore extends AbstractCommodore {
         }
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     @Override
     public void register(LiteralCommandNode<?> node) {
         Objects.requireNonNull(node, "node");
 
-        CommandDispatcher dispatcher = getDispatcher();
-        RootCommandNode root = dispatcher.getRoot();
-
-        removeChild(root, node.getName());
-        root.addChild(node);
-        this.registeredNodes.add(node);
+        register(new Registration(null, List.of(node), null));
     }
 
-    @SuppressWarnings("unchecked")
     @Override
     public void register(Command command, LiteralCommandNode<?> node, Predicate<? super Player> permissionTest) {
         Objects.requireNonNull(command, "command");
@@ -163,40 +191,100 @@ final class ReflectionCommodore extends AbstractCommodore {
             ImperatDebugger.error(ReflectionCommodore.class, "register(RootCommand, LiteralCommandNode<?>, Predicate<? super Player>", ex);
         }
 
-        Collection<String> aliases = getAliases(command);
-        if (!aliases.contains(node.getLiteral())) {
-            node = renameLiteralNode(node, command.getName());
+        // Every label gets a tree of its own. The server sends the labels in alphabetical order up to 1.17.1, and
+        // a redirect to a label that comes later, or that the player may not use, does not reach the client.
+        List<LiteralCommandNode<?>> nodes = new ArrayList<>();
+        for (String label : getAliases(command)) {
+            nodes.add(renameLiteralNode(node, label));
         }
 
-        for (String alias : aliases) {
-            if (node.getLiteral().equals(alias)) {
-                register(node);
-            } else {
-                register(LiteralArgumentBuilder.literal(alias).redirect((LiteralCommandNode<Object>) node).build());
+        Listener listener = new CommandDataSendListener(command, permissionTest);
+        this.plugin.getServer().getPluginManager().registerEvents(listener, this.plugin);
+        register(new Registration(command, nodes, listener));
+    }
+
+    private void register(Registration registration) {
+        this.registrations.add(registration);
+        if (!isServerStarting()) {
+            RootCommandNode<?> root = getDispatcher().getRoot();
+            registration.nodes().forEach(node -> replaceChild(root, node));
+        }
+    }
+
+    @Override
+    public void unregister(Command command) {
+        Objects.requireNonNull(command, "command");
+
+        for (Registration registration : List.copyOf(this.registrations)) {
+            if (registration.command() != command) {
+                continue;
+            }
+            this.registrations.remove(registration);
+            HandlerList.unregisterAll(registration.listener());
+            if (!isServerStarting()) {
+                RootCommandNode<?> root = getDispatcher().getRoot();
+                for (CommandNode<?> child : List.copyOf(root.getChildren())) {
+                    if (registration.isBehind(child)) {
+                        removeChild(root, child.getName());
+                    }
+                }
             }
         }
-
-        this.plugin.getServer().getPluginManager().registerEvents(new CommandDataSendListener(command, permissionTest), this.plugin);
     }
 
     /**
-     * Listens for server (re)loads, and re-adds all registered nodes to the dispatcher.
+     * Puts the registered nodes into the dispatcher the server has just built out of its command map. A label that
+     * the command map gives to another command by now, or to none, stays as it is.
      */
-    private record ServerReloadListener(ReflectionCommodore commodore) implements Listener {
+    private void restoreNodes() {
+        if (this.registrations.isEmpty()) {
+            return;
+        }
+        RootCommandNode<?> root = getDispatcher().getRoot();
+        for (Registration registration : this.registrations) {
+            for (LiteralCommandNode<?> node : registration.nodes()) {
+                if (registration.command() == null || registration.owns(node.getName())) {
+                    replaceChild(root, node);
+                }
+            }
+        }
+        // The server has already sent its own tree to everyone who stayed online during a reload.
+        this.plugin.getServer().getOnlinePlayers().forEach(Player::updateCommands);
+    }
 
-        @SuppressWarnings({"rawtypes", "unchecked"})
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void replaceChild(RootCommandNode root, LiteralCommandNode node) {
+        removeChild(root, node.getName());
+        root.addChild(node);
+    }
+
+    /**
+     * What one call of {@code register} added.
+     *
+     * @param command  the command of the nodes, or {@code null} for a node without one
+     * @param nodes    one node for every label
+     * @param listener filters what players receive of the command, {@code null} without a command
+     */
+    private record Registration(@Nullable Command command, List<LiteralCommandNode<?>> nodes, @Nullable Listener listener) {
+
+        boolean owns(String label) {
+            return BukkitUtil.COMMAND_MAP.getCommand(label) == command;
+        }
+
+        /** Also true for the node that Bukkit created for the command, for example with the plugin's prefix. */
+        boolean isBehind(CommandNode<?> child) {
+            return owns(child.getName()) || nodes.stream().anyMatch(node -> node == child);
+        }
+    }
+
+    /**
+     * Listens for server (re)loads. They all end with a new dispatcher that has lost the registered nodes.
+     */
+    private record ServerLoadListener(ReflectionCommodore commodore) implements Listener {
+
         @EventHandler
         public void onLoad(ServerLoadEvent e) {
-            if (e.getType() == ServerLoadEvent.LoadType.STARTUP) {
-                return;
-            }
-            CommandDispatcher dispatcher = this.commodore.getDispatcher();
-            RootCommandNode root = dispatcher.getRoot();
-
-            for (LiteralCommandNode<?> node : this.commodore.registeredNodes) {
-                removeChild(root, node.getName());
-                root.addChild(node);
-            }
+            this.commodore.restoreNodes();
         }
     }
 

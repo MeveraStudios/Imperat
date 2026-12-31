@@ -7,23 +7,18 @@ import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.command.arguments.Argument;
 
 /**
- * Shared {@link BaseBrigadierManager} subclass for the non-modern-Paper
- * Brigadier paths (Paper 1.13–1.21.3 legacy event hook, and the
- * Spigot/Paper Commodore reflection bridge).
+ * {@link BaseBrigadierManager} subclass for the legacy Brigadier path of Paper
+ * (1.13–1.21.3 event hook).
  *
- * <p>Both paths emit raw Brigadier nodes against an opaque source class
- * — Paper's {@code BukkitBrigadierCommandSource} for the legacy event,
- * NMS source for Commodore — and neither has a stable native
- * Java→Brigadier argument mapping. This class is the single home of
- * that "string-everywhere, sender-routes-through-active-backend" tree
- * builder, replacing the two private inner classes that previously
- * duplicated the implementation in
- * {@code PaperLegacyBrigadierRegistration} and {@code CommodoreRegistration}.</p>
+ * <p>That path emits raw Brigadier nodes against an opaque source class,
+ * Paper's {@code BukkitBrigadierCommandSource}, and has no stable native
+ * Java→Brigadier argument mapping. This class is the home of that
+ * "string-everywhere, sender-routes-through-active-backend" tree builder.
+ * Spigot can send fewer argument types, so the Commodore path has a builder of
+ * its own.</p>
  *
  * <p>Sender wrapping delegates to {@link BukkitImperat#wrapSender(Object)},
- * which dispatches through the active {@code RegistrationCapability} —
- * so this class is backend-agnostic by design and works under both
- * legacy paths without per-path subclasses.</p>
+ * which dispatches through the active {@code RegistrationCapability}.</p>
  *
  * @since 4.0.0
  */
