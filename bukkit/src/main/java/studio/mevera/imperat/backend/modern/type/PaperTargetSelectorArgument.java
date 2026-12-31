@@ -3,6 +3,7 @@ package studio.mevera.imperat.backend.modern.type;
 import com.mojang.brigadier.arguments.ArgumentType;
 import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.backend.modern.argument.PaperNativeArgumentType;
 import studio.mevera.imperat.providers.SuggestionProvider;
@@ -21,9 +22,15 @@ import studio.mevera.imperat.type.TargetSelectorArgument;
  */
 public final class PaperTargetSelectorArgument extends TargetSelectorArgument<BukkitCommandSource> implements PaperNativeArgumentType {
 
+    private @Nullable ArgumentType<?> nativeType;
+
+    /** Always the same instance: Paper's types do not define equality, and overloads may share a node of equal types. */
     @Override
     public @NotNull ArgumentType<?> nativeType() {
-        return ArgumentTypes.entities();
+        if (nativeType == null) {
+            nativeType = ArgumentTypes.entities();
+        }
+        return nativeType;
     }
 
     /**

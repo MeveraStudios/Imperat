@@ -59,8 +59,12 @@ final class SlashInvoker {
      * @param options the options the member filled in, by option name
      */
     void invoke(String path, Map<String, OptionMapping> options) {
+        invoke(Mockito.mock(SlashCommandInteractionEvent.class, Mockito.RETURNS_DEEP_STUBS), path, options);
+    }
+
+    /** Runs the command with a given mocked event. */
+    void invoke(SlashCommandInteractionEvent event, String path, Map<String, OptionMapping> options) {
         String[] names = path.split(" ");
-        var event = Mockito.mock(SlashCommandInteractionEvent.class, Mockito.RETURNS_DEEP_STUBS);
         Mockito.when(event.getUser().getId()).thenReturn("1");
         Mockito.when(event.getName()).thenReturn(names[0]);
         Mockito.when(event.getSubcommandGroup()).thenReturn(names.length == 3 ? names[1] : null);
