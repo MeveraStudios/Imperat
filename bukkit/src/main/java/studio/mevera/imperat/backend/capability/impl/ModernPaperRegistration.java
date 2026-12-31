@@ -2,7 +2,6 @@ package studio.mevera.imperat.backend.capability.impl;
 
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
-import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
@@ -12,6 +11,7 @@ import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
+import studio.mevera.imperat.backend.capability.CapabilityUnavailableException;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
 import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
 import studio.mevera.imperat.backend.modern.argument.PaperArgumentMappings;
@@ -20,6 +20,7 @@ import studio.mevera.imperat.providers.CommandSourceMapper;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Level;
 
 /**
  * {@link BukkitCapability#MODERN_NATIVE_BRIGADIER} registration impl.
@@ -32,6 +33,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * every data reload. {@link #initialize} hooks the event, and every event
  * registers all the commands that are currently registered. After the first event,
  * commands are registered in the running server right away, see {@link PaperCommandTree}.
+ *
+ * <p>Paper only accepts the hook until the {@code onEnable()} of the plugin has returned. {@link #initialize}
+ * throws a {@link CapabilityUnavailableException} after that.</p>
  *
  * @since 4.0.0
  */
@@ -66,20 +70,33 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     private void registerLifecycleHook() {
         try {
-            LifecycleEventManager<Plugin> manager = plugin.getLifecycleManager();
-            manager.registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-                Commands registrar = event.registrar();
-                commandTree.publishedBy(registrar);
-                for (Command<S> cmd : commands) {
-                    brigadierManager.register(registrar, cmd);
+            plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> registerAll(event.registrar()));
+        } catch (IllegalStateException e) {
+            throw unavailable("Paper only allows that until onEnable() has returned. Build BukkitImperat in onEnable().", e);
+        } catch (RuntimeException | LinkageError e) {
+            // Older MockBukkit versions end up here, and servers whose API differs from the one Imperat knows.
+            throw unavailable("this server does not support it the way Imperat needs it: " + e, e);
+        }
+    }
+
+    private CapabilityUnavailableException unavailable(String reason, Throwable cause) {
+        return new CapabilityUnavailableException(
+                "Cannot hook into Paper's command registration for the plugin '" + plugin.getName() + "': " + reason, cause);
+    }
+
+    private void registerAll(Commands registrar) {
+        commandTree.publishedBy(registrar);
+        for (Command<S> command : commands) {
+            try {
+                brigadierManager.register(registrar, command);
+            } catch (Throwable e) {
+                // Whatever leaves an event handler stops the server while it starts, and breaks off a data reload.
+                if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
+                    throw e;
                 }
-            });
-        } catch (Throwable ignored) {
-            // Defensive: MockBukkit / non-conforming Paper variants may not
-            // implement the lifecycle manager. The command list stays
-            // populated but Imperat's internal command tree remains usable
-            // for direct execute()/autoComplete() calls — only the native
-            // Brigadier registrar path is dark in that environment.
+                plugin.getLogger().log(Level.SEVERE, "The command '/" + command.getName() + "' could not be registered on the server. "
+                                                             + "The other commands of the plugin are not affected.", e);
+            }
         }
     }
 
@@ -147,6 +164,12 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void applyArgumentTypeDefaults(@NotNull ImperatConfig<S> config) {
         PaperArgumentMappings.applyDefaults((ImperatConfig) config);
+    }
+
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void applyCommandMapArgumentTypes(@NotNull ImperatConfig<S> config) {
+        PaperArgumentMappings.applyCommandMapDefaults((ImperatConfig) config);
     }
 
     @Override

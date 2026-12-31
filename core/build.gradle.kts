@@ -28,6 +28,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
 
     testImplementation("org.jetbrains.kotlin:kotlin-reflect:2.3.10")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
 
     testImplementation("org.jetbrains:annotations:24.1.0")
     testAnnotationProcessor("org.jetbrains:annotations:24.1.0")

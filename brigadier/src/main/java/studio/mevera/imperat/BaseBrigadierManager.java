@@ -36,7 +36,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
-import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -59,19 +58,6 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         this.dispatcher = dispatcher;
     }
 
-    private static <BS> LiteralCommandNode<BS> cloneWithDiffName(
-            LiteralCommandNode<BS> brigOriginalNode,
-            String newName
-    ) {
-        var clone = new LiteralCommandNode<>(newName,
-                brigOriginalNode.getCommand(), brigOriginalNode.getRequirement(), brigOriginalNode.getRedirect(),
-                brigOriginalNode.getRedirectModifier(), brigOriginalNode.isFork());
-        for (var child : brigOriginalNode.getChildren()) {
-            clone.addChild(child);
-        }
-        return clone;
-    }
-
     /**
      * Per-{@link #parseCommandIntoNode} memo of built nodes so the emitted
      * Brigadier graph is a DAG rather than a tree of copies. A child scope is
@@ -85,17 +71,25 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * subtrees were structurally identical: same requirement closures, same
      * suggestion providers, same flag redirects.</p>
      */
-    private static final class BuildCache<BS> {
+    private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
+        final NodeLinker<S, BS> linker;
+
+        BuildCache(NodeLinker<S, BS> linker) {
+            this.linker = linker;
+        }
     }
 
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
-        return this.buildRoot(command, projection.root(), new BuildCache<>());
+        BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
+        LiteralCommandNode<BS> rootNode = this.buildRoot(command, projection.root(), cache);
+        appendFlagNodes(command, cache);
+        return rootNode;
     }
 
-    private <BS> LiteralCommandNode<BS> buildRoot(Command<S> rootCommand, ProjectedNode<S> root, BuildCache<BS> cache) {
+    private <BS> LiteralCommandNode<BS> buildRoot(Command<S> rootCommand, ProjectedNode<S> root, BuildCache<S, BS> cache) {
         Command<S> rootCmdLit = root.mainArgument().asCommand();
         LiteralArgumentBuilder<BS> builder = (LiteralArgumentBuilder<BS>)
                                                      literal(rootCmdLit.getName())
@@ -105,9 +99,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                        || dispatcher.config().getPermissionChecker().hasPermission(source, rootCmdLit);
                     });
         executor(builder);
-        appendContinuations(rootCommand, root, builder, 0, cache);
+        cache.linker.link(builder, createContinuations(rootCommand, root, 0, cache));
         LiteralCommandNode<BS> rootNode = builder.build();
-        appendFlagNode(rootCommand, root, rootNode);
+        cache.linker.continueAfter(rootNode, List.of(root));
         return rootNode;
     }
 
@@ -115,7 +109,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
-            BuildCache<BS> cache
+            BuildCache<S, BS> cache
     ) {
         Argument<S> main = projected.mainArgument();
 
@@ -145,13 +139,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             );
         }
 
-        if (!isGreedy) {
-            appendContinuations(rootCommand, projected, childBuilder, 0, cache);
+        if (isGreedy) {
+            return childBuilder.build();
         }
+        cache.linker.link(childBuilder, createContinuations(rootCommand, projected, 0, cache));
         CommandNode<BS> scopeAnchor = childBuilder.build();
-        if (!isGreedy) {
-            appendFlagNode(rootCommand, projected, scopeAnchor);
-        }
+        cache.linker.continueAfter(scopeAnchor, List.of(projected));
         return scopeAnchor;
     }
 
@@ -218,7 +211,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * parse error rather than a Brigadier syntax fail). Suggestions on
      * every node delegate to the same Imperat-side suggester so client
      * autocomplete reads the same list at every segment. Only the
-     * DEEPEST node receives {@link #appendContinuations} — children,
+     * DEEPEST node receives {@link #createContinuations} — children,
      * optionals, and flags reachable from the projected scope come
      * after all N tokens, matching how Imperat's tree consumes them.
      *
@@ -233,7 +226,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
             SortedSet<Integer> tokenCounts,
-            BuildCache<BS> cache
+            BuildCache<S, BS> cache
     ) {
         Argument<S> main = projected.mainArgument();
         int tokenCount = tokenCounts.last();
@@ -243,21 +236,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         String headName = partNames != null ? partNames[0] : main.getName();
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
-        head.requires(new BrigadierRequirement<>(visibility::test));
+        head.requires(visibility::test);
         head.suggests(createSuggestionProvider(rootCommand, main));
         executor(head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
                 rootCommand, main, tokenCount, visibility, partNames
         );
-        for (int count : tokenCounts) {
-            appendContinuations(rootCommand, projected, builderAt(head, fillers, count), 0, cache);
-        }
-        return buildTokenChain(head, fillers, (node, depth) -> {
-            if (tokenCounts.contains(depth)) {
-                appendFlagNode(rootCommand, projected, node);
-            }
-        });
+        List<CommandNode<BS>> continuations = createContinuations(rootCommand, projected, 0, cache);
+        return buildTokenChain(head, fillers, tokenCounts, continuations, projected, cache);
     }
 
     /**
@@ -265,7 +252,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * follow the head node, in head→deepest order (the list is empty for
      * single-token arguments). Used by both the positional-arg path
      * ({@link #chainMultiTokenNode}) and the optional-arg path
-     * ({@link #appendOptionalContinuation}) so fixed-arity Imperat types
+     * ({@link #createOptionalContinuation}) so fixed-arity Imperat types
      * render with one Brigadier node per consumed token regardless of
      * where they appear. Each filler shares the head's visibility
      * predicate + the same Imperat-side suggester so autocomplete reads
@@ -295,7 +282,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                         ? partNames[i]
                                         : argument.getName() + "_part" + (i + 1);
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
-            filler.requires(new BrigadierRequirement<>(visibility::test));
+            filler.requires(visibility::test);
             filler.suggests(createSuggestionProvider(rootCommand, argument));
             executor(filler);
             fillers.add(filler);
@@ -307,46 +294,38 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * Builds a head + filler chain bottom-up and returns the built head
      * node. Bottom-up is required because {@code then(builder)} snapshots
      * the builder at call time — a top-down link would emit fillers whose
-     * own children (deeper fillers, continuations, flags) were added after
+     * own children (deeper fillers, continuations) were added after
      * the snapshot and are therefore lost.
      *
-     * @param visitor invoked with every BUILT node of the chain and the number
-     *                of tokens it closes (the head is 1), before the node is
-     *                attached to its parent, so flags can redirect back to it.
+     * @param tokenCounts   the depths at which a value may end (the head is 1)
+     * @param continuations what follows a complete value; {@code scope} continues there
      */
     private <BS> CommandNode<BS> buildTokenChain(
             ArgumentBuilder<BS, ?> head,
             List<ArgumentBuilder<BS, ?>> fillers,
-            @Nullable ObjIntConsumer<CommandNode<BS>> visitor
+            SortedSet<Integer> tokenCounts,
+            List<CommandNode<BS>> continuations,
+            ProjectedNode<S> scope,
+            BuildCache<S, BS> cache
     ) {
+        NodeLinker<S, BS> linker = cache.linker;
         CommandNode<BS> built = null;
-        for (int i = fillers.size() - 1; i >= 0; i--) {
-            ArgumentBuilder<BS, ?> filler = fillers.get(i);
+        for (int depth = fillers.size() + 1; depth >= 1; depth--) {
+            boolean closesValue = tokenCounts.contains(depth);
+            List<CommandNode<BS>> children = new ArrayList<>(closesValue ? continuations : List.of());
             if (built != null) {
-                filler.then(built);
+                // The next token is no overload of a continuation, even if a @Format gives them the same name.
+                Set<String> taken = NodeLinker.namesOf(children);
+                children.add(linker.renamed(built, NodeLinker.firstFree(built.getName(), taken::contains)));
             }
-            built = filler.build();
-            if (visitor != null) {
-                visitor.accept(built, i + 2);
+            ArgumentBuilder<BS, ?> builder = depth == 1 ? head : fillers.get(depth - 2);
+            linker.link(builder, children);
+            built = builder.build();
+            if (closesValue) {
+                linker.continueAfter(built, List.of(scope));
             }
         }
-        if (built != null) {
-            head.then(built);
-        }
-        CommandNode<BS> headNode = head.build();
-        if (visitor != null) {
-            visitor.accept(headNode, 1);
-        }
-        return headNode;
-    }
-
-    /** The builder that closes the {@code tokenCount}-th token of a chain. */
-    private <BS> ArgumentBuilder<BS, ?> builderAt(
-            ArgumentBuilder<BS, ?> head,
-            List<ArgumentBuilder<BS, ?>> fillers,
-            int tokenCount
-    ) {
-        return tokenCount == 1 ? head : fillers.get(tokenCount - 2);
+        return built;
     }
 
     private <BS> ArgumentBuilder<BS, ?> createBrigadierBuilder(
@@ -359,7 +338,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
                                                  : RequiredArgumentBuilder.argument(argument.getName(), positionalType(parentScope, argument));
 
-        builder.requires(new BrigadierRequirement<>((obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj))));
+        builder.requires((obj) -> isNodeVisible(rootCommand, projected, wrapCommandSource(obj)));
         return builder;
     }
 
@@ -415,20 +394,23 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds optional continuations and child nodes to {@code parentBuilder}.
-     * Flags are NOT registered here — they are added post-build via
-     * {@link #appendFlagNode} so the flag-value node can redirect back to
-     * the already-built scope anchor node.
+     * The optional argument at {@code optionalIndex} and the child nodes of {@code scope}.
+     * Flags are NOT part of them — they are added post-build via
+     * {@link #appendFlagNodes} so the flag-value node can redirect back to
+     * the already-built node it follows.
      */
-    private <BS> void appendContinuations(
+    private <BS> List<CommandNode<BS>> createContinuations(
             Command<S> rootCommand,
             ProjectedNode<S> scope,
-            ArgumentBuilder<BS, ?> parentBuilder,
             int optionalIndex,
-            BuildCache<BS> cache
+            BuildCache<S, BS> cache
     ) {
-        appendOptionalContinuation(rootCommand, scope, parentBuilder, optionalIndex, cache);
-        appendChildContinuations(rootCommand, scope, parentBuilder, cache);
+        List<CommandNode<BS>> continuations = new ArrayList<>();
+        if (optionalIndex < scope.optionalArguments().size()) {
+            continuations.add(createOptionalContinuation(rootCommand, scope, optionalIndex, cache));
+        }
+        continuations.addAll(createChildContinuations(rootCommand, scope, cache));
+        return continuations;
     }
 
     /**
@@ -548,19 +530,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return false;
     }
 
-    private <BS> void appendOptionalContinuation(
+    private <BS> CommandNode<BS> createOptionalContinuation(
             Command<S> rootCommand,
             ProjectedNode<S> scope,
-            ArgumentBuilder<BS, ?> parentBuilder,
             int optionalIndex,
-            BuildCache<BS> cache
+            BuildCache<S, BS> cache
     ) {
-        List<Argument<S>> optionals = scope.optionalArguments();
-        if (optionalIndex >= optionals.size()) {
-            return;
-        }
-
-        Argument<S> optional = optionals.get(optionalIndex);
+        Argument<S> optional = scope.optionalArguments().get(optionalIndex);
         SortedSet<Integer> tokenCounts = tokenCountsOf(optional);
         int tokenCount = tokenCounts.last();
         String[] partNames = tokenCount > 1
@@ -577,7 +553,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
-        optionalBuilder.requires(new BrigadierRequirement<>(visibility::test));
+        optionalBuilder.requires(visibility::test);
         optionalBuilder.suggests(createSuggestionProvider(rootCommand, optional));
         executor(optionalBuilder);
 
@@ -589,25 +565,22 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
                 rootCommand, optional, tokenCount, visibility, partNames
         );
-        for (int count : tokenCounts) {
-            appendContinuations(rootCommand, scope, builderAt(optionalBuilder, fillers, count), optionalIndex + 1, cache);
-        }
-        attach(parentBuilder, buildTokenChain(optionalBuilder, fillers, null));
+        List<CommandNode<BS>> continuations = createContinuations(rootCommand, scope, optionalIndex + 1, cache);
+        return buildTokenChain(optionalBuilder, fillers, tokenCounts, continuations, scope, cache);
     }
 
     /**
-     * Attaches each child scope's node (plus its alias clones) to
-     * {@code parentBuilder}. Built nodes are memoized in {@code cache} so
-     * every attach point — the scope anchor and each optional-argument
-     * depth — shares the SAME node instances instead of rebuilding the
-     * subtree per attach point.
+     * Each child scope's node (plus its alias clones). Built nodes are
+     * memoized in {@code cache} so every attach point — the scope anchor
+     * and each optional-argument depth — shares the SAME node instances
+     * instead of rebuilding the subtree per attach point.
      */
-    private <BS> void appendChildContinuations(
+    private <BS> List<CommandNode<BS>> createChildContinuations(
             Command<S> rootCommand,
             ProjectedNode<S> scope,
-            ArgumentBuilder<BS, ?> parentBuilder,
-            BuildCache<BS> cache
+            BuildCache<S, BS> cache
     ) {
+        List<CommandNode<BS>> continuations = new ArrayList<>();
         for (ProjectedNode<S> child : scope.children()) {
             java.util.List<CommandNode<BS>> built = cache.childNodes.get(child);
             if (built == null) {
@@ -618,15 +591,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 Argument<S> childArgument = child.mainArgument();
                 if (childArgument.isCommand()) {
                     for (String alias : childArgument.asCommand().aliases()) {
-                        built.add(cloneWithDiffName((LiteralCommandNode<BS>) childBrigNode, alias));
+                        built.add(cache.linker.renamed(childBrigNode, alias));
                     }
                 }
                 cache.childNodes.put(child, built);
             }
-            for (CommandNode<BS> node : built) {
-                attach(parentBuilder, node);
-            }
+            continuations.addAll(built);
         }
+        return continuations;
     }
 
     private boolean isArgumentVisible(
@@ -683,23 +655,6 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                    || pathway.getArguments().stream().anyMatch(a -> a.getName().equals(argument.getName())));
     }
 
-    private <BS> void attach(ArgumentBuilder<BS, ?> parent, CommandNode<BS> child) {
-        for (CommandNode<BS> sibling : parent.getArguments()) {
-            if (sibling.getName().equals(child.getName())) {
-                BrigadierRequirement.widen(sibling, child);
-            }
-        }
-        parent.then(child);
-    }
-
-    private <BS> void attach(CommandNode<BS> parent, CommandNode<BS> child) {
-        CommandNode<BS> sibling = parent.getChild(child.getName());
-        if (sibling != null) {
-            BrigadierRequirement.widen(sibling, child);
-        }
-        parent.addChild(child);
-    }
-
     /**
      * Whether {@code scope} gets its own flag nodes. A greedy positional child folds the
      * scope's flags into its own (core-delegated) suggester instead: flag nodes beside a
@@ -710,40 +665,44 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds the flag nodes of {@code scope} at its anchor and at every optional-argument
-     * depth. Each attach point gets two argument nodes:
+     * Adds flag nodes at every anchor and at every optional-argument depth. This waits until all
+     * other nodes are linked, so that no flag node is ever joined with another one, and the names
+     * of the arguments and subcommands beside it are known.
+     */
+    private <BS> void appendFlagNodes(Command<S> command, BuildCache<S, BS> cache) {
+        cache.linker.scopes().forEach((attachPoint, scopes) -> {
+            List<ProjectedFlag<S>> flags = scopes.stream()
+                                                   .filter(this::emitsFlagNodes)
+                                                   .flatMap(scope -> scope.flags().stream())
+                                                   .toList();
+            if (!flags.isEmpty()) {
+                appendFlagNodesAt(command, flags, attachPoint);
+            }
+        });
+    }
+
+    /**
+     * Each attach point gets two argument nodes:
      * <ul>
      *   <li>{@code <switch>} consumes a flag that is complete on its own (a switch, or the
-  
+     *   inline {@code -name=value} form) and leads to whatever the attach point leads to.</li>
      *   <li>{@code <flag>} consumes a flag that still needs a value, followed by a
      *   {@code <flag_value>} child that redirects back to the attach point.</li>
      * </ul>
+     * {@code <switch>} and {@code <flag>} are numbered if an argument or a subcommand of the attach
+     * point already has that name. {@code <flag_value>} has no siblings.
      *
      * <p>Flags are argument nodes, NOT literals, so that every flag suggestion is
      * server-driven and a used flag can be filtered out. Continuing from the attach point
      * keeps the arguments that follow a flag in their declared order.</p>
      */
-    private <BS> void appendFlagNode(
-            Command<S> command,
-            ProjectedNode<S> scope,
-            CommandNode<BS> scopeAnchor
-    ) {
-        if (!emitsFlagNodes(scope)) {
-            return;
-        }
-        // Collect the attach points first: attaching flag nodes must not affect the walk.
-        for (CommandNode<BS> attachPoint : flagAttachPoints(scopeAnchor, scope)) {
-            appendFlagNodesAt(command, scope, attachPoint);
-        }
-    }
-
     private <BS> void appendFlagNodesAt(
             Command<S> command,
-            ProjectedNode<S> scope,
+            List<ProjectedFlag<S>> flags,
             CommandNode<BS> attachPoint
     ) {
-        var completeFlagType = flagTokenArgumentType(token -> isCompleteFlag(scope, token));
-        var openFlagType = flagTokenArgumentType(token -> !isCompleteFlag(scope, token));
+        var completeFlagType = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
+        var openFlagType = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
         if (completeFlagType == null || openFlagType == null) {
             // Backend opted out — flags won't parse client-side (render red)
             // but completions still flow through sibling providers that
@@ -756,7 +715,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (command.isIgnoringACPerms()) {
                 return true;
             }
-            for (ProjectedFlag<S> flag : scope.flags()) {
+            for (ProjectedFlag<S> flag : flags) {
                 if (isFlagVisible(command, flag, source)) {
                     return true;
                 }
@@ -764,31 +723,36 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return false;
         };
 
+        List<CommandNode<BS>> continuations = List.copyOf(attachPoint.getChildren());
+        Set<String> taken = NodeLinker.namesOf(continuations);
+
         RequiredArgumentBuilder<BS, ?> valueBuilder =
                 RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
-        valueBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
+        valueBuilder.requires(anyFlagVisible::test);
         valueBuilder.suggests(createFlagValueDelegateProvider(command));
         executor(valueBuilder);
         valueBuilder.redirect(attachPoint);
 
-        RequiredArgumentBuilder<BS, ?> flagBuilder = RequiredArgumentBuilder.argument("flag", openFlagType);
-        flagBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
+        RequiredArgumentBuilder<BS, ?> flagBuilder =
+                RequiredArgumentBuilder.argument(NodeLinker.firstFree("flag", taken::contains), openFlagType);
+        flagBuilder.requires(anyFlagVisible::test);
         flagBuilder.suggests(createFlagSuggestionProvider(command));
         executor(flagBuilder);
         flagBuilder.then(valueBuilder.build());
         CommandNode<BS> flagNode = flagBuilder.build();
 
         Supplier<CommandNode<BS>> switchFactory = () -> {
-            RequiredArgumentBuilder<BS, ?> switchBuilder = RequiredArgumentBuilder.argument("switch", completeFlagType);
-            switchBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
+            RequiredArgumentBuilder<BS, ?> switchBuilder =
+                    RequiredArgumentBuilder.argument(NodeLinker.firstFree("switch", taken::contains), completeFlagType);
+            switchBuilder.requires(anyFlagVisible::test);
             switchBuilder.suggests(createFlagSuggestionProvider(command));
             executor(switchBuilder);
             return switchBuilder.build();
         };
 
-        List<CommandNode<BS>> continuations = List.copyOf(attachPoint.getChildren());
-        attach(attachPoint, buildSwitchChain(switchFactory, continuations, flagNode, scope.flags().size()));
-        attach(attachPoint, flagNode);
+        int flagCount = (int) flags.stream().map(flag -> flag.name().toLowerCase(Locale.ROOT)).distinct().count();
+        attachPoint.addChild(buildSwitchChain(switchFactory, continuations, flagNode, flagCount));
+        attachPoint.addChild(flagNode);
     }
 
     /**
@@ -798,7 +762,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * <p>A redirect back to the attach point would express the same grammar, but the client only
      * sees plain strings and Brigadier takes a redirecting node as soon as it matches, so every
      * word would read as a switch. A child cycle is not an option either: the client rejects it.
-     * The chain is as long as the scope has flags, since no flag can be typed twice.</p>
+     * The chain is as long as there are flags, since no flag can be typed twice.</p>
      */
     private <BS> CommandNode<BS> buildSwitchChain(
             Supplier<CommandNode<BS>> switchFactory,
@@ -819,9 +783,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return Objects.requireNonNull(next);
     }
 
-    /** The scope flags {@code token} stands for, resolved the way the core parser does. */
-    private Set<FlagArgument<S>> resolveFlags(ProjectedNode<S> scope, String token) {
-        for (ProjectedFlag<S> flag : scope.flags()) {
+    /** Which of {@code flags} {@code token} stands for, resolved the way the core parser does. */
+    private Set<FlagArgument<S>> resolveFlags(List<ProjectedFlag<S>> flags, String token) {
+        for (ProjectedFlag<S> flag : flags) {
             try {
                 var found = flag.owningPathway().getFlagExtractor().extract(token);
                 if (!found.isEmpty()) {
@@ -834,51 +798,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return Set.of();
     }
 
-    private boolean isCompleteFlag(ProjectedNode<S> scope, String token) {
-        var flags = resolveFlags(scope, token);
-        return !flags.isEmpty()
-                       && (token.indexOf('=') >= 0 || flags.stream().allMatch(FlagArgument::isSwitch));
-    }
-
-    /**
-     * The anchor followed by every built node that closes an optional argument, at each
-     * token count that argument can span (mirroring where {@link #appendContinuations}
-     * attaches continuations during the builder phase). Walks by the same names
-     * {@link #appendOptionalContinuation} generated.
-     */
-    private <BS> List<CommandNode<BS>> flagAttachPoints(
-            CommandNode<BS> scopeAnchor,
-            ProjectedNode<S> scope
-    ) {
-        List<CommandNode<BS>> points = new ArrayList<>();
-        points.add(scopeAnchor);
-        List<CommandNode<BS>> current = List.of(scopeAnchor);
-        for (Argument<S> optional : scope.optionalArguments()) {
-            SortedSet<Integer> tokenCounts = tokenCountsOf(optional);
-            int tokenCount = tokenCounts.last();
-            String[] partNames = tokenCount > 1
-                                         ? derivePartNamesFromFormat(optional, tokenCount)
-                                         : null;
-            String headName = partNames != null ? partNames[0] : optional.getName();
-            List<CommandNode<BS>> closing = new ArrayList<>();
-            for (CommandNode<BS> parent : current) {
-                CommandNode<BS> node = parent.getChild(headName);
-                for (int depth = 1; node != null; depth++) {
-                    if (tokenCounts.contains(depth)) {
-                        closing.add(node);
-                    }
-                    if (depth == tokenCount) {
-                        break;
-                    }
-                    node = node.getChild(partNames != null
-                                                 ? partNames[depth]
-                                                 : optional.getName() + "_part" + (depth + 1));
-                }
-            }
-            points.addAll(closing);
-            current = closing;
-        }
-        return points;
+    private boolean isCompleteFlag(List<ProjectedFlag<S>> flags, String token) {
+        var resolved = resolveFlags(flags, token);
+        return !resolved.isEmpty()
+                       && (token.indexOf('=') >= 0 || resolved.stream().allMatch(FlagArgument::isSwitch));
     }
 
     private com.mojang.brigadier.arguments.ArgumentType<?> positionalType(
@@ -888,7 +811,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (!emitsFlagNodes(scope)) {
             return getArgumentType(argument);
         }
-        return getArgumentType(argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope, token).isEmpty());
+        return getArgumentType(argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty());
     }
 
     /**
