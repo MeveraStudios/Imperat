@@ -2,11 +2,13 @@ package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.lang.reflect.Array;
+import java.util.List;
 
 /**
  * The {@link ArrayArgument} counterpart for arrays such as {@code int[]}, which are not an
@@ -34,5 +36,11 @@ public final class PrimitiveArrayArgument<S extends CommandSource, E> extends Gr
             Array.set(array, i, componentType.parse(context, argument, Cursor.single(context, raws[i])));
         }
         return array;
+    }
+
+    /** One token per element. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return ArgumentInput.parse(value);
     }
 }
