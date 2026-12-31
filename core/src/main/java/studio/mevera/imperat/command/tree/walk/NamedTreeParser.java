@@ -4,6 +4,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandExecution;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
@@ -22,6 +23,7 @@ import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -55,6 +57,19 @@ public final class NamedTreeParser<S extends CommandSource> {
     public NamedTreeParser(@NotNull Node<S> root, @NotNull TreeParser<S> lineParser) {
         this.root = root;
         this.lineParser = lineParser;
+    }
+
+    /**
+     * Whether every subcommand of the command that has this pathway inherits its arguments, so that their values may
+     * come with the name of the subcommand. If not, only a subcommand attached behind them does, as it has them on
+     * its way.
+     *
+     * <p>The arguments of a pathway with literals belong to those literals. A pathway without an execution cannot
+     * run: it is only the way to a literal, such as {@code rank <rank>} for {@code rank <rank> permission list}.</p>
+     */
+    public static boolean isInheritedBySubcommands(@NotNull CommandPathway<?> pathway) {
+        return pathway.getExecution() != CommandExecution.empty()
+                       && pathway.getArguments().stream().noneMatch(Argument::isCommand);
     }
 
     public @NotNull CommandTreeMatch<S> execute(@NotNull ExecutionContext<S> context, @NotNull NamedArgumentInput input)
@@ -110,7 +125,8 @@ public final class NamedTreeParser<S extends CommandSource> {
             Node<S> node = fit.nodes().get(i);
             Argument<S> main = node.getMainArgument();
             Map<String, ParseResult<S>> results = new LinkedHashMap<>();
-            if (main.isCommand() && !node.isRoot()) {
+            // Not isRoot(): if this command is a subcommand of another one too, even the root of its tree has a parent.
+            if (main.isCommand() && node != root) {
                 results.put(main.getName(), ParseResult.ofNamed(main, literals.next(), main.asCommand(), null, null));
             }
             for (Argument<S> argument : fit.arguments().get(i)) {
@@ -132,7 +148,7 @@ public final class NamedTreeParser<S extends CommandSource> {
                 input.size() - 1,
                 lineParser.executionCommandForPathway(fit.pathway(), fit.terminal()),
                 fit.pathway(),
-                last.isRoot() || !last.getTerminalPathways().isEmpty()
+                last == root || !last.getTerminalPathways().isEmpty()
         );
     }
 
@@ -207,36 +223,59 @@ public final class NamedTreeParser<S extends CommandSource> {
                 taken.add(takenHere);
             }
 
-            take(pathway.getTailOptionalArguments(), pathway, left, taken.get(taken.size() - 1));
-            takeInherited(terminal, left, taken);
+            take(pathway.getTailOptionalArguments(), left, taken.get(taken.size() - 1));
+            takeFlags(pathway, left, taken.get(taken.size() - 1));
+            takeInherited(pathway, left, taken);
             if (left.isEmpty()) {
                 fits.add(new Fit<>(List.copyOf(nodes), taken, terminal, pathway, fits.size()));
             }
         }
 
         /**
-         * Gives what is left to the arguments of the commands above {@code terminal}. A subcommand need not be
-         * attached to them, so they are not always on the way to it, but its handler can still ask for them.
+         * Gives what is left to the arguments of the commands above the one that has the pathway. A subcommand need
+         * not be attached to them, so they are not always on the way to it, but its handler can still ask for them.
+         * Whatever else is left makes the pathway unfit: the value was meant for another one.
          */
-        private void takeInherited(Command<S> terminal, Set<String> left, List<List<Argument<S>>> taken) {
-            for (int i = nodes.size() - 1; i >= 0; i--) {
-                Argument<S> main = nodes.get(i).getMainArgument();
-                if (!main.isCommand() || main.asCommand() == terminal) {
-                    continue;
+        private void takeInherited(CommandPathway<S> pathway, Set<String> left, List<List<Argument<S>>> taken) {
+            for (int i = indexOfOwner(pathway) - 1; i >= 0; i--) {
+                Node<S> node = nodes.get(i);
+                if (node.getMainArgument().isCommand()) {
+                    for (CommandPathway<S> above : node.getMainArgument().asCommand().getDedicatedPathways()) {
+                        if (isInheritedBySubcommands(above)) {
+                            take(above.getArguments(), left, taken.get(i));
+                            takeFlags(above, left, taken.get(i));
+                        }
+                    }
                 }
-                for (CommandPathway<S> pathway : main.asCommand().getDedicatedPathways()) {
-                    take(pathway.getArguments(), pathway, left, taken.get(i));
+                take(node.getOptionalArguments(), left, taken.get(i));
+            }
+        }
+
+        /** The position on the way of the command that has the pathway, which a literal of the pathway may follow. */
+        private int indexOfOwner(CommandPathway<S> pathway) {
+            int lastCommand = 0;
+            for (int i = 0; i < nodes.size(); i++) {
+                Argument<S> main = nodes.get(i).getMainArgument();
+                if (main == pathway.getOwningCommand()) {
+                    return i;
+                }
+                if (main.isCommand()) {
+                    lastCommand = i;
+                }
+            }
+            return lastCommand;
+        }
+
+        /** Moves the names of the arguments from {@code left} to {@code taken}. */
+        private void take(Collection<? extends Argument<S>> arguments, Set<String> left, List<Argument<S>> taken) {
+            for (Argument<S> argument : arguments) {
+                if (left.remove(argument.getName())) {
+                    taken.add(argument);
                 }
             }
         }
 
-        /** Moves the names of the arguments and of the flags of the pathway from {@code left} to {@code taken}. */
-        private void take(List<Argument<S>> arguments, CommandPathway<S> pathway, Set<String> left, List<Argument<S>> taken) {
-            for (Argument<S> argument : arguments) {
-                if (!argument.isCommand() && left.remove(argument.getName())) {
-                    taken.add(argument);
-                }
-            }
+        private void takeFlags(CommandPathway<S> pathway, Set<String> left, List<Argument<S>> taken) {
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
                 boolean switchedOff = flag.isSwitch() && !Boolean.parseBoolean(input.value(flag.getName()));
                 if (left.remove(flag.getName()) && !switchedOff) { // A switch set to false is a switch left out.

@@ -42,12 +42,14 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
     public T parse(@NotNull CommandContext<MinestomCommandSource> context, @NonNull Argument<MinestomCommandSource> argument,
             @NotNull Cursor<MinestomCommandSource> cursor)
             throws CommandException {
-        // Drain the cursor's full budget — fixed-arity Minestom types declare
-        // their token count via {@link #getNumberOfParametersToConsume},
-        // greedy ones use {@code -1} (unbounded). Either way, joining the
-        // budget tokens with a single space produces the input Minestom's
-        // own parser expects.
-        String input = cursor.collectRemaining();
+        // The cursor may go on behind this argument, so a type with a fixed number of tokens takes no more than those.
+        // If there are fewer, Minestom's parser says what is missing.
+        boolean greedy = argument.isGreedy() || isGreedy(argument);
+        String input = greedy ? cursor.collectRemaining() : cursor.collect(Math.min(numberOfParametersToConsume, cursor.remaining()));
+        if (type == String.class) {
+            // Imperat has already read the quotes. Minestom's parser refuses a text with spaces that has none.
+            return (T) input;
+        }
         try {
             return (T) getMinestomType(argument.getName()).parse(context.source().origin(), input);
         } catch (ArgumentSyntaxException exception) {
@@ -64,6 +66,14 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
     @Override
     public boolean isGreedy(Argument<MinestomCommandSource> parameter) {
         return numberOfParametersToConsume == -1;
+    }
+
+    /** The constructor declares the number of tokens, so only greedy types leave it open. */
+    @Override
+    public boolean hasVariableTokenCount(
+            @NotNull Argument<MinestomCommandSource> argument, @NotNull ImperatConfig<MinestomCommandSource> config
+    ) {
+        return isGreedy(argument);
     }
 
     public net.minestom.server.command.builder.arguments.Argument<?> getMinestomType(String name) {
