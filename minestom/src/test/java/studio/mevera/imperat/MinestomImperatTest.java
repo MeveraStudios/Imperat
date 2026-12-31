@@ -183,20 +183,27 @@ final class MinestomImperatTest {
     // ---------------------------------------------------------------- senders
 
     @Test
-    void aCommandForPlayersGetsThePlayer() {
+    void aCommandForPlayersRefusesTheConsole() {
         imperat.registerCommand(new OtherCommand());
         TestPlayer ann = new TestPlayer("Ann");
 
         execute(ann, "other player");
         assertThat(ann.messages).containsExactly(Component.text("Ann"));
+
+        execute(console, "other player");
+        assertThat(toConsole).containsExactly(Component.text("Only players can do this!"));
     }
 
     @Test
-    void aCommandForTheConsoleGetsTheConsole() {
+    void aCommandForTheConsoleRefusesPlayers() {
         imperat.registerCommand(new OtherCommand());
+        TestPlayer ann = new TestPlayer("Ann");
 
         execute(console, "other console");
         assertThat(toConsole).containsExactly(Component.text("console"));
+
+        execute(ann, "other console");
+        assertThat(ann.messages).containsExactly(Component.text("Only console can do this!"));
     }
 
     // ---------------------------------------------------------------- the client
