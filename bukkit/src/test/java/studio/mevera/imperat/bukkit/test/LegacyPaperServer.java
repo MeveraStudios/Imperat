@@ -122,7 +122,10 @@ final class LegacyPaperServer implements AutoCloseable {
         return BrigadierHarness.of(forPlayers(root));
     }
 
-    /** {@code Commands#fillUsableCommands}: a redirect only survives when its target has been copied before it. */
+    /**
+     * {@code Commands#fillUsableCommands}: a redirect only survives when its target has been copied before it. The
+     * packet with the copy has a number for each argument type of the game, and cannot be written with any other type.
+     */
     BrigadierHarness client(PlayerMock player) {
         var copy = new RootCommandNode<PlayerMock>();
         var copies = new IdentityHashMap<CommandNode<PlayerMock>, CommandNode<PlayerMock>>();
@@ -144,6 +147,10 @@ final class LegacyPaperServer implements AutoCloseable {
             var builder = node.createBuilder().requires(source -> true);
             if (builder.getRedirect() != null) {
                 builder.redirect(copies.get(builder.getRedirect()));
+            }
+            if (builder instanceof RequiredArgumentBuilder<?, ?> argument
+                        && !(argument.getType() instanceof StringArgumentType)) {
+                throw new IllegalArgumentException("Unrecognized argument type " + argument.getType());
             }
             CommandNode<PlayerMock> copy = builder.build();
             copies.put(node, copy);

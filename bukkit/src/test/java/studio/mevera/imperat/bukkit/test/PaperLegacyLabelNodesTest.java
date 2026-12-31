@@ -187,7 +187,7 @@ class PaperLegacyLabelNodesTest {
         register(new Travel());
 
         assertTrue(paper.client(player).accepts(player, label + " -speed fast spawn"));
-        assertEquals("place", paper.client(player).nodeConsuming(player, label + " -speed fast spawn", "spawn"));
+        assertEquals("place", paper.dispatcher().nodeConsuming(player, label + " -speed fast spawn", "spawn"));
         assertTrue(paper.dispatcher().suggest(player, label + " -speed fast ").containsAll(List.of("market", "spawn")));
     }
 
@@ -206,6 +206,16 @@ class PaperLegacyLabelNodesTest {
         for (String label : List.of("c", "shop:chat", "shop:c")) {
             assertEquals(expected, paper.dispatcher().suggest(player, label + " " + arguments), "/" + label);
         }
+    }
+
+    /** The client reads every argument as a {@code string()}, which stops at most special characters. */
+    @ParameterizedTest
+    @ValueSource(strings = {"money", "cash", "shop:money", "shop:cash"})
+    void theServerStillReadsAnyCharacter(String label) {
+        register(money);
+
+        paper.dispatcher().run(player, label + " give @a[name=*]");
+        assertEquals("give @a[name=*]", money.lastCall);
     }
 
     @Test

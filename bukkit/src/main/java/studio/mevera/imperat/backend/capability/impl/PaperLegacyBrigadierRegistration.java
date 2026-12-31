@@ -46,6 +46,9 @@ import studio.mevera.imperat.util.priority.Priority;
  * reload. The tree of a label is therefore built during the event, from
  * the command the label stands for at that moment.</p>
  *
+ * <p>Paper 1.20.6 to 1.21.3 still have the event class but never fire the
+ * event. Commands run there, but keep the node of a plain Bukkit command.</p>
+ *
  * <ul>
  *   <li><b>Range:</b> Paper 1.13 – 1.21.3</li>
  *   <li><b>Platform:</b> Paper only (event class is Paper-specific)</li>
