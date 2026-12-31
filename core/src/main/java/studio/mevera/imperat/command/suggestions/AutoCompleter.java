@@ -11,6 +11,8 @@ import studio.mevera.imperat.context.SuggestionContext;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Represents a class that's responsible for
@@ -28,6 +30,14 @@ public abstract class AutoCompleter<S extends CommandSource> {
 
     public static <S extends CommandSource> AutoCompleter<S> createNative(Command<S> command) {
         return new NativeAutoCompleter<>(command);
+    }
+
+    /**
+     * Starts a completion of Imperat's own completers on another thread. That thread walks the command tree and asks
+     * the providers, and is free again before those that answer asynchronously have done so.
+     */
+    static CompletableFuture<List<String>> startAsync(Supplier<CompletableFuture<List<String>>> completion) {
+        return CompletableFuture.supplyAsync(completion).thenCompose(Function.identity());
     }
 
     public static @NotNull CompletionArg getLastArg(ArgumentInput argumentInput) {

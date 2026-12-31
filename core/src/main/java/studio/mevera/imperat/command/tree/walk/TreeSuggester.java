@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.UnaryOperator;
 
 /**
  * Strategy producing tab-completion suggestions for a command tree, extracted
@@ -55,7 +57,25 @@ public final class TreeSuggester<S extends CommandSource> {
         this.imperatConfig = imperatConfig;
     }
 
+    /**
+     * Completes and waits for every provider that answers asynchronously.
+     *
+     * @see #tabCompleteAsync
+     */
     public @NotNull List<String> tabComplete(@NotNull SuggestionContext<S> context) {
+        return tabCompleteAsync(context).join();
+    }
+
+    /**
+     * Variant of {@link #tabComplete} that does not wait for providers. All of them are asked before this method
+     * returns: those that override {@link SuggestionProvider#provideAsynchronously} through it, and every other one
+     * through {@link SuggestionProvider#provide} on the calling thread, which gets to see what that throws. The
+     * future completes with the last answer, already so if there is nothing to wait for, and fails if one of the
+     * answers does.
+     *
+     * @since 4.5.0
+     */
+    public @NotNull CompletableFuture<List<String>> tabCompleteAsync(@NotNull SuggestionContext<S> context) {
         return collectSuggestions(context, true);
     }
 
@@ -67,10 +87,23 @@ public final class TreeSuggester<S extends CommandSource> {
      * (e.g. fuzzy/substring matchers) that own their own filtering strategy.
      */
     public @NotNull List<String> tabCompleteRaw(@NotNull SuggestionContext<S> context) {
+        return tabCompleteRawAsync(context).join();
+    }
+
+    /**
+     * Variant of {@link #tabCompleteRaw} that does not wait for providers, like {@link #tabCompleteAsync}.
+     *
+     * @since 4.5.0
+     */
+    public @NotNull CompletableFuture<List<String>> tabCompleteRawAsync(@NotNull SuggestionContext<S> context) {
         return collectSuggestions(context, false);
     }
 
-    private @NotNull List<String> collectSuggestions(
+    /**
+     * Reads the typed tokens and asks the providers on the calling thread. Whoever completes the last answer only
+     * combines the answers: neither the context nor the tree is touched from there.
+     */
+    private @NotNull CompletableFuture<List<String>> collectSuggestions(
             @NotNull SuggestionContext<S> context,
             boolean applyPrefixFilter
     ) {
@@ -78,10 +111,11 @@ public final class TreeSuggester<S extends CommandSource> {
         int completionIndex = Math.max(0, context.getArgToComplete().index());
 
         if (hasBlankGap(fullInput, completionIndex)) {
-            return Collections.emptyList();
+            return ProviderQuery.nothing();
         }
 
         String prefix = normalizePrefix(context.getArgToComplete().value());
+        UnaryOperator<List<String>> prefixFilter = found -> applyPrefixFilter ? filterByPrefix(found, prefix) : found;
         ArgumentInput consumedInput = ArgumentInput.empty();
         for (int i = 0; i < completionIndex && i < fullInput.size(); i++) {
             consumedInput.add(fullInput.get(i));
@@ -90,13 +124,12 @@ public final class TreeSuggester<S extends CommandSource> {
         RawInputStream<S> stream = RawInputStream.newStream(context, consumedInput);
         List<Candidate<S>> readings = readTypedInput(stream);
         if (readings.isEmpty()) {
-            List<String> flagValues = suggestUnfinishedFlagValue(context, consumedInput);
-            return applyPrefixFilter ? filterByPrefix(flagValues, prefix) : flagValues;
+            return suggestUnfinishedFlagValue(context, consumedInput).thenApply(prefixFilter);
         }
 
         Candidate<S> best = readings.getFirst();
         if (isClosedForSuggestions(context, best)) {
-            return Collections.emptyList();
+            return ProviderQuery.nothing();
         }
         Node<S> currentNode = currentNode(best).getDelegate();
 
@@ -107,7 +140,7 @@ public final class TreeSuggester<S extends CommandSource> {
         // structurally one token, so it cannot be served by the two-step
         // walk that handles space-separated `-name <value>`.
         List<String> commandChain = commandChainFromParsedPath(best.chain());
-        List<String> inlineSuggestions = collectInlineFlagValueSuggestions(
+        CompletableFuture<List<String>> inlineSuggestions = collectInlineFlagValueSuggestions(
                 context, currentNode, commandChain, prefix, applyPrefixFilter
         );
         if (inlineSuggestions != null) {
@@ -115,30 +148,55 @@ public final class TreeSuggester<S extends CommandSource> {
         }
 
         FlagValueTarget<S> flagValueTarget = findFlagValueTarget(context, best.chain(), stream.flagValueSpans());
-        List<String> flagValues = flagValueTarget == null
-                                          ? Collections.emptyList()
-                                          : collectFlagValueSuggestions(context, flagValueTarget.flag());
+        CompletableFuture<List<String>> flagValues = flagValueTarget == null
+                                                             ? ProviderQuery.nothing()
+                                                             : collectFlagValueSuggestions(context, flagValueTarget.flag());
         if (flagValueTarget != null && !flagValueTarget.canEnd()) {
-            return applyPrefixFilter ? filterByPrefix(flagValues, prefix) : flagValues;
+            return flagValues.thenApply(prefixFilter);
         }
+        flagValues = flagValues.thenApply(TreeSuggester::withoutEmpty);
 
-        List<String> suggestions = new ArrayList<>();
-        addSuggestionsAfter(context, best, suggestions);
-        if (readings.size() > 1 || !flagValues.isEmpty()) {
-            Set<String> others = new LinkedHashSet<>();
-            for (Candidate<S> reading : readings.subList(1, readings.size())) {
-                if (!isClosedForSuggestions(context, reading)) {
-                    List<String> after = new ArrayList<>();
-                    addSuggestionsAfter(context, reading, after);
-                    others.addAll(after);
-                }
+        CompletableFuture<List<String>> suggestions = suggestAfter(context, best);
+        List<CompletableFuture<List<String>>> others = new ArrayList<>();
+        for (Candidate<S> reading : readings.subList(1, readings.size())) {
+            if (!isClosedForSuggestions(context, reading)) {
+                others.add(suggestAfter(context, reading));
             }
-            others.addAll(flagValues);
-            others.removeIf(suggestion -> suggestion == null || suggestion.isEmpty());
-            suggestions.forEach(others::remove);
-            suggestions.addAll(others);
         }
-        return applyPrefixFilter ? filterByPrefix(suggestions, prefix) : suggestions;
+        others.add(flagValues);
+        return suggestions.thenCombine(inOrder(others), TreeSuggester::withOthers).thenApply(prefixFilter);
+    }
+
+    /** All answers behind each other, once the last one is there. It does not matter which one comes first. */
+    private static CompletableFuture<List<String>> inOrder(List<CompletableFuture<List<String>>> answers) {
+        return CompletableFuture.allOf(answers.toArray(CompletableFuture[]::new)).thenApply(ignored -> {
+            List<String> suggestions = new ArrayList<>();
+            answers.forEach(answer -> suggestions.addAll(answer.join()));
+            return suggestions;
+        });
+    }
+
+    /** Appends each of {@code others} once, unless it is suggested already. */
+    private static List<String> withOthers(List<String> suggestions, List<String> others) {
+        Set<String> additional = new LinkedHashSet<>(others);
+        suggestions.forEach(additional::remove);
+        suggestions.addAll(additional);
+        return suggestions;
+    }
+
+    /** A copy, because a provider may hand out a list that it goes on using. */
+    private static List<String> withoutEmpty(List<String> provided) {
+        List<String> suggestions = new ArrayList<>(provided.size());
+        for (String suggestion : provided) {
+            if (suggestion != null && !suggestion.isEmpty()) {
+                suggestions.add(suggestion);
+            }
+        }
+        return suggestions;
+    }
+
+    private static List<String> withoutDuplicates(List<String> suggestions) {
+        return new ArrayList<>(new LinkedHashSet<>(suggestions));
     }
 
     /**
@@ -210,13 +268,17 @@ public final class TreeSuggester<S extends CommandSource> {
                        || !hasSuggestionPermission(context, currentNode(candidate).getDelegate().getOriginalPathway());
     }
 
-    private void addSuggestionsAfter(SuggestionContext<S> context, Candidate<S> candidate, List<String> target) {
+    private CompletableFuture<List<String>> suggestAfter(SuggestionContext<S> context, Candidate<S> candidate) {
         ParsedNode<S> currentParsed = currentNode(candidate);
         Node<S> currentNode = currentParsed.getDelegate();
-        addArgumentSuggestions(context, currentParsed, currentNode, target);
+        List<CompletableFuture<List<String>>> answers = new ArrayList<>();
+        addArgumentSuggestions(context, currentParsed, currentNode, answers);
+        List<String> flagNames = new ArrayList<>();
         addFlagNameSuggestions(
-                context, currentNode, commandChainFromParsedPath(candidate.chain()), resolveUsedFlags(candidate.chain()), target
+                context, currentNode, commandChainFromParsedPath(candidate.chain()), resolveUsedFlags(candidate.chain()), flagNames
         );
+        answers.add(CompletableFuture.completedFuture(flagNames));
+        return inOrder(answers);
     }
 
     /**
@@ -224,7 +286,7 @@ public final class TreeSuggester<S extends CommandSource> {
      * position of three tokens on a command that otherwise only has subcommands. The tokens
      * before the flag tell which flags are known there.
      */
-    private List<String> suggestUnfinishedFlagValue(SuggestionContext<S> context, ArgumentInput typedInput) {
+    private CompletableFuture<List<String>> suggestUnfinishedFlagValue(SuggestionContext<S> context, ArgumentInput typedInput) {
         for (int flagIndex = typedInput.size() - 1; flagIndex >= 0; flagIndex--) {
             if (!Patterns.isInputFlag(typedInput.get(flagIndex))) {
                 continue;
@@ -249,9 +311,9 @@ public final class TreeSuggester<S extends CommandSource> {
             boolean insideValue = !flag.isSwitch()
                                           && !isClosedForSuggestions(context, reading)
                                           && stream.flagValueSpans().nextToken(flag, typedValue, currentNode) != NextToken.AFTER_VALUE;
-            return insideValue ? collectFlagValueSuggestions(context, flag) : Collections.emptyList();
+            return insideValue ? collectFlagValueSuggestions(context, flag) : ProviderQuery.nothing();
         }
-        return Collections.emptyList();
+        return ProviderQuery.nothing();
     }
 
     /**
@@ -262,7 +324,7 @@ public final class TreeSuggester<S extends CommandSource> {
      * Brigadier-flavoured clients render the replace-range over the entire
      * partial token.
      */
-    private @Nullable List<String> collectInlineFlagValueSuggestions(
+    private @Nullable CompletableFuture<List<String>> collectInlineFlagValueSuggestions(
             SuggestionContext<S> context,
             Node<S> currentNode,
             List<String> commandChain,
@@ -280,23 +342,24 @@ public final class TreeSuggester<S extends CommandSource> {
                 context, effectivePathways(currentNode, commandChain), head
         );
         if (flag == null || flag.isSwitch()) {
-            return Collections.emptyList();
+            return ProviderQuery.nothing();
         }
 
-        List<String> values = collectFlagValueSuggestions(context, flag);
-        List<String> formatted = new ArrayList<>(values.size());
-        String tokenHead = head + "=";
-        for (String value : values) {
-            if (value == null || value.isEmpty()) {
-                continue;
+        return collectFlagValueSuggestions(context, flag).thenApply(values -> {
+            List<String> formatted = new ArrayList<>(values.size());
+            String tokenHead = head + "=";
+            for (String value : values) {
+                if (value == null || value.isEmpty()) {
+                    continue;
+                }
+                if (!applyValueFilter
+                            || valuePartial.isEmpty()
+                            || value.regionMatches(true, 0, valuePartial, 0, valuePartial.length())) {
+                    formatted.add(tokenHead + value);
+                }
             }
-            if (!applyValueFilter
-                        || valuePartial.isEmpty()
-                        || value.regionMatches(true, 0, valuePartial, 0, valuePartial.length())) {
-                formatted.add(tokenHead + value);
-            }
-        }
-        return formatted;
+            return formatted;
+        });
     }
 
     private boolean hasBlankGap(ArgumentInput fullInput, int completionIndex) {
@@ -659,7 +722,7 @@ public final class TreeSuggester<S extends CommandSource> {
             SuggestionContext<S> context,
             ParsedNode<S> currentParsed,
             Node<S> currentNode,
-            List<String> target
+            List<CompletableFuture<List<String>>> target
     ) {
         Argument<S> currentMain = currentNode.getMainArgument();
         if (isGreedyArgument(currentMain)) {
@@ -678,7 +741,6 @@ public final class TreeSuggester<S extends CommandSource> {
         }
 
         boolean overlapEnabled = imperatConfig.isOptionalParameterSuggestionOverlappingEnabled();
-        Set<String> seenChildSuggestions = new LinkedHashSet<>();
 
         if (!unresolvedOptionals.isEmpty()) {
             if (overlapEnabled) {
@@ -688,38 +750,27 @@ public final class TreeSuggester<S extends CommandSource> {
             } else {
                 addArgumentProviderSuggestions(context, unresolvedOptionals.getFirst(), currentNode.getOriginalPathway(), target, false);
             }
-            for (Node<S> child : currentNode.getChildren()) {
-                addChildSuggestions(context, child, target, seenChildSuggestions);
-            }
+            addChildrenSuggestions(context, currentNode, target);
             return;
         }
 
         if (currentNode.getOptionalArguments().isEmpty()) {
-            for (Node<S> child : currentNode.getChildren()) {
-                addChildSuggestions(context, child, target, seenChildSuggestions);
-            }
+            addChildrenSuggestions(context, currentNode, target);
         }
     }
 
-    private void addChildSuggestions(
+    private void addChildrenSuggestions(
             SuggestionContext<S> context,
-            Node<S> child,
-            List<String> target,
-            Set<String> seen
+            Node<S> currentNode,
+            List<CompletableFuture<List<String>>> target
     ) {
-        Argument<S> main = child.getMainArgument();
-        if (!isChildSuggestionVisible(context, child)) {
-            return;
-        }
-
-        for (String suggestion : provideSuggestions(context, main)) {
-            if (suggestion == null || suggestion.isEmpty()) {
-                continue;
-            }
-            if (seen.add(suggestion)) {
-                target.add(suggestion);
+        List<CompletableFuture<List<String>>> answers = new ArrayList<>();
+        for (Node<S> child : currentNode.getChildren()) {
+            if (isChildSuggestionVisible(context, child)) {
+                answers.add(provideSuggestions(context, child.getMainArgument()));
             }
         }
+        target.add(inOrder(answers).thenApply(TreeSuggester::withoutDuplicates));
     }
 
     private boolean isChildSuggestionVisible(SuggestionContext<S> context, Node<S> child) {
@@ -774,34 +825,18 @@ public final class TreeSuggester<S extends CommandSource> {
             SuggestionContext<S> context,
             Argument<S> argument,
             @Nullable CommandPathway<S> pathway,
-            List<String> target,
+            List<CompletableFuture<List<String>>> target,
             boolean deduplicate
     ) {
         if (!isSuggestionVisible(context, argument, pathway)) {
             return;
         }
 
-        if (!deduplicate) {
-            for (String suggestion : provideSuggestions(context, argument)) {
-                if (suggestion != null && !suggestion.isEmpty()) {
-                    target.add(suggestion);
-                }
-            }
-            return;
-        }
-
-        Set<String> seen = new LinkedHashSet<>();
-        for (String suggestion : provideSuggestions(context, argument)) {
-            if (suggestion == null || suggestion.isEmpty()) {
-                continue;
-            }
-            if (seen.add(suggestion)) {
-                target.add(suggestion);
-            }
-        }
+        CompletableFuture<List<String>> answer = provideSuggestions(context, argument);
+        target.add(deduplicate ? answer.thenApply(TreeSuggester::withoutDuplicates) : answer);
     }
 
-    private List<String> provideSuggestions(SuggestionContext<S> context, Argument<S> argument) {
+    private CompletableFuture<List<String>> provideSuggestions(SuggestionContext<S> context, Argument<S> argument) {
         SuggestionProvider<S> provider = argument.getSuggestionResolver();
         if (provider == null) {
             provider = argument.type().getSuggestionProvider();
@@ -809,11 +844,7 @@ public final class TreeSuggester<S extends CommandSource> {
         if (provider == null) {
             provider = imperatConfig.getDefaultSuggestionResolver();
         }
-        if (provider == null) {
-            return Collections.emptyList();
-        }
-        List<String> provided = provider.provide(context, argument);
-        return provided == null ? Collections.emptyList() : provided;
+        return ProviderQuery.ask(provider, context, argument).thenApply(TreeSuggester::withoutEmpty);
     }
 
     private void addFlagNameSuggestions(
@@ -956,31 +987,20 @@ public final class TreeSuggester<S extends CommandSource> {
         return null;
     }
 
-    private List<String> collectFlagValueSuggestions(
+    private CompletableFuture<List<String>> collectFlagValueSuggestions(
             SuggestionContext<S> context,
             FlagArgument<S> flag
     ) {
         // Gate before any provider runs: a provider may expose data or be expensive.
         if (!isSuggestionVisible(context, flag, null)) {
-            return Collections.emptyList();
+            return ProviderQuery.nothing();
         }
         SuggestionProvider<S> provider = flag.inputSuggestionResolver();
-        if (provider != null) {
-            List<String> result = provider.provide(context, flag);
-            return result == null ? Collections.emptyList() : result;
+        if (provider == null) {
+            var inputType = flag.flagData().inputType();
+            provider = inputType == null ? null : inputType.getSuggestionProvider();
         }
-
-        var inputType = flag.flagData().inputType();
-        if (inputType == null) {
-            return Collections.emptyList();
-        }
-
-        SuggestionProvider<S> inputTypeProvider = inputType.getSuggestionProvider();
-        if (inputTypeProvider == null) {
-            return Collections.emptyList();
-        }
-        List<String> result = inputTypeProvider.provide(context, flag);
-        return result == null ? Collections.emptyList() : result;
+        return ProviderQuery.ask(provider, context, flag);
     }
 
     private List<String> filterByPrefix(List<String> suggestions, String prefix) {

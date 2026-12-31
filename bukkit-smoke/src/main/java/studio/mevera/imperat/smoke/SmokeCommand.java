@@ -107,6 +107,15 @@ public final class SmokeCommand {
         answers.answer(source, "color " + color);
     }
 
+    @SubCommand("account")
+    public void account(
+            BukkitCommandSource source,
+            @Named("holder") @SuggestionProvider(AccountSuggestions.class) String holder,
+            @Flag("to") @SuggestionProvider(AccountSuggestions.class) String to
+    ) {
+        answers.answer(source, "account holder=" + holder + " to=" + to);
+    }
+
     @SubCommand("secret")
     @Permission(SECRET_PERMISSION)
     public void secret(BukkitCommandSource source) {

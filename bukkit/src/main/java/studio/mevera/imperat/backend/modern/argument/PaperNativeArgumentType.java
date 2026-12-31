@@ -3,7 +3,12 @@ package studio.mevera.imperat.backend.modern.argument;
 import com.mojang.brigadier.arguments.ArgumentType;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.providers.SuggestionProvider;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Common contract for Imperat-side
@@ -56,7 +61,18 @@ public interface PaperNativeArgumentType {
      * non-Brigadier suggestion source is needed.</p>
      */
     default @NotNull SuggestionProvider<BukkitCommandSource> bridgedSuggestionProvider() {
-        return (suggestionContext, argument) ->
-                       PaperBrigadierSuggestionBridge.bridge(suggestionContext, nativeType());
+        return new SuggestionProvider<>() {
+            @Override
+            public List<String> provide(SuggestionContext<BukkitCommandSource> context, Argument<BukkitCommandSource> argument) {
+                return PaperBrigadierSuggestionBridge.bridge(context, nativeType());
+            }
+
+            @Override
+            public CompletableFuture<List<String>> provideAsynchronously(
+                    SuggestionContext<BukkitCommandSource> context, Argument<BukkitCommandSource> argument
+            ) {
+                return PaperBrigadierSuggestionBridge.bridgeAsync(context, nativeType());
+            }
+        };
     }
 }
