@@ -10,6 +10,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -20,6 +21,8 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.CompletionArg;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.projection.CommandTreeProjection;
@@ -33,12 +36,17 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -54,6 +62,9 @@ import java.util.function.Supplier;
  */
 @SuppressWarnings("unchecked")
 public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> implements BrigadierManager<S> {
+
+    /** Completing a text costs a pass over the line. Only a line with many flags of varying length has this many places for it. */
+    private static final int MAX_TEXT_STARTS = 16;
 
     protected final Imperat<S> dispatcher;
 
@@ -214,14 +225,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * tokens server-side via {@link #executor}.
      */
     private SortedSet<Integer> tokenCountsOf(Argument<S> argument) {
-        if (!argument.isCommand() && !argument.isGreedy()) {
-            try {
-                return argument.type().getTokenCounts(argument, dispatcher.config());
-            } catch (RuntimeException ignored) {
-                // Custom types may refuse to report a count; treat them as one token.
-            }
+        return argument.isCommand() || argument.isGreedy()
+                       ? new TreeSet<>(Set.of(1))
+                       : tokenCountsOf(argument, argument.type());
+    }
+
+    private SortedSet<Integer> tokenCountsOf(Argument<S> argument, ArgumentType<S, ?> type) {
+        try {
+            return type.getTokenCounts(argument, dispatcher.config());
+        } catch (RuntimeException ignored) {
+            // Custom types may refuse to report a count; treat them as one token.
+            return new TreeSet<>(Set.of(1));
         }
-        return new TreeSet<>(Set.of(1));
     }
 
     /**
@@ -505,6 +520,159 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             }
             return alignedBuilder.buildFuture();
         };
+    }
+
+    /**
+     * Suggestion provider for a node that takes the rest of the line, whatever arguments and flags {@code command}
+     * expects there. It is for platforms that cannot describe those to the client.
+     *
+     * <p>The completions are those of {@link Imperat#autoComplete}, and replace the word under the cursor. Greedy text
+     * can be completed as a whole as well: those completions replace everything from the start of the text. Before the
+     * first letter of a text and behind its first word, the suggestion provider of its argument is therefore asked more
+     * than once, one time after the other: for the word under the cursor, and then for the whole text.</p>
+     *
+     * <p>Like {@link Imperat#autoComplete}, this does not wait for the completions: suggestion providers usually run on
+     * another thread than the one that asks this provider.</p>
+     *
+     * @since 4.5.0
+     */
+    protected @NotNull <BS> SuggestionProvider<BS> createRestOfLineSuggestionProvider(@NotNull Command<S> command) {
+        return (context, builder) -> {
+            String input = context.getInput();
+            int commandStart = startOfCommand(context);
+            String line = input.substring(commandStart);
+            S source = wrapCommandSource(context.getSource());
+
+            CompletableFuture<Suggestions> completions = dispatcher.autoComplete(source, line)
+                    .thenApply(words -> suggestionsAt(input, input.lastIndexOf(' ') + 1, words));
+            for (int start : startsOfGreedyText(command, line)) {
+                completions = completions.thenCompose(found -> completeText(command, source, line, start)
+                        .thenApply(texts -> Suggestions.merge(input, List.of(found, suggestionsAt(input, commandStart + start, texts)))));
+            }
+            return completions;
+        };
+    }
+
+    private static Suggestions suggestionsAt(String input, int start, List<String> completions) {
+        SuggestionsBuilder builder = new SuggestionsBuilder(input, start);
+        for (String completion : completions) {
+            if (completion != null && !completion.isEmpty()) {
+                builder.suggest(completion);
+            }
+        }
+        return builder.build();
+    }
+
+    /** What Imperat suggests when everything from {@code start} on is one value. An error is reported, and nothing suggested. */
+    private CompletableFuture<List<String>> completeText(Command<S> command, S source, String line, int start) {
+        int labelEnd = line.indexOf(' ');
+        ArgumentInput arguments = ArgumentInput.parse(line.substring(labelEnd + 1, start));
+        arguments.add(line.substring(start));
+        SuggestionContext<S> context = dispatcher.config().getContextFactory()
+                .createSuggestionContext(dispatcher, source, command, line.substring(0, labelEnd), arguments);
+        return command.autoCompleter().autoComplete(context).exceptionally(error -> {
+            dispatcher.config().handleExecutionError(error, context, AutoCompleter.class, "autoComplete(context)");
+            return List.of();
+        });
+    }
+
+    /** Where the line of the command starts, behind the slash or behind what {@code /execute} has before it. */
+    private static int startOfCommand(CommandContext<?> context) {
+        int start = 0;
+        for (CommandContext<?> part = context; part != null; part = part.getChild()) {
+            if (part.getRootNode() instanceof RootCommandNode) {
+                start = part.getRange().getStart();
+            }
+        }
+        return start;
+    }
+
+    /**
+     * Where greedy text can start that is not the same as the word under the cursor: at an earlier word, or at the
+     * cursor behind a space, where the text is empty while Imperat completes a blank word. Directly behind a finished
+     * subcommand or a closing quote no text can start yet. There is more than one place if overloads have a different
+     * number of values before their text, or if a value or flag has several lengths.
+     *
+     * <p>This looks at each token once, because a client can send a very long line.</p>
+     */
+    private List<Integer> startsOfGreedyText(Command<S> command, String line) {
+        ActiveScope<S> scope = resolveActiveScope(command, line);
+        SortedSet<Integer> tokensBeforeText = tokensBeforeGreedyText(scope.command());
+        if (tokensBeforeText.isEmpty() || lastTokenIsFlagShaped(line)) {
+            return List.of();
+        }
+        List<CommandPathway<S>> pathways = pathwaysOf(scope.command());
+        List<Integer> starts = new ArrayList<>();
+        // How many tokens of values, without the flags, can be before a token. Tokens inside a flag value have no entry.
+        Map<Integer, Set<Integer>> valueTokensBefore = new HashMap<>(Map.of(0, Set.of(0)));
+        int lastWord = line.lastIndexOf(' ') + 1;
+        int start = scope.argsStart();
+        int index = 0;
+        for (; start < lastWord && !valueTokensBefore.isEmpty() && starts.size() < MAX_TEXT_STARTS; index++) {
+            int end = StringUtils.endOfToken(line, start);
+            Set<Integer> before = valueTokensBefore.remove(index);
+            if (before != null) {
+                String token = ArgumentInput.parse(line.substring(start, end)).getFirst();
+                Set<FlagArgument<S>> flags = Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
+                if (!flags.isEmpty()) {
+                    for (int length : Patterns.inlineFlagValue(token) == null ? valueTokenCounts(flags) : Set.of(0)) {
+                        valueTokensBefore.computeIfAbsent(index + 1 + length, next -> new HashSet<>()).addAll(before);
+                    }
+                } else {
+                    if (!Collections.disjoint(before, tokensBeforeText)) {
+                        starts.add(start);
+                    }
+                    for (int count : before) {
+                        if (count < tokensBeforeText.last()) {
+                            valueTokensBefore.computeIfAbsent(index + 1, next -> new HashSet<>()).add(count + 1);
+                        }
+                    }
+                }
+            }
+            start = end;
+            while (start < lastWord && Character.isWhitespace(line.charAt(start))) {
+                start++;
+            }
+        }
+        boolean cursorIsBehindASpace = start == lastWord && start == line.length();
+        if (cursorIsBehindASpace && !Collections.disjoint(valueTokensBefore.getOrDefault(index, Set.of()), tokensBeforeText)) {
+            starts.add(start);
+        }
+        return starts;
+    }
+
+    /** How many tokens the value behind {@code flags} can have. */
+    private SortedSet<Integer> valueTokenCounts(Set<FlagArgument<S>> flags) {
+        SortedSet<Integer> counts = new TreeSet<>();
+        for (FlagArgument<S> flag : flags) {
+            if (!flag.isSwitch()) {
+                counts.addAll(tokenCountsOf(flag, flag.flagData().inputType()));
+            }
+        }
+        return counts.isEmpty() ? new TreeSet<>(Set.of(0)) : counts;
+    }
+
+    /** How many tokens the values before a greedy argument of {@code command} can have, or nothing without such an argument. */
+    private SortedSet<Integer> tokensBeforeGreedyText(Command<S> command) {
+        SortedSet<Integer> tokensBeforeText = new TreeSet<>();
+        for (CommandPathway<S> pathway : command.getDedicatedPathways()) {
+            SortedSet<Integer> tokens = new TreeSet<>(Set.of(0));
+            for (Argument<S> argument : pathway.getArguments()) {
+                if (argument.isCommand() || argument.isFlag()) {
+                    continue;
+                }
+                if (argument.isGreedy() || argument.type().isGreedy(argument)) {
+                    tokensBeforeText.addAll(tokens);
+                    break;
+                }
+                SortedSet<Integer> withArgument = new TreeSet<>();
+                for (int count : tokenCountsOf(argument)) {
+                    tokens.forEach(before -> withArgument.add(before + count));
+                }
+                tokens = withArgument;
+            }
+        }
+        return tokensBeforeText;
     }
 
     /**
@@ -807,9 +975,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /** Which of {@code flags} {@code token} stands for, resolved the way the core parser does. */
     private Set<FlagArgument<S>> resolveFlags(List<ProjectedFlag<S>> flags, String token) {
-        for (ProjectedFlag<S> flag : flags) {
+        return extractFlags(flags.stream().map(ProjectedFlag::owningPathway).toList(), token);
+    }
+
+    private Set<FlagArgument<S>> extractFlags(List<CommandPathway<S>> pathways, String token) {
+        for (CommandPathway<S> pathway : pathways) {
             try {
-                var found = flag.owningPathway().getFlagExtractor().extract(token);
+                var found = pathway.getFlagExtractor().extract(token);
                 if (!found.isEmpty()) {
                     return found;
                 }
@@ -1300,17 +1472,23 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private record ActiveScope<S extends CommandSource>(Command<S> command, int argsStart) {
     }
 
+    /**
+     * Default pathway included: a custom global-default pathway may carry
+     * flags of its own (mirrors the core suggester's effectivePathways).
+     */
+    private List<CommandPathway<S>> pathwaysOf(Command<S> command) {
+        List<CommandPathway<S>> pathways = new ArrayList<>(command.getDedicatedPathways());
+        pathways.add(command.getDefaultPathway());
+        return pathways;
+    }
+
     private boolean isValueFlag(Command<S> activeCommand, String token) {
         String name = token;
         while (name.startsWith("-")) {
             name = name.substring(1);
         }
         final String finalName = name;
-        // Default pathway included: a custom global-default pathway may carry
-        // flags of its own (mirrors the core suggester's effectivePathways).
-        List<CommandPathway<S>> pathways = new java.util.ArrayList<>(activeCommand.getDedicatedPathways());
-        pathways.add(activeCommand.getDefaultPathway());
-        for (CommandPathway<S> pathway : pathways) {
+        for (CommandPathway<S> pathway : pathwaysOf(activeCommand)) {
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
                 if (flag.getName().equalsIgnoreCase(finalName) || flag.flagData().aliases().stream().anyMatch(alias -> alias.equalsIgnoreCase(finalName))) {
                     return !flag.isSwitch();
