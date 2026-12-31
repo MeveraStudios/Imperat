@@ -35,7 +35,12 @@ public final class InternalBukkitCommand<S extends BukkitCommandSource> extends 
         this.imperatCommand = imperatCommand;
     }
 
-    boolean isOwnedBy(BukkitImperat<?> owner) {
+    /**
+     * Whether {@code owner} created this command, and not the Imperat of another plugin.
+     *
+     * @since 4.5.0
+     */
+    public boolean isOwnedBy(@NotNull BukkitImperat<?> owner) {
         return dispatcher == owner;
     }
 

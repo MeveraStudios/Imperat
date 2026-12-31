@@ -91,14 +91,33 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command) {
-        CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
-        return this.buildRoot(command, projection.root(), new BuildCache<>());
+        return parseCommandIntoNode(command, command.getName());
     }
 
-    private <BS> LiteralCommandNode<BS> buildRoot(Command<S> rootCommand, ProjectedNode<S> root, BuildCache<BS> cache) {
+    /**
+     * Parses {@code command} into a node named {@code label}, for platforms that register every label of a
+     * command on its own. Such a label needs a tree of its own instead of a renamed copy of the root: flags
+     * lead back to the root they belong to, and a platform may send that root later or not at all.
+     *
+     * @param command the command
+     * @param label   the name, an alias or a namespaced form of either, exactly as the platform knows it
+     * @return the parsed node
+     * @since 4.5.0
+     */
+    public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
+        CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
+        return this.buildRoot(command, label, projection.root(), new BuildCache<>());
+    }
+
+    private <BS> LiteralCommandNode<BS> buildRoot(
+            Command<S> rootCommand,
+            String label,
+            ProjectedNode<S> root,
+            BuildCache<BS> cache
+    ) {
         Command<S> rootCmdLit = root.mainArgument().asCommand();
         LiteralArgumentBuilder<BS> builder = (LiteralArgumentBuilder<BS>)
-                                                     literal(rootCmdLit.getName())
+                                                     literal(label)
                     .requires((obj) -> {
                         var source = wrapCommandSource(obj);
                         return rootCmdLit.isIgnoringACPerms()

@@ -7,6 +7,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
@@ -81,11 +82,27 @@ final class BrigadierHarness {
     private BrigadierHarness() {
     }
 
+    /** A dispatcher that already has its commands. */
+    static BrigadierHarness of(CommandNode<PlayerMock> root) {
+        var harness = new BrigadierHarness();
+        root.getChildren().forEach(harness.dispatcher.getRoot()::addChild);
+        return harness;
+    }
+
     /** True when Brigadier consumes the whole line and would run it. */
     boolean accepts(PlayerMock player, String line) {
         ParseResults<PlayerMock> parse = dispatcher.parse(line, player);
         return !parse.getReader().canRead()
                        && parse.getContext().getLastChild().getCommand() != null;
+    }
+
+    /** Runs the line, which Brigadier has to accept. */
+    void run(PlayerMock player, String line) {
+        try {
+            dispatcher.execute(line, player);
+        } catch (CommandSyntaxException e) {
+            throw new AssertionError(line, e);
+        }
     }
 
     /** The name of the node that consumes {@code token} when {@code line} is parsed. */
