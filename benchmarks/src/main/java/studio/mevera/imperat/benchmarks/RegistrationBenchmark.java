@@ -24,7 +24,8 @@ import java.util.stream.IntStream;
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MICROSECONDS)
-@Warmup(iterations = 5, time = 1)
+// One operation takes milliseconds, so the compiler needs more time than for the other benchmarks.
+@Warmup(iterations = 10, time = 2)
 @Measurement(iterations = 5, time = 1)
 @Fork(3)
 public class RegistrationBenchmark {

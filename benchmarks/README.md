@@ -27,7 +27,7 @@ returns the expected entries. If a check fails, the run stops with an error.
 Everything after `--args` goes to JMH. Run from the root of the repository:
 
 ```shell
-# All of them, about 7 minutes
+# All of them, about 8 minutes
 ./gradlew :benchmarks:jmh
 
 # One class, one benchmark, or one completion target (the name is a regular expression)
