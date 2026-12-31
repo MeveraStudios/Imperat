@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "master", "experimental", "v4-tree" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "master", "release/**" ]
 
 jobs:
   build:
