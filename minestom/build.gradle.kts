@@ -11,7 +11,7 @@ tasks.withType<JavaCompile> {
 dependencies {
     compileOnly(project(":core"))
     api(project(":adventure"))
-    implementation("net.minestom:minestom:2026.01.08-1.21.11")
+    compileOnly("net.minestom:minestom:2026.01.08-1.21.11")
 }
 
 val targetJavaVersion = 25
