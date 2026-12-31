@@ -14,6 +14,7 @@ import studio.mevera.imperat.command.tree.RawInputStream;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.priority.Priority;
@@ -464,13 +465,14 @@ public final class TreeParser<S extends CommandSource> {
         if (inputType == null) {
             return ParseResult.failedParse(flag, joined, new IllegalStateException("Missing input type for value flag"));
         }
-        try {
+        var attempt = new ParseAttempt(inputStream.getContext());
+        try (var ignored = ParseAttempt.enter(attempt)) {
             Object parsed = inputType.parse(
                     inputStream.getContext(),
                     flag,
                     studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
             );
-            return ParseResult.of(flag, joined, parsed, null);
+            return ParseResult.parsed(flag, joined, parsed, attempt);
         } catch (Throwable error) {
             return ParseResult.of(flag, joined, null, error);
         }

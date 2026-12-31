@@ -12,13 +12,18 @@ import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.backend.modern.type.PaperTargetSelectorArgument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.selector.TargetSelector;
 import studio.mevera.imperat.type.LocationArgument;
 import studio.mevera.imperat.type.OfflinePlayerArgument;
 import studio.mevera.imperat.type.PlayerArgument;
 import studio.mevera.imperat.util.priority.Priority;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Default Java-type → Paper Brigadier {@code ArgumentType} mappings
@@ -78,6 +83,21 @@ public final class PaperArgumentMappings {
     }
 
     /**
+     * Registers the types that Paper has and the command map backend lacks, for a plugin whose commands go to the
+     * server's command map. They take the same input as in {@link #applyDefaults}, but neither the client nor Brigadier
+     * completes them there, so they bring their own completions. Without any, Imperat would offer the online players.
+     *
+     * @since 4.5.0
+     */
+    @SuppressWarnings("UnstableApiUsage")
+    public static void applyCommandMapDefaults(ImperatConfig<BukkitCommandSource> config) {
+        List<String> gameModes = Arrays.stream(GameMode.values()).map(mode -> mode.name().toLowerCase(Locale.ROOT)).toList();
+        registerCompletedNative(config, GameMode.class, ArgumentTypes::gameMode, gameModes);
+        registerCompletedNative(config, ItemStack.class, ArgumentTypes::itemStack, List.of());
+        registerCompletedNative(config, NamespacedKey.class, ArgumentTypes::namespacedKey, List.of());
+    }
+
+    /**
      * Registers a default framework-provided mapping <b>below</b> user
      * registrations. {@code ConfigBuilder#argType}/{@code registerArgType}
      * default to {@link Priority#HIGH}; registering our defaults at
@@ -99,6 +119,30 @@ public final class PaperArgumentMappings {
             Class<T> type,
             java.util.function.Supplier<com.mojang.brigadier.arguments.ArgumentType<T>> factory
     ) {
+        registerNative(config, type, factory, paperType -> new PaperBukkitArgumentType<>(type, paperType));
+    }
+
+    private static <T> void registerCompletedNative(
+            ImperatConfig<BukkitCommandSource> config,
+            Class<T> type,
+            java.util.function.Supplier<com.mojang.brigadier.arguments.ArgumentType<T>> factory,
+            List<String> completions
+    ) {
+        SuggestionProvider<BukkitCommandSource> provider = SuggestionProvider.staticSuggestions(completions);
+        registerNative(config, type, factory, paperType -> new PaperBukkitArgumentType<>(type, paperType) {
+            @Override
+            public SuggestionProvider<BukkitCommandSource> getSuggestionProvider() {
+                return provider;
+            }
+        });
+    }
+
+    private static <T> void registerNative(
+            ImperatConfig<BukkitCommandSource> config,
+            Class<T> type,
+            java.util.function.Supplier<com.mojang.brigadier.arguments.ArgumentType<T>> factory,
+            Function<PaperArgumentType<T, T>, ArgumentType<BukkitCommandSource, T>> wrapper
+    ) {
         com.mojang.brigadier.arguments.ArgumentType<T> nativeType;
         try {
             nativeType = factory.get();
@@ -108,6 +152,6 @@ public final class PaperArgumentMappings {
             // the surrounding test.
             return;
         }
-        registerDefault(config, type, new PaperBukkitArgumentType<>(type, PaperArgumentType.identity(nativeType)));
+        registerDefault(config, type, wrapper.apply(PaperArgumentType.identity(nativeType)));
     }
 }
