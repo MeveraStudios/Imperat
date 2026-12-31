@@ -6,6 +6,7 @@ import net.minestom.server.command.builder.arguments.Argument;
 import net.minestom.server.command.builder.exception.ArgumentSyntaxException;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 final class ArgumentDecorator<T> extends Argument<T> {
 
@@ -16,6 +17,7 @@ final class ArgumentDecorator<T> extends Argument<T> {
         super(minestomArg.getId(), minestomArg.allowSpace(), minestomArg.useRemaining());
         this.imperatArg = imperatArg;
         this.argument = minestomArg;
+        setSuggestionCallback(minestomArg.getSuggestionCallback());
     }
 
     @Override
@@ -26,6 +28,12 @@ final class ArgumentDecorator<T> extends Argument<T> {
     @Override
     public @NonNull ArgumentParserType parser() {
         return argument.parser();
+    }
+
+    /** What the parser needs to know. The client cannot read the command tree if it is missing. */
+    @Override
+    public byte @Nullable [] nodeProperties() {
+        return argument.nodeProperties();
     }
 
     @Override

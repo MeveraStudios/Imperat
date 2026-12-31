@@ -10,7 +10,10 @@ import net.minestom.server.MinecraftServer;
 import net.minestom.server.ServerProcess;
 import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.ConsoleSender;
+import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.entity.Player;
+import net.minestom.server.listener.TabCompleteListener;
+import net.minestom.server.network.NetworkBuffer;
 import net.minestom.server.network.packet.server.SendablePacket;
 import net.minestom.server.network.packet.server.play.DeclareCommandsPacket;
 import net.minestom.server.network.player.GameProfile;
@@ -196,6 +199,29 @@ final class MinestomImperatTest {
         assertThat(toConsole).containsExactly(Component.text("console"));
     }
 
+    // ---------------------------------------------------------------- the client
+
+    @Test
+    void completesArgumentsThroughMinestom() {
+        assertThat(suggest(console, "/home set b")).containsExactly("base");
+        assertThat(suggest(console, "/h set f")).containsExactly("farm");
+        assertThat(suggest(console, "/home set base cosy -s")).contains("-silent");
+    }
+
+    /** A client that cannot read the command tree is disconnected as soon as it joins. */
+    @Test
+    void theClientCanReadTheCommandTree() {
+        DeclareCommandsPacket tree = treeOf(new TestPlayer("Admin", "home.use", "home.clear"));
+        byte[] sent = NetworkBuffer.makeArray(DeclareCommandsPacket.SERIALIZER, tree);
+
+        NetworkBuffer received = NetworkBuffer.wrap(sent, 0, sent.length);
+        DeclareCommandsPacket read = DeclareCommandsPacket.SERIALIZER.read(received);
+
+        assertThat(received.readableBytes()).isZero();
+        assertThat(read.nodes()).hasSameSizeAs(tree.nodes());
+        assertThat(NetworkBuffer.makeArray(DeclareCommandsPacket.SERIALIZER, read)).isEqualTo(sent);
+    }
+
     // ---------------------------------------------------------------- the platform
 
     @Test
@@ -251,6 +277,12 @@ final class MinestomImperatTest {
     /** What Minestom sends to a player who joins. */
     private static DeclareCommandsPacket treeOf(Player player) {
         return MinecraftServer.getCommandManager().createDeclareCommandsPacket(player);
+    }
+
+    /** What Minestom answers when the client asks for completions. */
+    private static List<String> suggest(CommandSender sender, String input) {
+        var suggestion = TabCompleteListener.getSuggestion(sender, input);
+        return suggestion == null ? List.of() : suggestion.getEntries().stream().map(SuggestionEntry::getEntry).toList();
     }
 
     private static String textOf(Component message) {
