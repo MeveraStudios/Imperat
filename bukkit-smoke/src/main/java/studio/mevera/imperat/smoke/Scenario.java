@@ -36,7 +36,8 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("mapped-argument", "smoke warp spawn", "warp spawn"),
             new Scenario("mapped-argument-unknown", "smoke warp nowhere", null),
             new Scenario("unknown-player", "smoke player NobodyIsOnline", null),
-            new Scenario("permission-granted", "smoke secret", "secret")
+            new Scenario("permission-granted", "smoke secret", "secret"),
+            new Scenario("handler-returns-failed-future", "smoke future", "future failed: expected")
     );
 
     /** Lines that another command hands to {@link SmokeCommand}. */
