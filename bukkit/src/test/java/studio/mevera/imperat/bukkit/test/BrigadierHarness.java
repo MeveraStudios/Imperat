@@ -101,6 +101,12 @@ final class BrigadierHarness {
         return null;
     }
 
+    /** The names of the nodes that may follow a complete {@code line}, which players see as usage hints. */
+    List<String> hintsAfter(PlayerMock player, String line) {
+        var nodes = dispatcher.parse(line, player).getContext().getLastChild().getNodes();
+        return nodes.get(nodes.size() - 1).getNode().getChildren().stream().map(CommandNode::getName).toList();
+    }
+
     List<String> suggest(PlayerMock player, String line) {
         return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).join()
                        .getList().stream().map(suggestion -> suggestion.getText()).toList();
