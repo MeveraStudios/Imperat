@@ -138,9 +138,9 @@ public abstract class SimpleArgumentType<S extends CommandSource, T> extends Arg
         return false;
     }
 
-    /** A type of one token gets the text unchanged; any other splits it like a typed line. */
+    /** A type of one token gets the text without the spaces around it; any other splits it like a typed line. */
     @Override
     public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
-        return numberOfParameters == 1 ? List.of(value) : super.tokenizeValue(argument, value);
+        return numberOfParameters == 1 ? List.of(withoutSpaceAround(value)) : super.tokenizeValue(argument, value);
     }
 }

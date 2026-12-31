@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree.walk;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
@@ -22,21 +23,29 @@ import studio.mevera.imperat.exception.CommandException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
 
 /**
  * The counterpart of {@link TreeParser} for input whose values carry the name of their argument
  * ({@link NamedArgumentInput}). It walks the same tree and returns the same kind of match, so everything
  * after the match (permissions, validators, defaults, processors, execution) is shared with typed input.
  *
- * <p>A pathway matches only if it takes every supplied value; that is how the supplied names select an
- * overload. Among several matches the scoring and the failure rules of {@link TreeParser} decide.</p>
+ * <p>The names alone tell which pathways fit: those that take every supplied value. Only then are values
+ * parsed, because parsing can have effects of its own (a {@code CompletableFuture} starts its work and
+ * reports its error, a custom type may query a database). The pathway that scores best goes first, and
+ * another one is tried only if a value was refused, so each value is parsed once per argument at most.
+ * Scoring and the choice of the error to report are those of {@link TreeParser}.</p>
  *
  * @since 4.5.0
  */
+@ApiStatus.Internal
 public final class NamedTreeParser<S extends CommandSource> {
 
     private final Node<S> root;
@@ -49,183 +58,245 @@ public final class NamedTreeParser<S extends CommandSource> {
 
     public @NotNull CommandTreeMatch<S> execute(@NotNull ExecutionContext<S> context, @NotNull NamedArgumentInput input)
             throws CommandException {
-        Walk walk = new Walk(context, input);
-        walk.visit(root, null, 0);
+        Walk walk = new Walk(input);
+        walk.visit(root, 0);
 
-        if (walk.candidates.isEmpty()) {
-            if (walk.failure != null) {
-                throw walk.failure.error();
+        ValueReader reader = new ValueReader(context, input);
+        walk.fits.sort(Comparator.<Fit<S>>comparingInt(fit -> bestPossibleScore(fit, input)).reversed());
+        Candidate<S> best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (Fit<S> fit : walk.fits) {
+            if (best != null && bestScore >= bestPossibleScore(fit, input)) {
+                break; // Neither this one nor those after it can win, so their values stay unparsed.
             }
-            // Without a pathway this is an invalid syntax; the furthest nodes lead to the closest usage.
-            return new CommandTreeMatch<>(walk.furthest, root.getMainArgument().asCommand(), null);
+            Candidate<S> candidate = reader.read(fit);
+            if (candidate != null && (best == null || score(candidate, input) > bestScore)) {
+                best = candidate;
+                bestScore = score(candidate, input);
+            }
         }
 
-        Candidate<S> best = Collections.max(walk.candidates, Comparator.comparingInt(
-                candidate -> WalkScoring.scoreCandidate(candidate, input.size())));
-        return new CommandTreeMatch<>(
-                best.chain(), best.trailingFlagResults(), best.command(), best.pathway(), best.consumedIndex());
+        if (best != null) {
+            return new CommandTreeMatch<>(
+                    best.chain(), best.trailingFlagResults(), best.command(), best.pathway(), best.consumedIndex());
+        }
+        if (reader.failure != null) {
+            throw reader.failure.error();
+        }
+        // Without a pathway this is an invalid syntax; the furthest nodes lead to the closest usage.
+        List<ParsedNode<S>> furthest = walk.furthest.stream().map(node -> ParsedNode.of(node, Map.of())).toList();
+        return new CommandTreeMatch<>(furthest, root.getMainArgument().asCommand(), null);
     }
 
-    /** One traversal: the nodes from the root to the current one, and what was found on the way. */
+    private int score(Candidate<S> candidate, NamedArgumentInput input) {
+        return WalkScoring.scoreCandidate(candidate, input.size());
+    }
+
+    /** The score of the pathway if none of its values is refused. */
+    private int bestPossibleScore(Fit<S> fit, NamedArgumentInput input) {
+        return score(candidate(fit, input, argument -> ParseResult.ofNamed(argument, "", null, null)), input);
+    }
+
+    /** The candidate that {@code fit} becomes, or {@code null} if {@code values} has no result for one of its arguments. */
+    private @Nullable Candidate<S> candidate(
+            Fit<S> fit,
+            NamedArgumentInput input,
+            Function<Argument<S>, @Nullable ParseResult<S>> values
+    ) {
+        Iterator<String> literals = input.path().iterator();
+        List<ParsedNode<S>> chain = new ArrayList<>();
+        for (int i = 0; i < fit.nodes().size(); i++) {
+            Node<S> node = fit.nodes().get(i);
+            Argument<S> main = node.getMainArgument();
+            Map<String, ParseResult<S>> results = new LinkedHashMap<>();
+            if (main.isCommand() && !node.isRoot()) {
+                results.put(main.getName(), ParseResult.ofNamed(main, literals.next(), main.asCommand(), null));
+            }
+            for (Argument<S> argument : fit.arguments().get(i)) {
+                ParseResult<S> result = values.apply(argument);
+                if (result == null) {
+                    return null;
+                }
+                // Results are keyed by name, but a literal and an argument of the same name must both stay.
+                String name = argument.getName();
+                results.put(results.containsKey(name) ? name + "#" + results.size() : name, result);
+            }
+            chain.add(ParsedNode.of(node, results));
+        }
+
+        Node<S> last = fit.nodes().get(fit.nodes().size() - 1);
+        return new Candidate<>(
+                chain,
+                Collections.emptyMap(),
+                input.size() - 1,
+                lineParser.executionCommandForPathway(fit.pathway(), fit.terminal()),
+                fit.pathway(),
+                last.isRoot() || !last.getTerminalPathways().isEmpty()
+        );
+    }
+
+    /**
+     * A pathway that takes every supplied value, before any of them is parsed.
+     *
+     * @param nodes     the way to the pathway, from the root
+     * @param arguments what each of the nodes binds: first its main argument, unless that is a command
+     * @param order     the position among all fits of the tree, as registered
+     */
+    private record Fit<S extends CommandSource>(
+            List<Node<S>> nodes,
+            List<List<Argument<S>>> arguments,
+            Command<S> terminal,
+            CommandPathway<S> pathway,
+            int order
+    ) {
+
+    }
+
+    /** One traversal by name: the nodes from the root to the current one, and the pathways that fit. */
     private final class Walk {
 
-        private final ExecutionContext<S> context;
         private final NamedArgumentInput input;
-        private final List<ParsedNode<S>> chain = new ArrayList<>();
-        private final List<Candidate<S>> candidates = new ArrayList<>();
-        private List<ParsedNode<S>> furthest = List.of();
-        private TreeParser.@Nullable Failed failure;
+        private final List<Node<S>> nodes = new ArrayList<>();
+        private final List<Fit<S>> fits = new ArrayList<>();
+        private List<Node<S>> furthest = List.of();
 
-        Walk(ExecutionContext<S> context, NamedArgumentInput input) {
-            this.context = context;
+        Walk(NamedArgumentInput input) {
             this.input = input;
         }
 
-        void visit(Node<S> node, @Nullable ParseResult<S> main, int literalsMatched) {
-            Map<String, ParseResult<S>> results = new LinkedHashMap<>();
-            if (main != null) {
-                put(results, main);
-            }
-            chain.add(ParsedNode.of(node, results));
-            if (chain.size() > furthest.size()) {
-                furthest = List.copyOf(chain);
+        void visit(Node<S> node, int literalsMatched) {
+            nodes.add(node);
+            if (nodes.size() > furthest.size()) {
+                furthest = List.copyOf(nodes);
             }
 
-            if (literalsMatched == input.path().size()) {
+            boolean pathEnds = literalsMatched == input.path().size();
+            if (pathEnds) {
                 for (CommandPathway<S> pathway : lineParser.candidatePathwaysForNode(node)) {
-                    offer(node, pathway);
+                    addIfItFits(pathway);
                 }
             }
-            int index = 0;
             for (Node<S> child : node.getChildren()) {
-                enter(child, literalsMatched, index++);
+                Argument<S> main = child.getMainArgument();
+                if (!main.isCommand()) {
+                    if (input.value(main.getName()) != null) {
+                        visit(child, literalsMatched);
+                    }
+                } else if (!pathEnds && main.asCommand().hasName(input.path().get(literalsMatched))) {
+                    visit(child, literalsMatched + 1);
+                }
             }
-            chain.remove(chain.size() - 1);
+            nodes.remove(nodes.size() - 1);
         }
 
-        private void enter(Node<S> node, int literalsMatched, int siblingIndex) {
-            Argument<S> main = node.getMainArgument();
-            if (main.isCommand()) {
-                if (literalsMatched < input.path().size() && main.asCommand().hasName(input.path().get(literalsMatched))) {
-                    String literal = input.path().get(literalsMatched);
-                    visit(node, ParseResult.ofNamed(main, literal, main.asCommand(), null), literalsMatched + 1);
-                }
-                return;
-            }
-
-            String value = input.value(main.getName());
-            ParseResult<S> result = value == null ? null : parse(main, main.type(), value);
-            if (result == null) {
-                return;
-            }
-            if (result.getError() != null) {
-                var failed = new TreeParser.Failed(TreeParser.wrapAsCommandException(result.getError()),
-                        chain.size(), main.type().getPriority(), siblingIndex);
-                if (TreeParser.isBetterFailure(failed, failure)) {
-                    failure = failed;
-                }
-                return;
-            }
-            visit(node, result, literalsMatched);
-        }
-
-        /** Adds the pathway as a candidate if it takes every value the nodes above have not taken. */
-        private void offer(Node<S> node, CommandPathway<S> pathway) {
-            Map<String, String> left = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            left.putAll(input.values());
-            List<Map<String, ParseResult<S>>> results = new ArrayList<>();
+        private void addIfItFits(CommandPathway<S> pathway) {
+            Set<String> left = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            left.addAll(input.values().keySet());
+            List<List<Argument<S>>> taken = new ArrayList<>();
             Command<S> terminal = root.getMainArgument().asCommand();
-            for (ParsedNode<S> parsed : chain) {
-                Argument<S> main = parsed.getMainArgument();
+            for (Node<S> node : nodes) {
+                Argument<S> main = node.getMainArgument();
+                List<Argument<S>> takenHere = new ArrayList<>();
                 if (main.isCommand()) {
                     terminal = main.asCommand();
                 } else {
                     left.remove(main.getName());
+                    takenHere.add(main);
                 }
-                results.add(new LinkedHashMap<>(parsed.getParseResults()));
+                taken.add(takenHere);
             }
 
-            if (!bind(pathway.getTailOptionalArguments(), pathway, left, results.get(results.size() - 1))
-                        || !bindInherited(terminal, left, results)
-                        || !left.isEmpty()) {
-                return;
+            take(pathway.getTailOptionalArguments(), pathway, left, taken.get(taken.size() - 1));
+            takeInherited(terminal, left, taken);
+            if (left.isEmpty()) {
+                fits.add(new Fit<>(List.copyOf(nodes), taken, terminal, pathway, fits.size()));
             }
-
-            List<ParsedNode<S>> parsedNodes = new ArrayList<>();
-            for (int i = 0; i < results.size(); i++) {
-                parsedNodes.add(ParsedNode.of(chain.get(i).getDelegate(), results.get(i)));
-            }
-            candidates.add(new Candidate<>(
-                    parsedNodes,
-                    Collections.emptyMap(),
-                    input.size() - 1,
-                    lineParser.executionCommandForPathway(pathway, terminal),
-                    pathway,
-                    node.isRoot() || !node.getTerminalPathways().isEmpty()
-            ));
         }
 
         /**
-         * Binds what is left to the arguments of the commands above {@code terminal}. A subcommand need not be
+         * Gives what is left to the arguments of the commands above {@code terminal}. A subcommand need not be
          * attached to them, so they are not always on the way to it, but its handler can still ask for them.
          */
-        private boolean bindInherited(Command<S> terminal, Map<String, String> left, List<Map<String, ParseResult<S>>> results) {
-            for (int i = chain.size() - 1; i >= 0; i--) {
-                Argument<S> main = chain.get(i).getMainArgument();
+        private void takeInherited(Command<S> terminal, Set<String> left, List<List<Argument<S>>> taken) {
+            for (int i = nodes.size() - 1; i >= 0; i--) {
+                Argument<S> main = nodes.get(i).getMainArgument();
                 if (!main.isCommand() || main.asCommand() == terminal) {
                     continue;
                 }
                 for (CommandPathway<S> pathway : main.asCommand().getDedicatedPathways()) {
-                    if (!bind(pathway.getArguments(), pathway, left, results.get(i))) {
-                        return false;
-                    }
+                    take(pathway.getArguments(), pathway, left, taken.get(i));
                 }
             }
-            return true;
         }
 
-        /** @return {@code false} if a value cannot belong to the argument of its name, so the pathway does not match */
-        private boolean bind(
-                List<Argument<S>> arguments,
-                CommandPathway<S> pathway,
-                Map<String, String> left,
-                Map<String, ParseResult<S>> results
-        ) {
+        /** Moves the names of the arguments and of the flags of the pathway from {@code left} to {@code taken}. */
+        private void take(List<Argument<S>> arguments, CommandPathway<S> pathway, Set<String> left, List<Argument<S>> taken) {
             for (Argument<S> argument : arguments) {
-                String value = argument.isCommand() ? null : left.remove(argument.getName());
-                if (value == null) {
-                    continue;
+                if (!argument.isCommand() && left.remove(argument.getName())) {
+                    taken.add(argument);
                 }
-                ParseResult<S> result = parse(argument, argument.type(), value);
-                if (result == null) {
-                    return false;
-                }
-                put(results, result);
             }
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
-                String value = left.remove(flag.getName());
-                if (value == null || flag.isSwitch() && !Boolean.parseBoolean(value)) {
-                    continue; // A switch set to false is a switch left out.
+                boolean switchedOff = flag.isSwitch() && !Boolean.parseBoolean(input.value(flag.getName()));
+                if (left.remove(flag.getName()) && !switchedOff) { // A switch set to false is a switch left out.
+                    taken.add(flag);
                 }
-                ParseResult<S> result = flag.isSwitch()
-                                                ? ParseResult.ofNamed(flag, value, true, null)
-                                                : parse(flag, flag.flagData().inputType(), value);
-                if (result == null) {
-                    return false;
-                }
-                put(results, result);
             }
-            return true;
+        }
+    }
+
+    /** Parses the values of the pathways that fit, and keeps the results for pathways that share an argument. */
+    private final class ValueReader {
+
+        private final ExecutionContext<S> context;
+        private final NamedArgumentInput input;
+        private final Map<Argument<S>, ParseResult<S>> results = new IdentityHashMap<>();
+        private TreeParser.@Nullable Failed failure;
+
+        ValueReader(ExecutionContext<S> context, NamedArgumentInput input) {
+            this.context = context;
+            this.input = input;
         }
 
-        /** Results are keyed by name, but a literal and an argument of the same name must both stay. */
-        private void put(Map<String, ParseResult<S>> results, ParseResult<S> result) {
-            String name = result.getArgument().getName();
-            results.put(results.containsKey(name) ? name + "#" + results.size() : name, result);
+        /** @return the parsed pathway, or {@code null} if one of the values cannot belong to it */
+        @Nullable Candidate<S> read(Fit<S> fit) {
+            // The main arguments decide whether this pathway is reached at all, so they come before any other value.
+            for (int depth = 0; depth < fit.nodes().size(); depth++) {
+                Argument<S> main = fit.nodes().get(depth).getMainArgument();
+                if (main.isCommand()) {
+                    continue;
+                }
+                ParseResult<S> result = result(main);
+                if (result == null) {
+                    return null;
+                }
+                if (result.getError() != null) {
+                    var failed = new TreeParser.Failed(TreeParser.wrapAsCommandException(result.getError()),
+                            depth, main.type().getPriority(), fit.order());
+                    if (TreeParser.isBetterFailure(failed, failure)) {
+                        failure = failed;
+                    }
+                    return null;
+                }
+            }
+            return candidate(fit, input, this::result);
+        }
+
+        private @Nullable ParseResult<S> result(Argument<S> argument) {
+            if (!results.containsKey(argument)) {
+                results.put(argument, parse(argument));
+            }
+            return results.get(argument);
         }
 
         /** @return the parsed value or its error, or {@code null} if the text has too few or too many tokens for the type */
-        private @Nullable ParseResult<S> parse(Argument<S> argument, ArgumentType<S, ?> type, String value) {
+        private @Nullable ParseResult<S> parse(Argument<S> argument) {
+            if (argument.isFlag() && argument.asFlagParameter().isSwitch()) {
+                return ParseResult.ofNamed(argument, "-" + argument.getName(), true, null);
+            }
+
+            ArgumentType<S, ?> type = argument.isFlag() ? argument.asFlagParameter().flagData().inputType() : argument.type();
+            String value = input.value(argument.getName());
             boolean greedy = argument.isGreedy() || type.isGreedy(argument);
             int tokenCount = type.getNumberOfParametersToConsume(argument);
             List<String> tokens = greedy ? greedyTokens(argument, type, value) : type.tokenizeValue(argument, value);
@@ -234,27 +305,28 @@ public final class NamedTreeParser<S extends CommandSource> {
             }
 
             Cursor<S> cursor = Cursor.of(context, tokens);
-            try {
-                Object parsed = type.parse(context, argument, cursor);
-                if (greedy || !cursor.hasNext()) {
-                    return ParseResult.ofNamed(argument, value, parsed, null);
-                }
-            } catch (Throwable error) {
-                if (tokenCount != 1 || tokens.size() == 1) {
-                    return ParseResult.ofNamed(argument, value, null, error);
-                }
+            ParseResult<S> result = parse(argument, type, cursor, greedy);
+            if (isAccepted(result) || greedy || tokenCount != 1 || tokens.size() == 1 || cursor.position() > 1) {
+                return result;
             }
-            if (tokenCount != 1 || tokens.size() == 1) {
-                return null;
-            }
+            // The type read one token at most, so the whole text may be that token, such as the String of an
+            // Either<Integer, String>. If it is not, the reason is the one a typed line would give.
+            ParseResult<S> whole = parse(argument, type, Cursor.single(context, value), false);
+            return isAccepted(whole) ? whole : result;
+        }
 
-            // The type wanted a single token, such as the String of an Either<Integer, String>: the value is that token.
-            cursor = Cursor.single(context, value);
+        private boolean isAccepted(@Nullable ParseResult<S> result) {
+            return result != null && result.getError() == null;
+        }
+
+        /** @return the parsed value or its error, or {@code null} if the type leaves tokens behind */
+        private @Nullable ParseResult<S> parse(Argument<S> argument, ArgumentType<S, ?> type, Cursor<S> cursor, boolean greedy) {
+            String text = cursor.slice(0, cursor.size());
             try {
                 Object parsed = type.parse(context, argument, cursor);
-                return cursor.hasNext() ? null : ParseResult.ofNamed(argument, value, parsed, null);
+                return greedy || !cursor.hasNext() ? ParseResult.ofNamed(argument, text, parsed, null) : null;
             } catch (Throwable error) {
-                return ParseResult.ofNamed(argument, value, null, error);
+                return ParseResult.ofNamed(argument, text, null, error);
             }
         }
 

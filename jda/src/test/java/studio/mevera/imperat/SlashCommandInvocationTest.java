@@ -21,17 +21,21 @@ import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.events.types.CommandPostProcessEvent;
 import studio.mevera.imperat.events.types.CommandPreProcessEvent;
+import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.InvalidSyntaxException;
 import studio.mevera.imperat.exception.PermissionDeniedException;
 import studio.mevera.imperat.exception.ResponseException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
@@ -106,6 +110,56 @@ final class SlashCommandInvocationTest {
         tp.invoke("tp", Map.of("to", text("1 -2  3"), "world", text("the nether")));
 
         assertThat(calls).containsExactly("1/-2/3 in the nether");
+    }
+
+    @Test
+    void aTypeReadingTheTokensItselfReportsItsOwnErrors() {
+        var pay = new SlashInvoker(JdaImperat.builder(SlashInvoker.jda())
+                                           .argType(Money.class, new MoneyArgument())
+                                           .exceptionHandler(InvalidSyntaxException.class, (error, ctx) -> calls.add(
+                                                   "invalid " + error.getInvalidUsage()))
+                                           .exceptionHandler(CommandException.class, (error, ctx) -> calls.add(error.getMessage())))
+                          .register("money", new Wallet());
+
+        pay.invoke("money", Map.of("amount", text("5 usd")));
+        pay.invoke("money", Map.of("amount", text("5")));
+        pay.invoke("money", Map.of("amount", text("5 foo")));
+        pay.invoke("money", Map.of("amount", text("5 usd more")));
+
+        assertThat(calls).containsExactly("5 usd", "5 coins", "unknown unit 'foo'", "invalid /money 5 usd more");
+    }
+
+    @Test
+    void spacesAroundAValueDoNotBelongToATypeThatIsNoText() {
+        new SlashInvoker().register("mode", new Mode()).invoke("mode", Map.of("mode", text("SURVIVAL "), "note", text(" a ")));
+
+        assertThat(calls).containsExactly("SURVIVAL [ a ]");
+    }
+
+    // ---------------------------------------------------------------- parsing only once
+
+    @Test
+    void aFailingFutureReportsItsErrorOnce() {
+        var pay = new SlashInvoker(JdaImperat.builder(SlashInvoker.jda())
+                                           .argType(Account.class, new AccountArgument())
+                                           .exceptionHandler(CommandException.class, (error, ctx) -> calls.add(error.getMessage())))
+                          .register("pay", new Pay());
+
+        pay.invoke("pay", Map.of("a", text("1"), "b", text("2"), "from", text("bad")));
+        assertThat(calls).containsExactly("parse bad", "no such account", "pay 1 2 from null via null");
+        calls.clear();
+
+        pay.invoke("pay", Map.of("a", text("1"), "b", text("2"), "via", text("bad")));
+        assertThat(calls).containsExactly("parse bad", "no such account", "pay 1 2 from null via null");
+    }
+
+    // ---------------------------------------------------------------- flags
+
+    @Test
+    void theRawInputOfASwitchIsTheSwitch() {
+        new SlashInvoker().register("quiet", new Quiet()).invoke("quiet", Map.of("silent", bool(true), "reason", text("a b")));
+
+        assertThat(calls).containsExactly("-silent -silent", "a b");
     }
 
     // ---------------------------------------------------------------- subcommands
@@ -330,6 +384,108 @@ final class SlashCommandInvocationTest {
         @Execute
         public void teleport(JdaCommandSource source, @Named("to") Position to, @Named("world") String world) {
             calls.add(to.x() + "/" + to.y() + "/" + to.z() + " in " + world);
+        }
+    }
+
+    record Money(int amount, String unit) {
+
+    }
+
+    /** Reads a number, then a unit if there is one. */
+    static final class MoneyArgument extends ArgumentType<JdaCommandSource, Money> {
+
+        @Override
+        public Money parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull Cursor<JdaCommandSource> cursor
+        ) throws CommandException {
+            String amount = cursor.next();
+            if (!amount.matches("\\d+")) {
+                throw new CommandException("not a number: '" + amount + "'");
+            }
+            String unit = cursor.nextOrNull();
+            if (unit != null && !unit.equals("usd")) {
+                throw new CommandException("unknown unit '" + unit + "'");
+            }
+            return new Money(Integer.parseInt(amount), unit == null ? "coins" : unit);
+        }
+    }
+
+    @RootCommand("money")
+    public final class Wallet {
+
+        @Execute
+        public void add(JdaCommandSource source, @Named("amount") Money amount) {
+            calls.add(amount.amount() + " " + amount.unit());
+        }
+    }
+
+    enum GameMode {
+        SURVIVAL, CREATIVE
+    }
+
+    @RootCommand("mode")
+    public final class Mode {
+
+        @Execute
+        public void mode(JdaCommandSource source, @Named("mode") GameMode mode, @Named("note") String note) {
+            calls.add(mode + " [" + note + "]");
+        }
+    }
+
+    record Account(String owner) {
+
+    }
+
+    final class AccountArgument extends SimpleArgumentType<JdaCommandSource, Account> {
+
+        @Override
+        public Account parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull String input
+        ) throws CommandException {
+            calls.add("parse " + input);
+            if (input.equals("bad")) {
+                throw new CommandException("no such account");
+            }
+            return new Account(input);
+        }
+    }
+
+    @RootCommand("pay")
+    public final class Pay {
+
+        @Execute
+        public void pay(
+                JdaCommandSource source,
+                @Named("a") String a,
+                @Named("b") String b,
+                @Named("from") @Optional CompletableFuture<Account> from,
+                @Flag("via") CompletableFuture<Account> via
+        ) {
+            calls.add("pay " + a + " " + b + " from " + accountOf(from) + " via " + accountOf(via));
+        }
+
+        private Account accountOf(CompletableFuture<Account> future) {
+            return future == null ? null : future.handle((account, error) -> account).join();
+        }
+    }
+
+    @RootCommand("quiet")
+    public final class Quiet {
+
+        @Execute
+        public void quiet(
+                JdaCommandSource source,
+                ExecutionContext<JdaCommandSource> context,
+                @Switch("silent") boolean silent,
+                @Flag("reason") String reason
+        ) {
+            var flag = context.getFlag("silent").orElseThrow();
+            calls.add(flag.getFlagRawInput() + " " + flag.getArgumentRawInput());
+            calls.add(context.getFlag("reason").orElseThrow().getArgumentRawInput());
         }
     }
 

@@ -21,13 +21,16 @@ import studio.mevera.imperat.annotations.types.Values;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.ArgumentBuilder;
 import studio.mevera.imperat.command.arguments.Either;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.ExecutionResult;
 import studio.mevera.imperat.context.NamedArgumentInput;
+import studio.mevera.imperat.context.ParsedArgument;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.exception.InvalidSyntaxException;
 import studio.mevera.imperat.exception.PermissionDeniedException;
@@ -48,6 +51,7 @@ import java.util.concurrent.CompletableFuture;
 class NamedArgumentInputTest {
 
     private final List<Object> received = new ArrayList<>();
+    private final List<String> parsed = new ArrayList<>();
     private String denied = "";
 
     private final TestImperat imperat = TestImperatConfig.builder()
@@ -55,6 +59,9 @@ class NamedArgumentInputTest {
                                                 .argType(TriCoord.class, new TriCoordArgumentType())
                                                 .argType(Color.class, new ColorArgument())
                                                 .argType(Words.class, new WordsArgument())
+                                                .argType(Money.class, new MoneyArgument())
+                                                .argType(Tip.class, new TipArgument())
+                                                .argType(Tracked.class, new TrackedArgument())
                                                 .build();
 
     // ---------------------------------------------------------------- how each kind of type reads its value
@@ -90,6 +97,60 @@ class NamedArgumentInputTest {
         run("custom", Map.of("words", "a \"b c\" d", "color", "dark red"));
 
         assertThat(received).containsExactly(new Words(List.of("a", "b c", "d")), new Color("dark red"));
+    }
+
+    @Test
+    void aTypeReadingSeveralTokensFailsLikeInATypedLine() {
+        imperat.registerCommand(new Payments());
+
+        for (String amount : List.of("5 foo", "5 usd more", "x usd", "x")) {
+            assertSameError("add", "amount", amount);
+            assertSameError("tip", "amount", amount);
+        }
+        assertThat(execute("add", Map.of("amount", "5 foo")).getError()).hasMessage("unknown unit foo");
+        assertThat(execute("add", Map.of("amount", "5 usd more")).getError()).isInstanceOf(InvalidSyntaxException.class);
+        assertThat(received).isEmpty();
+
+        run("add", Map.of("amount", "5 usd"));
+        run("add", Map.of("amount", " 5 "));
+        run("tip", Map.of("amount", "5 usd"));
+        run("fee", Map.of("amount", "5 usd"));
+        run("fee", Map.of("amount", "a lot"));
+
+        assertThat(received).containsExactly(new Money(5, "usd"), new Money(5, "coins"), new Tip(5), new Money(5, "usd"), "a lot");
+    }
+
+    @Test
+    void aTypeOfOneTokenFailsLikeInATypedLine() {
+        imperat.registerCommand(new Paint());
+
+        assertSameError("paint", "color", "blue");
+        assertSameError("paint", "color", "light blue");
+        run("paint", Map.of("color", "dark red"));
+
+        assertThat(received).containsExactly(new Color("dark red"));
+    }
+
+    private void assertSameError(String command, String argument, String value) {
+        var typed = imperat.execute(source(), command + " " + value).getError();
+        var named = execute(command, Map.of(argument, value)).getError();
+
+        assertThat(typed).as("typed %s", value).isNotNull();
+        assertThat(named).as("named %s", value).isExactlyInstanceOf(typed.getClass()).hasMessage(typed.getMessage());
+    }
+
+    @Test
+    void spacesAroundAValueOnlyBelongToText() {
+        imperat.registerCommand(new Moods());
+        imperat.registerCommand(new Initials());
+
+        run("level", Map.of("level", " 7 "));
+        run("nick", Map.of("name", " a "));
+        run("later", Map.of("level", "8 "));
+        run("initial", Map.of("letter", "x "));
+        run("initial", Map.of("letter", " "));
+
+        assertThat(received).containsExactly(7, " a ", 8, 'x', ' ');
     }
 
     @Test
@@ -163,6 +224,94 @@ class NamedArgumentInputTest {
 
         assertThat(execute("flags", Map.of("at", "a b c")).getError()).hasMessage("Coordinates must be numbers: 'a b c'");
         assertThat(execute("flags", Map.of("at", "1 2")).getError()).isInstanceOf(InvalidSyntaxException.class);
+    }
+
+    @Test
+    void theRawInputIsTheTextThatWasRead() {
+        imperat.registerCommand(new RawInputs());
+
+        var result = execute("raw", Map.of("to", "1  2 3", "text", " a  b", "level", " 4", "silent", "true", "reason", "x  y"));
+        assertThat(result.getError()).isNull();
+
+        var context = result.getExecutionContext();
+        assertThat(context.getParsedArguments()).extracting(ParsedArgument::getArgumentRawInput).containsExactly("1 2 3", " a  b", "4");
+        assertThat(context.getFlag("silent")).hasValueSatisfying(flag -> {
+            assertThat(flag.getFlagRawInput()).isEqualTo("-silent");
+            assertThat(flag.getArgumentRawInput()).isEqualTo("-silent");
+        });
+        assertThat(context.getFlag("reason")).hasValueSatisfying(flag -> assertThat(flag.getArgumentRawInput()).isEqualTo("x  y"));
+    }
+
+    // ---------------------------------------------------------------- parsing only what is needed
+
+    @Test
+    void aValueIsParsedOnceHoweverFarItsPathwayGoes() {
+        imperat.registerCommand(new Trail());
+
+        run("trail", Map.of("a", "1", "b", "2", "c", "3", "seen", "x", "with", "y"));
+        run("trail", List.of("list"), Map.of("owner", "z", "page", "2"));
+
+        assertThat(parsed).containsExactly("x", "y", "z");
+        assertThat(received).containsExactly("1 2 3 x y", "z page 2");
+    }
+
+    @Test
+    void aFailedValueIsParsedOnceToo() {
+        imperat.registerCommand(new Trail());
+
+        assertThat(execute("trail", Map.of("a", "1", "b", "2", "c", "3", "seen", "bad")).getError()).hasMessage("rejected bad");
+        assertThat(execute("trail", Map.of("a", "1", "b", "2", "c", "3", "with", "bad")).getError()).hasMessage("rejected bad");
+        assertThat(execute("trail", List.of("list"), Map.of("owner", "bad", "page", "2")).getError()).hasMessage("rejected bad");
+
+        assertThat(parsed).containsExactly("bad", "bad", "bad");
+        assertThat(received).isEmpty();
+    }
+
+    @Test
+    void onlyThePathwayThatRunsParsesAValueOthersCouldTakeToo() {
+        imperat.registerSimpleCommand(
+                Command.create(imperat, "shared")
+                        .pathway(shared("number", Argument.requiredInt("a"), Argument.optional("seen", new TrackedArgument())))
+                        .pathway(shared("noted", Argument.requiredInt("a"), Argument.optionalText("note"),
+                                Argument.optional("seen", new TrackedArgument())))
+                        .pathway(shared("text", Argument.requiredText("a"), Argument.optional("seen", new TrackedArgument())))
+                        .build());
+
+        run("shared", Map.of("a", "1", "seen", "x"));
+        run("shared", Map.of("a", "1", "seen", "y", "note", "n"));
+        run("shared", Map.of("a", "one", "seen", "z"));
+
+        assertThat(received).containsExactly("number", "noted", "text");
+        assertThat(parsed).containsExactly("x", "y", "z");
+    }
+
+    @Test
+    void aValueOnePathwayRefusesIsOfferedToTheNext() {
+        imperat.registerSimpleCommand(
+                Command.create(imperat, "next")
+                        .pathway(shared("numbers", Argument.requiredInt("a"), Argument.optionalInt("b")))
+                        .pathway(shared("texts", Argument.requiredText("a"), Argument.optionalText("b")))
+                        .build());
+
+        run("next", Map.of("a", "1", "b", "2"));
+        run("next", Map.of("a", "1", "b", "two"));
+        run("next", Map.of("a", "one", "b", "2"));
+
+        assertThat(received).containsExactly("numbers", "texts", "texts");
+    }
+
+    @Test
+    void namesThatDoNotFitAreNotParsedAtAll() {
+        imperat.registerCommand(new Trail());
+
+        assertThat(execute("trail", Map.of("a", "1", "seen", "x", "page", "2")).getError()).isInstanceOf(InvalidSyntaxException.class);
+
+        assertThat(parsed).isEmpty();
+    }
+
+    @SafeVarargs
+    private CommandPathway.Builder<TestCommandSource> shared(String name, ArgumentBuilder<TestCommandSource, ?>... arguments) {
+        return CommandPathway.<TestCommandSource>builder().arguments(arguments).execute((source, ctx) -> received.add(name));
     }
 
     // ---------------------------------------------------------------- selecting a pathway
@@ -356,6 +505,72 @@ class NamedArgumentInputTest {
         }
     }
 
+    record Money(int amount, String unit) {
+
+    }
+
+    /** Reads a number, then a unit if there is one. */
+    static final class MoneyArgument extends ArgumentType<TestCommandSource, Money> {
+
+        @Override
+        public Money parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) throws CommandException {
+            int amount = amount(cursor.next());
+            if (!cursor.hasNext()) {
+                return new Money(amount, "coins");
+            }
+            String unit = cursor.next();
+            if (!unit.equals("usd")) {
+                throw new CommandException("unknown unit " + unit);
+            }
+            return new Money(amount, unit);
+        }
+    }
+
+    record Tip(int amount) {
+
+    }
+
+    /** Looks at the next token and only takes it if it is a unit, so what is left over belongs to nobody. */
+    static final class TipArgument extends ArgumentType<TestCommandSource, Tip> {
+
+        @Override
+        public Tip parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull Cursor<TestCommandSource> cursor) throws CommandException {
+            int amount = amount(cursor.next());
+            if ("usd".equals(cursor.peek())) {
+                cursor.next();
+            }
+            return new Tip(amount);
+        }
+    }
+
+    private static int amount(String text) throws CommandException {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            throw new CommandException("not a number " + text);
+        }
+    }
+
+    record Tracked(String text) {
+
+    }
+
+    /** Remembers every value it is asked to parse. */
+    final class TrackedArgument extends SimpleArgumentType<TestCommandSource, Tracked> {
+
+        @Override
+        public Tracked parse(@NotNull CommandContext<TestCommandSource> context, @NotNull Argument<TestCommandSource> argument,
+                @NotNull String input) throws CommandException {
+            parsed.add(input);
+            if (input.equals("bad")) {
+                throw new CommandException("rejected " + input);
+            }
+            return new Tracked(input);
+        }
+    }
+
     record Words(List<String> words) {
 
     }
@@ -415,6 +630,88 @@ class NamedArgumentInputTest {
         public void run(TestCommandSource source, @Named("words") Words words, @Named("color") Color color) {
             received.add(words);
             received.add(color);
+        }
+    }
+
+    public final class Payments {
+
+        @RootCommand("add")
+        public void add(TestCommandSource source, @Named("amount") Money amount) {
+            received.add(amount);
+        }
+
+        @RootCommand("tip")
+        public void tip(TestCommandSource source, @Named("amount") Tip amount) {
+            received.add(amount);
+        }
+
+        @RootCommand("fee")
+        public void fee(TestCommandSource source, @Named("amount") Either<Money, String> amount) {
+            received.add(amount.getPrimary().<Object>map(money -> money).orElseGet(() -> amount.getFallback().orElseThrow()));
+        }
+    }
+
+    @RootCommand("paint")
+    public final class Paint {
+
+        @Execute
+        public void run(TestCommandSource source, @Named("color") Color color) {
+            received.add(color);
+        }
+    }
+
+    public final class Initials {
+
+        @RootCommand("initial")
+        public void initial(TestCommandSource source, @Named("letter") char letter) {
+            received.add(letter);
+        }
+
+        @RootCommand("later")
+        public void later(TestCommandSource source, @Named("level") CompletableFuture<Integer> level) {
+            received.add(level.join());
+        }
+    }
+
+    @RootCommand("raw")
+    public final class RawInputs {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("to") TriCoord to,
+                @Named("text") String text,
+                @Named("level") int level,
+                @Switch("silent") boolean silent,
+                @Flag("reason") String reason
+        ) {
+            received.add(text);
+        }
+    }
+
+    @RootCommand("trail")
+    public final class Trail {
+
+        @Execute
+        public void run(
+                TestCommandSource source,
+                @Named("a") String a,
+                @Named("b") String b,
+                @Named("c") String c,
+                @Named("seen") @Optional Tracked seen,
+                @Flag("with") Tracked with
+        ) {
+            received.add(a + " " + b + " " + c + " " + seen.text() + " " + with.text());
+        }
+
+        @Execute
+        public void owner(TestCommandSource source, @Named("owner") Tracked owner) {
+            received.add(owner.text());
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @InheritedArg @Named("owner") Tracked owner, @Named("page") int page) {
+            received.add(owner.text() + " page " + page);
         }
     }
 

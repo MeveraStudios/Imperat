@@ -16,8 +16,9 @@ import java.util.TreeMap;
  * moves to another argument when an optional one is left out, and its text is never read as command syntax.
  *
  * <p>As a list it holds the same input the way it would be typed. That is what processors, events and
- * error messages see. A processor may still rewrite the list; the command then runs with the rewritten
- * line, like any typed command.</p>
+ * error messages see. {@link #getOriginalRaw()} joins those entries with spaces and without quotes, so the
+ * end of a value cannot be told from it; read the values from this input instead. A processor may still
+ * rewrite the list; the command then runs with the rewritten line, like any typed command.</p>
  *
  * @since 4.5.0
  */
