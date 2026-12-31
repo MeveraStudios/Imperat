@@ -339,7 +339,8 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     @Override
     public CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context) {
         FutureFailures.reportFromNowOn(context);
-        return effectiveCoordinator(imperat).coordinateAsync(context, this.execution);
+        AwaitedExecution<S> awaited = new AwaitedExecution<>(this.execution);
+        return effectiveCoordinator(imperat).coordinateAsync(context, awaited).thenCompose(ignored -> awaited.completion());
     }
 
     private CommandCoordinator<S> effectiveCoordinator(Imperat<S> imperat) {

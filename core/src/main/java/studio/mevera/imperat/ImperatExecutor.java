@@ -1,11 +1,13 @@
 package studio.mevera.imperat;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.processors.CommandPostProcessor;
 import studio.mevera.imperat.command.processors.impl.DefaultProcessors;
+import studio.mevera.imperat.command.returns.ResolverHandledFailure;
 import studio.mevera.imperat.command.tree.ParsedNode;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
@@ -87,12 +89,20 @@ final class ImperatExecutor<S extends CommandSource> {
         try {
             return ready.pathway()
                            .executeAsync(imperat, context.source(), ready.executionContext())
-                           .handle((ignored, error) -> error == null
-                                                               ? ExecutionResult.of(ready.executionContext(), context)
-                                                               : handlerFailed(unwrap(error), ready, context));
+                           .handle((ignored, error) -> resultOf(error, ready, context));
         } catch (Throwable ex) {
             return CompletableFuture.completedFuture(handlerFailed(ex, ready, context));
         }
+    }
+
+    private ExecutionResult<S> resultOf(@Nullable Throwable error, Ready<S> ready, CommandContext<S> context) {
+        if (error == null) {
+            return ExecutionResult.of(ready.executionContext(), context);
+        }
+        if (error instanceof ResolverHandledFailure) {
+            return ExecutionResult.failure(error.getCause(), context);
+        }
+        return handlerFailed(unwrap(error), ready, context);
     }
 
     /** The handler may have let a failure escape that the source has already been told about. */

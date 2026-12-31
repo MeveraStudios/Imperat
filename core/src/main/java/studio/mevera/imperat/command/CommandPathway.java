@@ -346,7 +346,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      * @param imperat the api
      * @param source  the command source/sender
      * @param context the context of the command
-     * @return a stage that completes when the actions have finished
+     * @return a stage that completes when the actions have finished, including a stage that they returned
      */
     CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context);
 

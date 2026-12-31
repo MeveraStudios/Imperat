@@ -15,10 +15,13 @@ import studio.mevera.imperat.command.Command
 import studio.mevera.imperat.command.CommandPathway
 import studio.mevera.imperat.command.CoroutineCommandCoordinator
 import studio.mevera.imperat.command.arguments.Argument
+import studio.mevera.imperat.command.launchToFuture
 import studio.mevera.imperat.context.CommandSource
 import studio.mevera.imperat.context.ExecutionContext
 import studio.mevera.imperat.context.internal.FutureFailures
 import studio.mevera.imperat.util.ImperatDebugger
+import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.CompletionStage
 import kotlin.coroutines.Continuation
 import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
@@ -243,12 +246,10 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             val paramMap = buildParamMap(args)
 
             if (isSuspend) {
-                val scope = coroutineScope
-                    ?: throw IllegalStateException("Suspend function found but no coroutine scope")
-                scope.launch {
+                requireScope().launch {
                     try {
                         val returned = kFunction.callSuspendBy(paramMap)
-                        handleReturnValue(context, returned)
+                        reportFailure(context, handleReturnValue(context, returned))
                     } catch (error: Throwable) {
                         // Letting a failure that the source knows about escape would print it, and
                         // cancel every later command of a scope without a supervisor.
@@ -259,21 +260,42 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
                 }
             } else {
                 val returned = kFunction.callBy(paramMap)
-                handleReturnValue(context, returned)
+                reportFailure(context, handleReturnValue(context, returned))
             }
         }
 
-        private fun handleReturnValue(context: ExecutionContext<S>, returned: Any?) {
+        override fun executeAsync(source: S, context: ExecutionContext<S>): CompletionStage<Void> {
+            val paramMap = buildParamMap(super.prepareArguments(context))
+            if (!isSuspend) {
+                return handleReturnValue(context, kFunction.callBy(paramMap))
+            }
+            return requireScope().launchToFuture {
+                val returned = try {
+                    kFunction.callSuspendBy(paramMap)
+                } catch (error: InvocationTargetException) {
+                    // Reflection wraps what is thrown before the handler suspends for the first time.
+                    throw error.targetException
+                }
+                handleReturnValue(context, returned)
+            }.thenCompose { it }
+        }
+
+        private fun requireScope(): CoroutineScope = coroutineScope
+            ?: throw IllegalStateException("Suspend function found but no coroutine scope")
+
+        /** Completes when a stage that the handler returned has. */
+        private fun handleReturnValue(context: ExecutionContext<S>, returned: Any?): CompletionStage<Void> {
             val method = methodElement
             if (method.returnType == Void.TYPE) {
-                return
+                return completionOf(null, false)
             }
             @Suppress("UNCHECKED_CAST")
             val returnResolver = context.imperatConfig()
                 .getReturnResolver<Any>(method)
-                ?: return
+                ?: return completionOf(returned, false)
 
             returnResolver.handle(context, method, returned)
+            return completionOf(returned, true)
         }
 
         private fun buildParamMap(args: Array<Any?>): Map<KParameter, Any?> {
