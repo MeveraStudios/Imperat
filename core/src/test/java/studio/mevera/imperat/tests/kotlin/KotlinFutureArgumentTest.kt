@@ -116,13 +116,17 @@ class KotlinFutureArgumentTest {
         assertThat(scope.coroutineContext[Job]!!.isActive).isTrue()
     }
 
-    @Test
-    fun `another error of a suspending handler still reaches the scope`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["fail", "failLater"])
+    fun `another error of a suspending handler still reaches the scope`(subCommand: String) {
         imperat.registerCommand(KotlinFutureCommand())
 
-        run("kfuture fail 5")
+        run("kfuture $subCommand 5")
 
-        assertThat(uncaught).singleElement().satisfies({ assertThat(it).rootCause().hasMessage("bug in the handler") })
+        // Reflection wraps what is thrown before the handler suspends for the first time, and only that.
+        val thrown = uncaught.map { error -> generateSequence(error) { it.cause }.last() }
+        assertThat(thrown).singleElement().isInstanceOf(IllegalStateException::class.java)
+            .extracting { it.message }.isEqualTo("bug in the handler")
     }
 
     @Test

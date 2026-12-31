@@ -1,6 +1,7 @@
 package studio.mevera.imperat.tests.commands
 
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.yield
 import studio.mevera.imperat.annotations.types.Named
 import studio.mevera.imperat.annotations.types.RootCommand
 import studio.mevera.imperat.annotations.types.SubCommand
@@ -40,7 +41,12 @@ class KotlinFutureCommand {
 
     @SubCommand("fail")
     suspend fun fail(src: TestCommandSource, @Named("number") number: CompletableFuture<Int>) {
-        number.await()
+        throw IllegalStateException("bug in the handler")
+    }
+
+    @SubCommand("failLater")
+    suspend fun failLater(src: TestCommandSource, @Named("number") number: CompletableFuture<Int>) {
+        yield()
         throw IllegalStateException("bug in the handler")
     }
 }
