@@ -37,6 +37,14 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("permission-granted", "smoke secret", "secret")
     );
 
+    /** Lines that another command hands to {@link SmokeCommand}. */
+    static final List<Scenario> EXECUTE_RUN = List.of(
+            new Scenario("execute-run", "execute run smoke ping", "ping"),
+            new Scenario("execute-run-namespaced-alias", "execute run imperatsmoke:smk ping", "ping"),
+            new Scenario("execute-run-flag-value", "execute run smoke give -amount 5 apple bob",
+                    "give item=apple receiver=bob amount=5 silent=false")
+    );
+
     /** For {@link ToggleCommand}. */
     static final List<Scenario> TOGGLE = List.of(
             new Scenario("argument-named-switch", "smoketoggle lamp", "toggle switch=lamp delay=null silent=false"),
