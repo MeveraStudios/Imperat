@@ -166,6 +166,39 @@ class BukkitBrigadierTreeCopiesTest {
         }
     }
 
+    /** Legacy Paper runs with Brigadier versions that sort nodes by name, so there {@code <flag>} is copied before {@code <switch>}. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("commandsWithFlags")
+    void clientOfLegacyPaperExpectsEveryWordInAnyOrderOfNodes(
+            String name,
+            Object command,
+            List<String> flags,
+            List<String> arguments
+    ) {
+        imperat.registerCommand(command);
+        List<String> lines = acceptedLines(name, flags, arguments);
+
+        try (var paper = new LegacyPaperServer(MockBukkit.getMock())) {
+            var legacy = paper.imperat("Legacy");
+            legacy.config().registerArgType(QuadCoord.class, new QuadCoordArgumentType());
+            legacy.registerCommand(command);
+            paper.syncCommands();
+
+            for (boolean sortedByName : List.of(false, true)) {
+                var sent = new LegacyClient(paper.root(), player, sortedByName).root();
+                assertEquals(redirectsIn(paper.root(), true), redirectsIn(sent, true), "redirects, sorted: " + sortedByName);
+                var client = BrigadierHarness.of(sent);
+                for (String line : lines) {
+                    for (int end = line.indexOf(' '); end >= 0; end = line.indexOf(' ', end + 1)) {
+                        String start = line.substring(0, end + 1);
+                        assertTrue(client.expectsWordAtEnd(player, start), () -> "'" + start + "' of " + line + ", sorted: " + sortedByName);
+                    }
+                    assertTrue(client.accepts(player, line), () -> line + ", sorted: " + sortedByName);
+                }
+            }
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("commandsWithFlags")
     void convertedTreeSuggestsTheSame(String name, Object command, List<String> flags, List<String> arguments) {
@@ -229,6 +262,7 @@ class BukkitBrigadierTreeCopiesTest {
         var sent = PaperTreeModel.sentTo(player, tree, namespaced);
         requireLinkedRedirects(sent);
         // The packet and the player's copy look nodes up by equality, which does not include the redirect.
+        // This only covers our own types: whether the string types that Minecraft 26.4 sends instead are equal is not modelled.
         Map<CommandNode<PlayerMock>, CommandNode<PlayerMock>> known = new HashMap<>();
         forEachPath(sent, node -> {
             var equalNode = known.computeIfAbsent(node, first -> first);

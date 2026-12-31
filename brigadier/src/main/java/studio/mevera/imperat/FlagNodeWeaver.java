@@ -31,9 +31,13 @@ import java.util.Set;
  * nothing behind it, it would not ask the server for suggestions anymore.</p>
  *
  * <p>Servers copy the tree, once for every path to a node, and bind each redirect to the copy its target has at that
- * moment. The target therefore has to come directly before the redirecting node, below all of the same parents. Anything
+ * moment. The target is therefore added directly before the redirecting node, below all of the same parents. Anything
  * further up is missing from the copies, or an outdated copy without children: Minecraft 26.4 rejects such a command, or
  * whatever follows its {@code <flag_value>}.</p>
+ *
+ * <p>This relies on nodes that keep the order they are added in, as they do since Brigadier 1.0.18 (Minecraft 1.17).
+ * Older versions sort them by name, which puts {@code <flag>} before {@code <switch>}, and a server then drops the redirect
+ * from what it sends. A platform that runs with such a version has to send a tree without redirects.</p>
  */
 final class FlagNodeWeaver<BS> {
 
