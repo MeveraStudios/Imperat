@@ -6,9 +6,11 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.tree.LiteralCommandNode;
+import io.papermc.paper.command.brigadier.CommandRegistrationFlag;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
+import io.papermc.paper.plugin.configuration.PluginMeta;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
@@ -17,6 +19,7 @@ import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.FlagTokenArgumentType;
 import studio.mevera.imperat.PermissiveStringArgumentType;
+import studio.mevera.imperat.Version;
 import studio.mevera.imperat.backend.modern.argument.PaperNativeArgumentType;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -25,6 +28,7 @@ import studio.mevera.imperat.command.arguments.type.MappedArgument;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -140,13 +144,25 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
      * with Paper's {@link Commands} registrar (captured during the
      * {@code COMMANDS} lifecycle event). The plugin is passed along, because
      * the registrar only knows it by itself while it fires the event.
+     *
+     * <p>Up to 1.21.3 Paper makes every label a redirect to {@code plugin:command}. A server that does not
+     * send the labels with a namespace ({@code send-namespaced: false} in spigot.yml) replaces such a redirect
+     * by the children of its target without asking for their permissions. The flag gives every label the
+     * children themselves, which is what Paper does without it since 1.21.4.</p>
      */
+    @SuppressWarnings("deprecation")
     public void register(@NotNull Commands registrar, @NotNull Command<S> command) {
         LiteralCommandNode<CommandSourceStack> node = this.parseCommandIntoNode(command);
         command.getDescription();
         String description = command.getDescription().getValueOrElse("");
+        String shownDescription = description.isEmpty() ? null : description;
         List<String> aliases = new ArrayList<>(command.aliases());
-        registrar.register(bukkitImperat.getPlatform().getPluginMeta(), node, description.isEmpty() ? null : description, aliases);
+        PluginMeta plugin = bukkitImperat.getPlatform().getPluginMeta();
+        if (Version.isBelow(1, 21, 4)) {
+            registrar.registerWithFlags(plugin, node, shownDescription, aliases, Set.of(CommandRegistrationFlag.FLATTEN_ALIASES));
+        } else {
+            registrar.register(plugin, node, shownDescription, aliases);
+        }
     }
 
     /**
