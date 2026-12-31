@@ -6,6 +6,9 @@ import japicmp.cmp.JApiCmpArchive;
 import japicmp.cmp.JarArchiveComparator;
 import japicmp.cmp.JarArchiveComparatorOptions;
 import japicmp.filter.AnnotationBehaviorFilter;
+import japicmp.filter.AnnotationClassFilter;
+import japicmp.filter.AnnotationFieldFilter;
+import japicmp.filter.Filter;
 import japicmp.model.JApiClass;
 import me.champeau.gradle.japicmp.report.Severity;
 import me.champeau.gradle.japicmp.report.ViolationsGenerator;
@@ -59,6 +62,15 @@ class ApiBreakRuleTest {
     }
 
     @Test
+    void reportsNewAbstractMethodThatPluginsCannotImplement() throws IOException {
+        assertBreaks(
+                "public abstract class Api { }",
+                "public abstract class Api { abstract void run(); }",
+                "Class Api: INHERITED_ABSTRACT_METHOD_ADDED Api.run()"
+        );
+    }
+
+    @Test
     void allowsNewDefaultMethodsOverloadsAndTypes() throws IOException {
         assertBreaks(
                 "public interface Api { void run(); class Impl implements Api { public void run() {} } }",
@@ -83,9 +95,13 @@ class ApiBreakRuleTest {
     void allowsClassesToInheritImplementedMethods() throws IOException {
         assertBreaks(
                 "public class Api { public static class Task { } public static class Names { } public static abstract class Base { }"
+                        + " public static abstract class Turns { } public static abstract class Laps { } public static abstract class Sink { }"
                         + " public static class Impl implements Runnable { public void run() {} } public static class Loop { }"
                         + " public interface Looping extends Runnable { default void run() {} } }",
                 "public class Api { public static class Task extends Impl { } public static class Names extends java.util.ArrayList<String> { }"
+                        + " public static abstract class Turns implements Looping, Runnable { }"
+                        + " public static abstract class Laps implements Runnable, Looping { }"
+                        + " public static abstract class Sink implements java.util.function.Consumer<String> { public void accept(String name) {} }"
                         + " public static abstract class Base extends java.util.ArrayList<String> { }"
                         + " public static class Impl implements Runnable { public void run() {} } public static class Loop implements Looping, Runnable { }"
                         + " public interface Looping extends Runnable { default void run() {} } }"
@@ -155,6 +171,35 @@ class ApiBreakRuleTest {
     }
 
     @Test
+    void allowsRepeatingInheritedAbstractMethodOrNot() throws IOException {
+        String inherited = "public class Api { public static abstract class Task implements Runnable { } public interface Loop extends Runnable { } }";
+        String repeated = "public class Api { public static abstract class Task implements Runnable { public abstract void run(); }"
+                                  + " public interface Loop extends Runnable { void run(); } }";
+        assertBreaks(inherited, repeated);
+        assertBreaks(repeated, inherited);
+    }
+
+    @Test
+    void reportsAbstractMethodThatNarrowsInheritedOne() throws IOException {
+        assertBreaks(
+                "public class Api { interface Named { Object name(); } public static abstract class Base implements Named { } }",
+                "public class Api { interface Named { Object name(); } public static abstract class Base implements Named { public abstract String name(); } }",
+                "Class Api$Base: METHOD_RETURN_TYPE_CHANGED name() java.lang.Object -> java.lang.String"
+        );
+    }
+
+    @Test
+    void reportsAbstractMethodBehindBridge() throws IOException {
+        String types = "interface Named { Object name(); } interface Titled extends Named { String name(); }";
+        assertBreaks(
+                "public class Api { " + types + " public static abstract class Base { } public interface Sub { } }",
+                "public class Api { " + types + " public static abstract class Base implements Titled { } public interface Sub extends Titled { } }",
+                "Class Api$Base: INHERITED_ABSTRACT_METHOD_ADDED Api$Titled.name()",
+                "Class Api$Sub: INHERITED_ABSTRACT_METHOD_ADDED Api$Titled.name()"
+        );
+    }
+
+    @Test
     void ignoresInheritedInternalMethods() throws IOException {
         assertBreaks(
                 "public class Api { public interface Base { } public interface Sub extends Base { } }",
@@ -218,6 +263,75 @@ class ApiBreakRuleTest {
     }
 
     @Test
+    void allowsMovingMembersToInterface() throws IOException {
+        assertBreaks(
+                "public class Api { public interface Task { } public static class Impl implements Task { public static final int LIMIT = 1; public void run() {} } }",
+                "public class Api { public interface Task { int LIMIT = 1; default void run() {} } public static class Impl implements Task { } }"
+        );
+    }
+
+    @Test
+    void allowsMovingMembersToAndFromHiddenSuperclass() throws IOException {
+        String own = "import java.util.*; public class Api<E> { public List<E> all() throws java.io.IOException { return null; }"
+                             + " public void add(int... numbers) {} protected Set<String> names; }";
+        String inherited = "import java.util.*; public class Api<E> extends Base<E> { } class Base<T> { protected Set<String> names;"
+                                   + " public List<T> all() throws java.io.IOException { return null; } public void add(int... numbers) {} }";
+        assertBreaks(own, inherited);
+        assertBreaks(inherited, own);
+    }
+
+    @Test
+    void reportsMethodThatChangesWhileItMovesToHiddenSuperclass() throws IOException {
+        assertBreaks(
+                "public class Api { public void run() {} }",
+                "public class Api extends Base { } class Base { public void run() throws java.io.IOException {} }",
+                "Class Api: METHOD_NOW_THROWS_CHECKED_EXCEPTION run() java.io.IOException"
+        );
+    }
+
+    @Test
+    void reportsFieldThatMovedWithAnotherType() throws IOException {
+        assertBreaks(
+                "public class Api { public interface Task { } public static class Impl implements Task { public static final int LIMIT = 1; } }",
+                "public class Api { public interface Task { long LIMIT = 1; } public static class Impl implements Task { } }",
+                "Class Api$Impl: FIELD_TYPE_CHANGED LIMIT int -> long"
+        );
+    }
+
+    @Test
+    void reportsRemovedOverrideThatOfferedMore() throws IOException {
+        String base = "public static class Base { protected void run() {} public void load() throws Exception {} public Object name() { return null; }"
+                              + " public void same() {} }";
+        assertBreaks(
+                "public class Api { " + base + " public static class Impl extends Base { public void run() {} public void load() {}"
+                        + " public String name() { return null; } public void same() {} } }",
+                "public class Api { " + base + " public static class Impl extends Base { } }",
+                "Class Api$Impl: METHOD_LESS_ACCESSIBLE run(), METHOD_NOW_THROWS_CHECKED_EXCEPTION load() java.lang.Exception,"
+                        + " METHOD_RETURN_TYPE_CHANGED name() java.lang.String -> java.lang.Object"
+        );
+    }
+
+    @Test
+    void reportsNewOverrideThatAllowsLess() throws IOException {
+        String base = "public static class Base { public void run() {} public void load() throws Exception {} public Object name() { return null; } }";
+        assertBreaks(
+                "public class Api { " + base + " public static class Impl extends Base { } }",
+                "public class Api { " + base + " public static class Impl extends Base { public final void run() {} public void load() {}"
+                        + " public String name() { return null; } } }",
+                "Class Api$Impl: METHOD_NOW_FINAL run(), METHOD_NO_LONGER_THROWS_CHECKED_EXCEPTION load() java.lang.Exception,"
+                        + " METHOD_RETURN_TYPE_CHANGED name() java.lang.Object -> java.lang.String"
+        );
+    }
+
+    @Test
+    void allowsFinalMethodsWherePluginsCannotOverrideThem() throws IOException {
+        assertBreaks(
+                "public final class Api extends Base { } class Base { public void run() {} }",
+                "public final class Api extends Base { } class Base { public final void run() {} }"
+        );
+    }
+
+    @Test
     void reportsChangedTypeParameters() throws IOException {
         assertBreaks(
                 "public class Api<T> { }",
@@ -265,6 +379,169 @@ class ApiBreakRuleTest {
     }
 
     @Test
+    void namesMembersRemovedFromHiddenInterface() throws IOException {
+        assertBreaks(
+                "public class Api { public interface Field extends Fields { } public static abstract class Impl implements Fields { public void stop() {} } }"
+                        + " interface Fields extends Root { int NAME = 1; int TAG = 2; default void run() {} static void unreachable() {} }"
+                        + " interface Root { String ALL = null; void stop(); void keep(); }",
+                "public class Api { public interface Field extends Fields { } public static abstract class Impl implements Fields { public void stop() {} } }"
+                        + " interface Fields extends Root { int NAME = 1; }"
+                        + " interface Root { void keep(); }",
+                "Class Api$Field: FIELD_REMOVED_IN_INTERFACE ALL, FIELD_REMOVED_IN_INTERFACE TAG,"
+                        + " METHOD_REMOVED_IN_INTERFACE run(), METHOD_REMOVED_IN_INTERFACE stop()",
+                "Class Api$Impl: FIELD_REMOVED_IN_INTERFACE ALL, FIELD_REMOVED_IN_INTERFACE TAG, METHOD_REMOVED_IN_INTERFACE run()"
+        );
+    }
+
+    @Test
+    void tellsWhichHiddenTypeLostMember() throws IOException {
+        assertBreaks(
+                "public class Api extends Base { } class Base implements Task { public void stop() {} } interface Task { default void run() {} }",
+                "public class Api extends Base { } class Base implements Task { } interface Task { }",
+                "Class Api: METHOD_REMOVED_IN_INTERFACE run(), METHOD_REMOVED_IN_SUPERCLASS stop()"
+        );
+    }
+
+    @Test
+    void namesChangesOfFieldsInheritedFromHiddenTypes() throws IOException {
+        assertBreaks(
+                "import java.util.*; public class Api extends Base implements Fields { }"
+                        + " interface Fields { int LIMIT = 1; List<String> NAMES = null; int SAME = 1; }"
+                        + " class Base { public int size; public int count; public int index; protected int kept; protected int same;"
+                        + " public final int open = 1; public transient int cache; }",
+                "import java.util.*; public class Api extends Base implements Fields { }"
+                        + " interface Fields { long LIMIT = 1; List<Integer> NAMES = null; int SAME = 2; }"
+                        + " class Base { protected int size; public static int count; public final int index = 1; public int kept; protected int same;"
+                        + " public int open; public int cache; }",
+                "Class Api: FIELD_GENERICS_CHANGED NAMES, FIELD_LESS_ACCESSIBLE size, FIELD_NOW_FINAL index, FIELD_NOW_STATIC count,"
+                        + " FIELD_TYPE_CHANGED LIMIT int -> long"
+        );
+    }
+
+    @Test
+    void namesChangesOfMethodsInheritedFromHiddenTypes() throws IOException {
+        assertBreaks(
+                "import java.util.*; public class Api extends Base implements Methods { }"
+                        + " interface Methods { default int size() { return 0; } default void add(List<String> names) {} }"
+                        + " class Base { public void a() {} public void b() {} public static void c() {} public void d() {}"
+                        + " public void e() throws java.io.IOException {} public void f(int... numbers) {} public void g() {} public static void h() {}"
+                        + " protected void kept(int... numbers) throws IllegalStateException, LinkageError {} }",
+                "import java.util.*; public class Api extends Base implements Methods { }"
+                        + " interface Methods { default long size() { return 0; } default void add(List<Integer> names) {} }"
+                        + " class Base { protected void a() {} public static void b() {} public void c() {} public final void d() {}"
+                        + " public void e() {} public void f(int[] numbers) {} public void g() throws java.io.IOException {} public static final void h() {}"
+                        + " public void kept(int... numbers) throws IllegalArgumentException, VirtualMachineError {} }",
+                "Class Api: METHOD_GENERICS_CHANGED add(java.util.List), METHOD_LESS_ACCESSIBLE a(), METHOD_NOW_FINAL d(), METHOD_NOW_STATIC b(),"
+                        + " METHOD_NOW_THROWS_CHECKED_EXCEPTION g() java.io.IOException,"
+                        + " METHOD_NO_LONGER_STATIC c(), METHOD_NO_LONGER_THROWS_CHECKED_EXCEPTION e() java.io.IOException,"
+                        + " METHOD_NO_LONGER_VARARGS f(int[]), METHOD_RETURN_TYPE_CHANGED size() int -> long"
+        );
+    }
+
+    @Test
+    void reportsHiddenMembersThatAreNoLongerVisible() throws IOException {
+        assertBreaks(
+                "public class Api extends Base { } class Base { public int size; public void run() {} }",
+                "public class Api extends Base { } class Base { int size; void run() {} }",
+                "Class Api: FIELD_REMOVED_IN_SUPERCLASS size, METHOD_REMOVED_IN_SUPERCLASS run()"
+        );
+    }
+
+    @Test
+    void reportsFieldHiddenByOneThatPluginsCannotUse() throws IOException {
+        String base = "public static class Base { public int size; }";
+        assertBreaks(
+                "public class Api { " + base + " public static class Impl extends Base { } public static class Other extends Base { } }",
+                "public class Api { " + base + " public static class Impl extends Base { int size; }"
+                        + " public static class Other extends Base { private int size; } }",
+                "Class Api$Impl: FIELD_REMOVED_IN_SUPERCLASS size",
+                "Class Api$Other: FIELD_REMOVED_IN_SUPERCLASS size"
+        );
+    }
+
+    @Test
+    void findsFieldNextToOneThatPluginsCannotUse() throws IOException {
+        assertBreaks(
+                "public class Api extends Base implements Fields { } class Base { static int limit; } interface Fields { int limit = 1; }",
+                "public class Api extends Base implements Fields { } class Base { static int limit; } interface Fields { long limit = 1; }",
+                "Class Api: FIELD_TYPE_CHANGED limit int -> long"
+        );
+    }
+
+    @Test
+    void reportsHiddenMemberOnlyOnce() throws IOException {
+        assertBreaks(
+                "public class Api implements Fields { public static class Sub extends Api { } } interface Fields { int TAG = 1; }",
+                "public class Api implements Fields { public static class Sub extends Api { } } interface Fields { }",
+                "Class Api: FIELD_REMOVED_IN_INTERFACE TAG"
+        );
+    }
+
+    @Test
+    void allowsReplacingHiddenTypes() throws IOException {
+        assertBreaks(
+                "public class Api extends Base implements Fields { } interface Fields { int TAG = 1; }"
+                        + " class Base implements Runnable { public Object name() { return null; } public void run() {} }",
+                "public class Api implements Runnable { public static final int TAG = 1; public Object name() { return null; } public void run() {} }"
+        );
+    }
+
+    @Test
+    void reportsMoreSpecificReturnTypeOnlyWherePluginsCanOverrideTheMethod() throws IOException {
+        String base = "class Base { public Object name() { return null; } }";
+        assertBreaks(
+                "public class Api extends Base { public static final class Closed extends Base { } } " + base,
+                "public class Api extends Base { public String name() { return null; }"
+                        + " public static final class Closed extends Base { public String name() { return null; } } } " + base,
+                "Class Api: METHOD_RETURN_TYPE_CHANGED name() java.lang.Object -> java.lang.String"
+        );
+    }
+
+    @Test
+    void doesNotTakeAnotherMethodForBridge() throws IOException {
+        assertBreaks(
+                "public final class Api extends Base implements Methods { } interface Methods { }"
+                        + " class Base { public int size() { return 0; } public Object name() { return null; } public Object title() { return null; } }",
+                "public final class Api extends Base implements Methods { public String title() { return null; } }"
+                        + " interface Methods { static int size() { return 0; } }"
+                        + " class Base { public long size() { return 0; } public String name() { return null; } public Object title() { return null; } }",
+                "Class Api: METHOD_RETURN_TYPE_CHANGED name() java.lang.Object -> java.lang.String, METHOD_RETURN_TYPE_CHANGED size() int -> long"
+        );
+    }
+
+    @Test
+    void reportsSupertypesLostThroughHiddenTypes() throws IOException {
+        assertBreaks(
+                "public class Api extends Base { public static class Sub extends Api { } } class Base extends java.util.Timer implements Named { }"
+                        + " interface Named extends Cloneable { }",
+                "public class Api extends Base { public static class Sub extends Api { } } class Base implements Named { }"
+                        + " interface Named { }",
+                "Class Api: INTERFACE_REMOVED java.lang.Cloneable, SUPERCLASS_REMOVED java.util.Timer -> Base"
+        );
+    }
+
+    @Test
+    void namesEverySupertypeThatIsLost() throws IOException {
+        assertBreaks(
+                "public class Api { public static class Root { } public static class Base extends Root { } public static class Impl extends Base { } }",
+                "public class Api { public static class Root { } public static class Base extends Root { } public static class Impl { } }",
+                "Class Api$Impl: SUPERCLASS_REMOVED Api$Base -> java.lang.Object, SUPERCLASS_REMOVED Api$Root -> java.lang.Object"
+        );
+    }
+
+    @Test
+    void comparesWhatInternalTypesPassOn() throws IOException {
+        String internal = "@org.jetbrains.annotations.ApiStatus.Internal ";
+        assertBreaks(
+                "public class Api { public static class Impl extends Base { } " + internal + "public static class Base {"
+                        + " public void run() {} public void stop() {} " + internal + "public void sync() {} } }",
+                "public class Api { public static class Impl extends Base { } " + internal + "public static class Base { "
+                        + internal + "public void stop() {} } }",
+                "Class Api$Impl: METHOD_REMOVED_IN_SUPERCLASS run(), METHOD_REMOVED_IN_SUPERCLASS stop()"
+        );
+    }
+
+    @Test
     void namesMethodRemovedTogetherWithItsOverride() throws IOException {
         assertBreaks(
                 "public class Api { public void run() {} public static class Impl extends Api { public void run() {} } }",
@@ -292,6 +569,15 @@ class ApiBreakRuleTest {
                 "public class Api { public long size; public String run() { return null; } }",
                 "Field Api.size: FIELD_TYPE_CHANGED int -> long",
                 "Method Api.run(): METHOD_RETURN_TYPE_CHANGED void -> java.lang.String"
+        );
+    }
+
+    @Test
+    void reportsChangedReturnTypeOfMethodThatBecomesPublic() throws IOException {
+        assertBreaks(
+                "public class Api { protected void run() {} protected void stop() {} void hidden() {} }",
+                "public class Api { public int run() { return 0; } public void stop() {} public int hidden() { return 0; } }",
+                "Method Api.run(): METHOD_RETURN_TYPE_CHANGED void -> int"
         );
     }
 
@@ -376,7 +662,13 @@ class ApiBreakRuleTest {
 
         JarArchiveComparatorOptions options = new JarArchiveComparatorOptions();
         options.setClassPathMode(JarArchiveComparatorOptions.ClassPathMode.TWO_SEPARATE_CLASSPATHS);
-        options.getFilters().getExcludes().add(new AnnotationBehaviorFilter("@" + ApiBreakRule.INTERNAL));
+        options.getOldClassPath().add(oldJar.toString());
+        options.getNewClassPath().add(newJar.toString());
+        String internal = "@" + ApiBreakRule.INTERNAL;
+        List<Filter> excludes = options.getFilters().getExcludes();
+        excludes.add(new AnnotationClassFilter(internal));
+        excludes.add(new AnnotationFieldFilter(internal));
+        excludes.add(new AnnotationBehaviorFilter(internal));
         List<JApiClass> classes = new JarArchiveComparator(options).compare(
                 new JApiCmpArchive(oldJar.toFile(), "old"),
                 new JApiCmpArchive(newJar.toFile(), "new")

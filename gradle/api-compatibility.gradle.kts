@@ -8,12 +8,18 @@ import studio.mevera.imperat.gradle.ApiBreakRule
 // release to compare with: disable the task in its build file until the baseline contains it.
 //
 // Types and members marked @ApiStatus.Internal are left out, so marking a released one counts as removing it. The
-// package context.internal is not left out, because it contains types that plugins do use, like ContextFactory.
+// package context.internal is not left out, because it contains types that plugins do use, like ContextFactory. What a
+// public type inherits from an internal or package-private type is part of the public type, and is compared with it:
+// PredicateField.TAG is API, although the package-private interface PredicateFields declares it.
 //
 // A passing check does not prove that nothing breaks. Among the things that it does not notice are:
 // - an annotation that may be used in fewer places (@Target), only once (no @Repeatable) or not at runtime (@Retention)
 // - an abstract method marked @ApiStatus.Internal that is added to a type that plugins can implement
-// - other type arguments of a superclass or interface, like ArgumentType<S, Integer> instead of ArgumentType<S, String>
+// - other type arguments of a superclass or interface, like ArgumentType<S, Integer> instead of ArgumentType<S, String>,
+//   and other generic types in a member that moves to or from a supertype
+// - a field that gets the same name as another field that the type inherits, which makes the name ambiguous in sources
+// - a protected method that becomes public: plugins that override it as protected no longer compile
+// - a method that is added or removed while an interface of its type has a static method with the same signature
 // - changes of a protected nested type that becomes public in the same release
 // - a constant with a new value (compiled plugins keep the old one), and every other change of behaviour
 
