@@ -43,6 +43,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -170,7 +171,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (!main.isCommand()) {
             ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
                     isGreedy
-                            ? createGreedyDelegateProvider(rootCommand, argumentsBeside(parentScope, optionalIndex, projected))
+                            ? createGreedyDelegateProvider(
+                                    rootCommand,
+                                    argumentsBeside(parentScope, optionalIndex, projected),
+                                    greedyOptionalAt(parentScope, optionalIndex)
+                            )
                             : positionalSuggestions(rootCommand, parentScope, main)
             );
         }
@@ -552,16 +557,27 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * otherwise have offered). This keeps {@code -flag} suggested before / at
      * greedy text while avoiding the greedy-sibling cycle Paper rejects.
      *
-     * @param beside the arguments whose own nodes stand beside this one, see {@link #createFlagSuggestionProvider}
+     * @param beside         the arguments whose own nodes stand beside this one, see {@link #createFlagSuggestionProvider}
+     * @param greedyOptional the optional greedy text beside this one, if there is one. Its node only completes the text
+     *                       as a whole, so this node suggests it where Imperat expects its next word.
      */
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
-    createGreedyDelegateProvider(Command<S> command, Set<Argument<S>> beside) {
+    createGreedyDelegateProvider(Command<S> command, Set<Argument<S>> beside, @Nullable Argument<S> greedyOptional) {
         return (context, builder) -> {
             SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
+            boolean optionalCompletesOtherText = greedyOptional != null && !Objects.equals(
+                    arg.value(),
+                    createSuggestionContext(command, context.getSource(), context.getInput(), builder, greedyOptional)
+                            .getArgToComplete().value()
+            );
             return suggestFromTree(
-                    command, ctx, alignedBuilder, argument -> !beside.contains(argument), suggestion -> true
+                    command,
+                    ctx,
+                    alignedBuilder,
+                    argument -> !beside.contains(argument) || (optionalCompletesOtherText && argument == greedyOptional),
+                    suggestion -> true
             );
         };
     }
@@ -784,6 +800,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             beside.add(scope.optionalArguments().get(optionalIndex));
         }
         return beside;
+    }
+
+    private @Nullable Argument<S> greedyOptionalAt(ProjectedNode<S> scope, int optionalIndex) {
+        if (optionalIndex >= scope.optionalArguments().size()) {
+            return null;
+        }
+        Argument<S> optional = scope.optionalArguments().get(optionalIndex);
+        return isGreedyArgument(optional) ? optional : null;
     }
 
     private <BS> CommandNode<BS> createOptionalContinuation(

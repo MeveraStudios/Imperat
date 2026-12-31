@@ -16,6 +16,7 @@ import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.ParseOrder;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.SuggestionProvider;
@@ -99,6 +100,32 @@ class BukkitBrigadierOptionalsBesideGreedyTest {
         }
     }
 
+    /** The last optional argument is a text as well. */
+    @RootCommand("ban")
+    public static final class BanCommand {
+
+        @Execute
+        @ParseOrder(2)
+        public void reason(
+                BukkitCommandSource source,
+                @Named("player") @Suggest({"bob", "ben"}) String player,
+                @Named("reason") @Greedy @Suggest({"hacking", "spam"}) String reason,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @Execute
+        @ParseOrder(1)
+        public void days(
+                BukkitCommandSource source,
+                @Named("player") @Suggest({"bob", "ben"}) String player,
+                @Optional @Named("days") @Suggest({"5", "50"}) Integer days,
+                @Optional @Named("note") @Greedy @Suggest({"appeal", "evidence"}) String note,
+                @Switch("silent") boolean silent
+        ) {
+        }
+    }
+
     @RootCommand("count")
     public static final class CountCommand {
 
@@ -123,7 +150,7 @@ class BukkitBrigadierOptionalsBesideGreedyTest {
     void setUp() {
         var server = MockBukkit.mock();
         imperat = MockBukkit.load(TestImperatPlugin.class).getImperat();
-        imperat.registerCommands(new MuteCommand(), new TwoCommand(), new CountCommand());
+        imperat.registerCommands(new MuteCommand(), new TwoCommand(), new BanCommand(), new CountCommand());
         player = server.addPlayer();
         ASKED.clear();
     }
@@ -156,7 +183,10 @@ class BukkitBrigadierOptionalsBesideGreedyTest {
             "'mute -silent bob 5'   | 50",
             "'mute -silent bob 5 l' | low",
             "'two -5 '              | 1,11,5,50,bye,hello,high,low",
-            "'two 5 l'              | low"
+            "'two 5 l'              | low",
+            "'ban bob 5 a'          | appeal",
+            "'ban bob -silent 5 a'  | appeal",
+            "'ban -silent bob 5 a'  | appeal"
     })
     void theArgumentThatImperatExpectsIsSuggested(String line, String expected) {
         everyKindOf(line).forEach((kind, harness) ->
@@ -166,7 +196,8 @@ class BukkitBrigadierOptionalsBesideGreedyTest {
     /** A native number does not take the flag, so the text starts with it, and that is the text to be completed. */
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "'mute bob -silent h'|hello,high", "'mute bob -silent 5 l'|low", "'mute bob -silent 5 h'|hello,high"
+            "'mute bob -silent h'|hello,high", "'mute bob -silent 5 l'|low", "'mute bob -silent 5 h'|hello,high",
+            "'ban bob -silent 5 '|appeal,evidence,hacking,spam", "'ban -silent bob 5 '|appeal,evidence,hacking,spam"
     })
     void aFlagInTheWrongNodeDoesNotMatter(String line, String expected) {
         var kinds = everyKindOf(line);
