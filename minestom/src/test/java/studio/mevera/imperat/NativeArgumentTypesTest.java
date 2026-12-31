@@ -38,6 +38,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import studio.mevera.imperat.annotations.types.Flag;
+import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
@@ -48,6 +50,7 @@ import studio.mevera.imperat.context.CommandContext;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -128,6 +131,33 @@ final class NativeArgumentTypesTest {
         assertThat(command.value).isEqualTo(expected);
     }
 
+    static Stream<Arguments> severalValues() {
+        return Stream.of(
+                arguments("two-integers 1 2", List.of(1, 2)),
+                arguments("color-and-integer red 5", List.of(new Color(NamedTextColor.RED), 5)),
+                arguments("point-and-integer 1 2 3 5", List.of(new Vec(1, 2, 3), 5)),
+                arguments("point-and-integer ~ ~1 ~ 5", List.of(new Vec(0, 1, 0), 5)),
+                arguments("string-and-integer hello 5", List.of("hello", 5)),
+                arguments("string-and-integer \"hello world\" 5", List.of("hello world", 5)),
+                arguments("integer-and-text 5 hello big world", List.of(5, "hello big world")),
+                arguments("integer-and-flags 5", List.of(5)),
+                arguments("integer-and-flags 5 -c red", List.of(5, new Color(NamedTextColor.RED))),
+                arguments("integer-and-flags -c red 5", List.of(5, new Color(NamedTextColor.RED))),
+                arguments("integer-and-flags 5 -p 1 2 3", List.of(5, new Vec(1, 2, 3))),
+                arguments("integer-and-flags -p 1 2 3 5 -c red", List.of(5, new Color(NamedTextColor.RED), new Vec(1, 2, 3)))
+        );
+    }
+
+    /** An argument must leave the tokens behind it to the next one. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("severalValues")
+    void readsSeveralValues(String input, List<Object> expected) {
+        execute("read " + input);
+
+        assertThat(console.messages).isEmpty();
+        assertThat(command.value).isEqualTo(expected);
+    }
+
     @Test
     void readsAComponent() {
         execute("read component {\"text\":\"hello\"}");
@@ -166,6 +196,7 @@ final class NativeArgumentTypesTest {
             "text-color nope, Undefined color",
             "named-color ff5050, Undefined color",
             "style nope, Undefined color",
+            "point 1 2, Invalid number of values",
             "key a:b:c, Invalid resource location",
             "time 5s, Minestom's TimeUnit has no values; use java.time.Duration instead"
     })
@@ -328,6 +359,37 @@ final class NativeArgumentTypesTest {
         @SubCommand("component")
         public void component(MinestomCommandSource source, @Named("value") Component value) {
             this.value = value;
+        }
+
+        @SubCommand("two-integers")
+        public void twoIntegers(MinestomCommandSource source, @Named("first") int first, @Named("second") int second) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("color-and-integer")
+        public void colorAndInteger(MinestomCommandSource source, @Named("first") Color first, @Named("second") int second) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("point-and-integer")
+        public void pointAndInteger(MinestomCommandSource source, @Named("first") Point first, @Named("second") int second) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("string-and-integer")
+        public void stringAndInteger(MinestomCommandSource source, @Named("first") String first, @Named("second") int second) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("integer-and-text")
+        public void integerAndText(MinestomCommandSource source, @Named("first") int first, @Named("second") @Greedy String second) {
+            this.value = List.of(first, second);
+        }
+
+        @SubCommand("integer-and-flags")
+        public void integerAndFlags(MinestomCommandSource source, @Named("first") int first,
+                @Flag({"color", "c"}) Color color, @Flag({"point", "p"}) Point point) {
+            this.value = Stream.of(first, color, point).filter(Objects::nonNull).toList();
         }
 
         @SubCommand("nbt")
