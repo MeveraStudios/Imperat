@@ -7,7 +7,6 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.ImperatConfig;
@@ -19,8 +18,8 @@ import studio.mevera.imperat.backend.modern.argument.PaperArgumentMappings;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * {@link BukkitCapability#MODERN_NATIVE_BRIGADIER} registration impl.
@@ -31,19 +30,20 @@ import java.util.List;
  * Paper's command registrar is only valid during the {@code COMMANDS}
  * lifecycle event, and Paper fires that event again with an empty dispatcher on
  * every data reload. {@link #initialize} hooks the event, and every event
- * registers all the commands that are currently registered. The registrar is also
- * captured for late registrations within the same handler scope.
+ * registers all the commands that are currently registered. After the first event,
+ * commands are registered in the running server right away, see {@link PaperCommandTree}.
  *
  * @since 4.0.0
  */
 public final class ModernPaperRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
-    private final List<Command<S>> commands = new ArrayList<>();
+    /** Read by the event on the server thread while any thread may register commands. */
+    private final List<Command<S>> commands = new CopyOnWriteArrayList<>();
     private BukkitImperat<S> owner;
     private Plugin plugin;
     private AdventureProvider<CommandSender> adventureProvider;
     private ModernPaperBrigadierManager<S> brigadierManager;
-    private @Nullable Commands registrar;
+    private PaperCommandTree commandTree;
     @SuppressWarnings("rawtypes")
     private CommandSourceMapper mapper;
 
@@ -59,6 +59,7 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
         this.brigadierManager = new ModernPaperBrigadierManager<>(imperat);
+        this.commandTree = new PaperCommandTree(plugin);
         this.mapper = imperat.config().sourceMapper();
         registerLifecycleHook();
     }
@@ -67,7 +68,8 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
         try {
             LifecycleEventManager<Plugin> manager = plugin.getLifecycleManager();
             manager.registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-                this.registrar = event.registrar();
+                Commands registrar = event.registrar();
+                commandTree.publishedBy(registrar);
                 for (Command<S> cmd : commands) {
                     brigadierManager.register(registrar, cmd);
                 }
@@ -83,17 +85,46 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void registerCommand(@NotNull Command<S> command) {
-        // Remembered first, so that the next event registers it whatever happens now.
-        commands.add(command);
-        if (registrar != null) {
-            // Lifecycle event already fired — register immediately.
-            brigadierManager.register(registrar, command);
+        boolean again = isRegistered(command);
+        if (!again) {
+            // Remembered first, so that the next event registers it whatever happens now.
+            commands.add(command);
         }
+        if (commandTree.isPublished()) {
+            commandTree.onServerThread(() -> registerInRunningServer(command, again));
+        }
+    }
+
+    private void registerInRunningServer(Command<S> command, boolean again) {
+        if (!isRegistered(command)) {
+            // Unregistered by another thread before the server thread got here.
+            return;
+        }
+        boolean registered = commandTree.register(registrar -> {
+            if (again) {
+                commandTree.removeAliases(command);
+            }
+            brigadierManager.register(registrar, command);
+        });
+        if (registered) {
+            commandTree.updatePlayers();
+        } else {
+            plugin.getLogger().warning("The command '/" + command.getName() + "' could not be added to the running server. "
+                                               + "It will be available after the next data reload (/minecraft:reload).");
+        }
+    }
+
+    /** By identity: another command of the same name may have taken its place. */
+    private boolean isRegistered(Command<S> command) {
+        return commands.stream().anyMatch(registered -> registered == command);
     }
 
     @Override
     public void unregisterCommand(@NotNull Command<S> command) {
         commands.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
+        if (commandTree.isPublished()) {
+            commandTree.updatePlayers();
+        }
     }
 
     @Override
@@ -120,6 +151,7 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void shutdown() {
+        commandTree.flushPlayerUpdate();
         if (adventureProvider != null) {
             adventureProvider.close();
         }

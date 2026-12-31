@@ -39,7 +39,8 @@ public enum BukkitCapability {
     /**
      * Modern Paper's stable Brigadier API + lifecycle event registrar.
      * Backed by {@code io.papermc.paper.command.brigadier.Commands} and
-     * {@code LifecycleEvents.COMMANDS}. No NMS, no reflection.
+     * {@code LifecycleEvents.COMMANDS}. No NMS, and reflection only to
+     * register commands after that event.
      *
      * <ul>
      *   <li><b>Range:</b> Paper 1.21.4+</li>
