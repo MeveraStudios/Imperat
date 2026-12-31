@@ -5,6 +5,7 @@ import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.adventure.AdventureProvider;
@@ -171,8 +172,21 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
         return this;
     }
 
+    /**
+     * Creates the {@link BukkitImperat}. This belongs into {@code onEnable()}: Paper only offers its Brigadier
+     * integration until that method has returned. Later on the commands are registered in the server's
+     * command map, and a warning says so. That happens on the calling thread: after loading data
+     * asynchronously, go back to the server's main thread first.
+     *
+     * @throws IllegalPluginAccessException if the plugin is not enabled, for example in a constructor, a
+     *         bootstrapper, {@code onLoad()} or {@code onDisable()}
+     */
     @Override
     public @NotNull BukkitImperat<S> build() {
+        if (!plugin.isEnabled()) {
+            throw new IllegalPluginAccessException("Cannot create Imperat for the plugin '" + plugin.getName() + "', because it is not enabled. "
+                                                           + "Build BukkitImperat in onEnable().");
+        }
         if (this.adventureProvider == null) {
             this.adventureProvider = this.loadAdventure();
         }
