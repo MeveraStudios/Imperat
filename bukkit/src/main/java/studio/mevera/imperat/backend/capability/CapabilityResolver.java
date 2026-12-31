@@ -26,7 +26,9 @@ import java.util.Map;
  * <p><b>Failure policy:</b> if the chosen impl's instantiation throws
  * (NMS reflection failed, Commodore broken on this version, etc.) the
  * exception PROPAGATES — the plugin's {@code onEnable} fails loud
- * rather than silently degrading. Server admins see the actual cause.</p>
+ * rather than silently degrading. Server admins see the actual cause.
+ * Only a {@link CapabilityUnavailableException} is not fatal: the plugin gets the
+ * command map and a warning with the cause.</p>
  *
  * @since 4.0.0
  */

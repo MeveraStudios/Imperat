@@ -63,6 +63,7 @@ final class SelfTest implements Listener {
         checkPermission();
         checkArgumentNamedSwitch();
         checkLateRegistration();
+        checkCreationAfterStartup();
         reloadData();
     }
 
@@ -137,6 +138,17 @@ final class SelfTest implements Listener {
         });
     }
 
+    /** By now Paper does not let the plugin hook its registration event, so these commands go to the command map. */
+    private void checkCreationAfterStartup() {
+        report.check("creation-after-startup", () -> {
+            BukkitImperat<BukkitCommandSource> late = BukkitImperat.builder(plugin).build();
+            requireEquals(BukkitCapability.PLAIN_COMMAND_MAP, late.capability());
+            late.registerCommand(new KeyCommand(answers));
+            requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone");
+            requireOnEveryRoute("key minecraft:stone", "smkkey minecraft:stone");
+        });
+    }
+
     private void reloadData() {
         Bukkit.getPluginManager().registerEvents(this, plugin);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -170,6 +182,8 @@ final class SelfTest implements Listener {
             requireOutcome("late off", server.run("smoke late off"));
             requireGone("smokelate hello");
         });
+        report.check("creation-after-startup-after-reload",
+                () -> requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone"));
         finish();
     }
 

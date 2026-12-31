@@ -27,6 +27,8 @@ public interface RegistrationCapability<S extends BukkitCommandSource> extends B
     /**
      * Bind the impl to its owning plugin + Imperat instance. Called once
      * by the resolver after the impl is instantiated reflectively.
+     *
+     * @throws CapabilityUnavailableException if the server does not let {@code plugin} use this capability
      */
     void initialize(@NotNull Plugin plugin,
             @NotNull BukkitImperat<S> imperat,

@@ -13,7 +13,9 @@ import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.BukkitBackend;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.capability.CapabilityResolver;
+import studio.mevera.imperat.backend.capability.CapabilityUnavailableException;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
+import studio.mevera.imperat.backend.capability.impl.PlainCommandMapRegistration;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.util.ImperatDebugger;
@@ -21,6 +23,7 @@ import studio.mevera.imperat.util.reflection.Reflections;
 
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Level;
 
 /**
  * Main Imperat implementation for Bukkit/Spigot/Paper servers.
@@ -80,11 +83,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // runtime class probes (modern Paper > legacy Paper Brigadier event >
         // Commodore > plain CommandMap). Impl class is loaded reflectively
         // — probed-but-unselected impls never hit the classloader.
-        this.backend = CapabilityResolver.resolve(plugin);
-        this.backend.initialize(plugin, this, adventureProvider);
-
-        // Argument-type defaults are registered LATE — backend-specific.
-        backend.applyArgumentTypeDefaults(config);
+        this.backend = startBackend(CapabilityResolver.resolve(plugin));
 
         // Permission-denied rewrite via UnknownCommandEvent is independent
         // of registration backend — wired here so all Bukkit-flavoured
@@ -115,6 +114,30 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         }
 
         registerAutoCleanupListener();
+    }
+
+    /**
+     * Initializes {@code preferred} and applies its argument-type defaults, which are backend-specific
+     * and therefore registered LATE.
+     *
+     * @return {@code preferred}, or the command map when the server does not let the plugin use it. The
+     *         command map takes commands at any time, and Paper keeps them on a data reload.
+     */
+    private RegistrationCapability<S> startBackend(RegistrationCapability<S> preferred) {
+        RegistrationCapability<S> started = preferred;
+        try {
+            preferred.initialize(plugin, this, adventureProvider);
+        } catch (CapabilityUnavailableException e) {
+            plugin.getLogger().log(Level.WARNING, e.getMessage()
+                                                          + " The commands are registered in the server's command map instead. They work, "
+                                                          + "but the client cannot highlight or complete their arguments on its own.", e.getCause());
+            started = new PlainCommandMapRegistration<>();
+            started.initialize(plugin, this, adventureProvider);
+            started.applyArgumentTypeDefaults(config);
+        }
+        // Of two defaults for one type the first wins, so this only adds the types the command map backend lacks.
+        preferred.applyArgumentTypeDefaults(config);
+        return started;
     }
 
     /**
