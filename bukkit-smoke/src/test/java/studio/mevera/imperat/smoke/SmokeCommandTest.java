@@ -1,0 +1,62 @@
+package studio.mevera.imperat.smoke;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.bukkit.Bukkit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.BukkitImperat;
+
+import java.util.stream.Stream;
+
+/** What the self test expects from a server has to be what Imperat itself makes of the line. */
+class SmokeCommandTest {
+
+    private final Answers answers = new Answers();
+    private ServerMock server;
+    private BukkitImperat<BukkitCommandSource> imperat;
+
+    @BeforeEach
+    void setUp() {
+        server = MockBukkit.mock();
+        imperat = ImperatSmokePlugin.createImperat(MockBukkit.createMockPlugin(), answers);
+    }
+
+    @AfterEach
+    void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    @TestFactory
+    Stream<DynamicTest> answersEveryScenario() {
+        imperat.registerCommand(new ToggleCommand(answers));
+        return Stream.concat(Scenario.SMOKE.stream(), Scenario.TOGGLE.stream()).map(scenario ->
+                DynamicTest.dynamicTest(scenario.name(), () -> assertEquals(scenario.answer(), run(scenario.line()))));
+    }
+
+    @Test
+    void answersWithTheLocation() {
+        server.addSimpleWorld("somewhere");
+
+        assertEquals("location somewhere 1.0 2.5 -3.0", run("smoke location somewhere;1;2.5;-3"));
+    }
+
+    @Test
+    void answersWithThePlayer() {
+        server.addPlayer("Steve");
+
+        assertEquals("player Steve", run("smoke player Steve"));
+    }
+
+    private String run(String line) {
+        answers.clear();
+        imperat.execute(imperat.wrapSender(Bukkit.getConsoleSender()), line);
+        return answers.last();
+    }
+}

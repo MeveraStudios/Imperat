@@ -384,9 +384,10 @@ final class SlashCommandMapper {
     }
 
     /**
-     * How the options of one slash invocation turn back into command-line tokens.
+     * What one slash invocation runs and which options it can carry.
      *
-     * @param flags the options that stand for a flag, keyed by option name
+     * @param path  the real names of the subcommands, which Discord may show joined with hyphens
+     * @param flags the options that only ever stand for a flag, keyed by option name
      */
     record Invocation(List<String> path, List<String> optionOrder, Map<String, FlagArgument<JdaCommandSource>> flags) {
 
@@ -408,6 +409,7 @@ final class SlashCommandMapper {
             Set<String> seen = new LinkedHashSet<>();
             for (Argument<JdaCommandSource> parameter : parameters) {
                 String optionName = parameter.getName().toLowerCase();
+                flagOptions.remove(optionName);
                 options.compute(optionName, (key, existing) -> {
                     if (existing == null) {
                         return OptionSpec.from(

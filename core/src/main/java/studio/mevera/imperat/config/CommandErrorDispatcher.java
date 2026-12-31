@@ -7,6 +7,7 @@ import studio.mevera.imperat.config.registries.ErrorHandlerRegistry;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
 import studio.mevera.imperat.exception.SelfHandlingException;
 import studio.mevera.imperat.util.ImperatDebugger;
@@ -20,7 +21,8 @@ import studio.mevera.imperat.util.ImperatDebugger;
  *       its own handlers via {@code Command#handleExecutionError}.</li>
  *   <li>The throwable's cause chain against the global
  *       {@link ErrorHandlerRegistry}, with priority for
- *       {@link SelfHandlingException}s.</li>
+ *       {@link SelfHandlingException}s. The walk ends at the failure of a future
+ *       argument that the source has already been told about.</li>
  *   <li>Fallback: prints the throwable via the configured
  *       {@link ThrowablePrinter} <em>and</em> sends the configured
  *       generic message to the source via {@link CommandSource#error}
@@ -85,6 +87,9 @@ public final class CommandErrorDispatcher<S extends CommandSource> {
     private <E extends Throwable> boolean handleViaCauseChain(E throwable, CommandContext<S> context) {
         Throwable current = throwable;
         while (current != null) {
+            if (FutureFailures.isReported(context, current)) {
+                return true;
+            }
             if (current instanceof SelfHandlingException selfHandling) {
                 selfHandling.handle(context);
                 return true;

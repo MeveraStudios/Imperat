@@ -1,0 +1,48 @@
+package studio.mevera.imperat.smoke;
+
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
+
+/**
+ * A command line, and what the test commands have to answer when the console runs it.
+ *
+ * @param answer the expected answer, or {@code null} when the server has to accept the line and Imperat to refuse it
+ */
+record Scenario(@NotNull String name, @NotNull String line, @Nullable String answer) {
+
+    static final Scenario PING = new Scenario("subcommand", "smoke ping", "ping");
+
+    /** For {@link SmokeCommand}. */
+    static final List<Scenario> SMOKE = List.of(
+            PING,
+            new Scenario("root-alias", "smk ping", "ping"),
+            new Scenario("subcommand-alias", "smoke pong", "ping"),
+            new Scenario("overload-number", "smoke overload 5", "overload number=5"),
+            new Scenario("overload-text", "smoke overload five", "overload text=five"),
+            new Scenario("greedy-omitted", "smoke say", "say silent=false message=null"),
+            new Scenario("greedy", "smoke say hello big world", "say silent=false message=hello big world"),
+            new Scenario("greedy-after-switch", "smoke say -silent hello world", "say silent=true message=hello world"),
+            new Scenario("greedy-omitted-after-switch", "smoke say -silent", "say silent=true message=null"),
+            new Scenario("flags-omitted", "smoke give apple", "give item=apple receiver=null amount=null silent=false"),
+            new Scenario("flags-after-arguments", "smoke give apple bob -amount 5 -silent",
+                    "give item=apple receiver=bob amount=5 silent=true"),
+            new Scenario("flags-before-arguments", "smoke give -silent -amount 5 apple bob",
+                    "give item=apple receiver=bob amount=5 silent=true"),
+            new Scenario("flags-between-arguments", "smoke give apple -amount 5 bob -silent",
+                    "give item=apple receiver=bob amount=5 silent=true"),
+            new Scenario("multi-token-argument", "smoke offset 1 -2 3.5 home", "offset 1.0 -2.0 3.5 label=home"),
+            new Scenario("unknown-player", "smoke player NobodyIsOnline", null),
+            new Scenario("permission-granted", "smoke secret", "secret")
+    );
+
+    /** For {@link ToggleCommand}. */
+    static final List<Scenario> TOGGLE = List.of(
+            new Scenario("argument-named-switch", "smoketoggle lamp", "toggle switch=lamp delay=null silent=false"),
+            new Scenario("argument-named-switch-before-flags", "smoketoggle lamp -silent -delay 5",
+                    "toggle switch=lamp delay=5 silent=true"),
+            new Scenario("argument-named-switch-after-flags", "smoketoggle -delay 5 -silent lamp",
+                    "toggle switch=lamp delay=5 silent=true")
+    );
+}

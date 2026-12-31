@@ -3,6 +3,7 @@ package studio.mevera.imperat;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
 import studio.mevera.imperat.exception.SelfHandlingException;
 import studio.mevera.imperat.util.ImperatDebugger;
@@ -62,6 +63,8 @@ public non-sealed interface BaseThrowableHandler<S extends CommandSource> extend
      * <ul>
      *   <li><strong>Chain Traversal:</strong> Iterates through the complete exception
      *       cause chain using {@link Throwable#getCause()}</li>
+     *   <li><strong>Known Failures:</strong> Stops at the failure of a future argument that
+     *       the source has already been told about</li>
      *   <li><strong>Self-Handled Exceptions:</strong> Immediately delegates to
      *       {@link SelfHandlingException#handle(CommandContext)} when encountered</li>
      *   <li><strong>Resolver Lookup:</strong> Searches for registered {@link CommandExceptionHandler}
@@ -122,6 +125,9 @@ public non-sealed interface BaseThrowableHandler<S extends CommandSource> extend
         Throwable current = throwable;
 
         while (current != null) {
+            if (FutureFailures.isReported(context, current)) {
+                return false;
+            }
             if (current instanceof SelfHandlingException selfHandlingException) {
                 selfHandlingException.handle(context);
                 return true;
