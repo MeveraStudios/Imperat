@@ -59,6 +59,8 @@ final class SelfTest implements Listener {
             checkScenario(route, locationScenario(), "location");
             checkSuggestions(route);
         }
+        // The other route has no commands but the one in the line, so it does not know /execute.
+        Scenario.EXECUTE_RUN.forEach(scenario -> checkScenario(server, scenario, scenario.name()));
         checkProviderSuggestions();
         checkPermission();
         checkArgumentNamedSwitch();
