@@ -8,10 +8,12 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
+import com.mojang.brigadier.tree.RootCommandNode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
@@ -124,7 +126,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                         return rootCmdLit.isIgnoringACPerms()
                                        || dispatcher.config().getPermissionChecker().hasPermission(source, rootCmdLit);
                     });
-        executor(builder);
+        executor(rootCommand, builder);
         appendContinuations(rootCommand, root, builder, 0, cache);
         LiteralCommandNode<BS> rootNode = builder.build();
         appendFlagNode(rootCommand, root, rootNode);
@@ -156,7 +158,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         boolean isGreedy = main.isGreedy() || main.type().isGreedy(main);
 
         ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
-        executor(childBuilder);
+        executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
             ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
                     isGreedy
@@ -265,7 +267,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
         head.requires(new BrigadierRequirement<>(visibility::test));
         head.suggests(createSuggestionProvider(rootCommand, main));
-        executor(head);
+        executor(rootCommand, head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
                 rootCommand, main, tokenCount, visibility, partNames
@@ -317,7 +319,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
             filler.requires(new BrigadierRequirement<>(visibility::test));
             filler.suggests(createSuggestionProvider(rootCommand, argument));
-            executor(filler);
+            executor(rootCommand, filler);
             fillers.add(filler);
         }
         return fillers;
@@ -599,7 +601,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires(new BrigadierRequirement<>(visibility::test));
         optionalBuilder.suggests(createSuggestionProvider(rootCommand, optional));
-        executor(optionalBuilder);
+        executor(rootCommand, optionalBuilder);
 
         // Chain string-typed filler nodes for fixed-arity types whose
         // {@code getNumberOfParametersToConsume} > 1, so multi-token
@@ -788,13 +790,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 RequiredArgumentBuilder.argument("flag_value", flagValueArgumentType());
         valueBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         valueBuilder.suggests(createFlagValueDelegateProvider(command));
-        executor(valueBuilder);
+        executor(command, valueBuilder);
         valueBuilder.redirect(attachPoint);
 
         RequiredArgumentBuilder<BS, ?> flagBuilder = RequiredArgumentBuilder.argument("flag", openFlagType);
         flagBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
         flagBuilder.suggests(createFlagSuggestionProvider(command));
-        executor(flagBuilder);
+        executor(command, flagBuilder);
         flagBuilder.then(valueBuilder.build());
         CommandNode<BS> flagNode = flagBuilder.build();
 
@@ -802,7 +804,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             RequiredArgumentBuilder<BS, ?> switchBuilder = RequiredArgumentBuilder.argument("switch", completeFlagType);
             switchBuilder.requires(new BrigadierRequirement<>(anyFlagVisible::test));
             switchBuilder.suggests(createFlagSuggestionProvider(command));
-            executor(switchBuilder);
+            executor(command, switchBuilder);
             return switchBuilder.build();
         };
 
@@ -1126,13 +1128,50 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return input;
     }
 
-    private void executor(ArgumentBuilder<?, ?> builder) {
+    private void executor(Command<S> rootCommand, ArgumentBuilder<?, ?> builder) {
         builder.executes((context) -> {
-            String input = context.getInput();
             S sender = this.wrapCommandSource(context.getSource());
-            dispatcher.execute(sender, input);
+            dispatcher.execute(sender, ownPartOfLine(rootCommand, context));
             return com.mojang.brigadier.Command.SINGLE_SUCCESS;
         });
+    }
+
+    /**
+     * The part of the line that belongs to {@code rootCommand}, without what a command such as
+     * {@code /execute as Steve run} has before it.
+     *
+     * <p>Every redirect starts a new context. A context at the root of the dispatcher starts with the label of the
+     * command. One behind the value of a flag starts there, so the label is looked for in the text before it.</p>
+     */
+    private String ownPartOfLine(Command<S> rootCommand, CommandContext<?> context) {
+        String line = context.getInput();
+        int contextStart = context.getRange().getStart();
+        int start = context.getRootNode() instanceof RootCommandNode ? contextStart : findLabel(rootCommand, line, contextStart);
+        return line.substring(start, context.getRange().getEnd());
+    }
+
+    /**
+     * Where the label of {@code rootCommand} starts that belongs to the context at {@code contextStart}. A player or
+     * an objective before it may have the same name, so a label that opens the line or follows {@code run} comes first.
+     *
+     * @return the start of the line when there is no label
+     */
+    private int findLabel(Command<S> rootCommand, String line, int contextStart) {
+        int firstMatch = 0;
+        boolean opensCommand = true;
+        for (int start = 0; start < contextStart; start = line.indexOf(' ', start) + 1) {
+            String word = line.substring(start, line.indexOf(' ', start));
+            if (isLabelOf(rootCommand, word)) {
+                if (opensCommand) {
+                    return start;
+                }
+                if (firstMatch == 0) {
+                    firstMatch = start;
+                }
+            }
+            opensCommand = word.equals("run");
+        }
+        return firstMatch;
     }
 
     /** Whether a line that starts with {@code word} runs {@code command}. Platforms also accept {@code namespace:name}. */

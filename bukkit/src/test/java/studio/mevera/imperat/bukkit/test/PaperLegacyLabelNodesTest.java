@@ -32,6 +32,7 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
@@ -64,12 +65,15 @@ class PaperLegacyLabelNodesTest {
 
     @RootCommand({"travel", "go"})
     public static class Travel {
+        private String lastCall;
+
         @Execute
         public void run(
                 BukkitCommandSource source,
                 @Named("place") @Suggest({"spawn", "market"}) String place,
                 @Flag({"speed", "s"}) @Suggest({"slow", "fast"}) String speed
         ) {
+            lastCall = place + " " + speed;
         }
     }
 
@@ -257,6 +261,22 @@ class PaperLegacyLabelNodesTest {
 
         paper.dispatcher().run(player, label + " give @a[name=*]");
         assertEquals("give @a[name=*]", money.lastCall);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"travel", "go", "shop:travel", "shop:go"})
+    void everyLabelRunsBehindExecute(String label) {
+        var travel = new Travel();
+        register(travel);
+
+        for (String time : List.of("first tree", "tree after a data reload")) {
+            for (var line : Map.of("spawn", "spawn null", "spawn -speed fast", "spawn fast", "-speed go spawn", "spawn go").entrySet()) {
+                travel.lastCall = null;
+                paper.dispatcher().withExecute().run(player, "execute as Alex run " + label + " " + line.getKey());
+                assertEquals(line.getValue(), travel.lastCall, line.getKey() + ", " + time);
+            }
+            paper.syncCommands();
+        }
     }
 
     @Test
