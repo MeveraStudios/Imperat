@@ -1,0 +1,5 @@
+# API breaks that were made on purpose since the release that the API is compared with (apiBaselineVersion in
+# build.gradle.kts). Every other break fails checkApiCompatibility, see gradle/api-compatibility.gradle.kts.
+#
+# One break per line: <module> | <break, exactly as the failed check prints it> | <why it is acceptable>
+# Example: core | Method studio.mevera.imperat.Imperat.example(int): METHOD_REMOVED | never worked, always threw
