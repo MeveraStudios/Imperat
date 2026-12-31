@@ -203,6 +203,7 @@ final class MinestomImperatTest {
 
     @Test
     void completesArgumentsThroughMinestom() {
+        assertThat(suggest(console, "/home set ")).contains("base", "farm");
         assertThat(suggest(console, "/home set b")).containsExactly("base");
         assertThat(suggest(console, "/h set f")).containsExactly("farm");
         assertThat(suggest(console, "/home set base cosy -s")).contains("-silent");

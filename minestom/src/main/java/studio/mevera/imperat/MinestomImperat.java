@@ -7,7 +7,9 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class MinestomImperat<S extends MinestomCommandSource> extends BaseImperat<S> {
@@ -58,6 +60,13 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
         MinestomCommandSource platform = new MinestomCommandSource(commandSender);
         CommandSourceMapper mapper = config().sourceMapper();
         return (S) mapper.wrap(platform);
+    }
+
+    /** Until late 2026, Minestom ended the input with a NUL character when nothing of the next argument was typed yet. */
+    @Override
+    public CompletableFuture<List<String>> autoComplete(@NotNull S source, @NotNull String fullCommandLine) {
+        String typed = fullCommandLine.endsWith("\0") ? fullCommandLine.substring(0, fullCommandLine.length() - 1) : fullCommandLine;
+        return super.autoComplete(source, typed);
     }
 
     @Override
