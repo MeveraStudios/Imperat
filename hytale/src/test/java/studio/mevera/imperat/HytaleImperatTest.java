@@ -24,7 +24,6 @@ import com.hypixel.hytale.server.core.plugin.PluginManager;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
-import org.jetbrains.annotations.NotNull;
 import org.joml.Vector3i;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -241,8 +240,7 @@ final class HytaleImperatTest {
 
         @Override
         public GameMode parse(
-                @NotNull studio.mevera.imperat.context.CommandContext<HytaleCommandSource> context,
-                @NotNull Argument<HytaleCommandSource> argument, @NotNull String input
+                studio.mevera.imperat.context.CommandContext<HytaleCommandSource> context, Argument<HytaleCommandSource> argument, String input
         ) {
             return GameMode.Creative;
         }
