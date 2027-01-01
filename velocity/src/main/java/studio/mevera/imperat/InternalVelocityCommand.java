@@ -44,7 +44,7 @@ final class InternalVelocityCommand<P, S extends VelocityCommandSource> implemen
         this.command = command;
         this.meta = createMeta(commandManager);
         this.registration = createRegistration(brigadierManager);
-        this.tree = brigadierManager.parseCommandIntoNode(command);
+        this.tree = brigadierManager.describe(command);
     }
 
     private CommandMeta createMeta(CommandManager commandManager) {

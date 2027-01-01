@@ -2,6 +2,7 @@ package studio.mevera.imperat;
 
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.velocitypowered.api.command.CommandSource;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
@@ -26,6 +27,11 @@ final class VelocityBrigadierManager<S extends VelocityCommandSource> extends Ba
     @Override
     public @NotNull ArgumentType<?> getArgumentType(@NotNull Argument<S> parameter) {
         return getStringArgType(parameter);
+    }
+
+    /** Everything that {@code command} has for anyone, to be cut down to what one player gets by {@link PlayerCommandTree}. */
+    LiteralCommandNode<CommandSource> describe(Command<S> command) {
+        return createDetailedTree(command, command.getName());
     }
 
     /** Completes everything that is typed behind the label of {@code command}. */
