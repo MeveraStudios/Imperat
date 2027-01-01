@@ -104,8 +104,9 @@ public enum BukkitCapability {
     /**
      * The universal fallback — register commands on Bukkit's
      * {@code SimpleCommandMap} via reflection. No Brigadier integration:
-     * tab completion goes through {@code TabCompleter} on the registered
-     * Bukkit command, calling Imperat's auto-completer synchronously.
+     * the registered Bukkit command completes itself on the main thread,
+     * which waits for Imperat's auto-completer. For players on Paper 1.13+
+     * the asynchronous {@code AsyncTabCompleteEvent} does that instead.
      *
      * <ul>
      *   <li><b>Range:</b> 1.8+</li>
