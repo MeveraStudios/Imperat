@@ -48,11 +48,19 @@ final class ArgumentDecorator<T> extends Argument<T> {
 
     @Override
     public @NotNull T parse(@NotNull CommandSender sender, @NotNull String input) throws ArgumentSyntaxException {
+        return parse(argument, sender, input);
+    }
+
+    /** Minestom only expects syntax exceptions from a parser, but some of its own let others through. */
+    static <T> T parse(Argument<T> argument, CommandSender sender, String input) throws ArgumentSyntaxException {
         try {
             return argument.parse(sender, input);
         } catch (InvalidKeyException notAKey) {
-            // Minestom only expects syntax exceptions here, but its item and particle arguments let this one through.
+            // from items, particles and entity types, such as "a:b:c"
             throw new ArgumentSyntaxException("Invalid resource location", input, INVALID_INPUT);
+        } catch (StringIndexOutOfBoundsException endsTooEarly) {
+            // from NBT and the components of items, such as "{a:"
+            throw new ArgumentSyntaxException("Unexpected end of input", input, INVALID_INPUT);
         }
     }
 
