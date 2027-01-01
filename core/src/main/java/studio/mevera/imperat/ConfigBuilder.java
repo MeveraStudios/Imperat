@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.base.AnnotationReplacer;
@@ -356,6 +357,18 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     public B annotations(Consumer<AnnotationsConfig<S>> consumer) {
         consumer.accept(new AnnotationsConfig<>(config));
+        return (B) this;
+    }
+
+    /**
+     * Sets the mode of the {@code String} arguments that choose none of their own with
+     * {@link studio.mevera.imperat.annotations.types.ReadAs @ReadAs}, {@link StringMode#ANY_QUOTED} by default.
+     *
+     * @throws IllegalArgumentException for {@link StringMode#GREEDY}, which only single arguments can have
+     * @since 4.5.0
+     */
+    public B stringMode(@NotNull StringMode mode) {
+        config.setStringMode(mode);
         return (B) this;
     }
 

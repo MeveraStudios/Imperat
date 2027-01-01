@@ -249,7 +249,7 @@ final class CommandMethodCheck {
             CommandParameter next = mostCertain(positional.subList(i + 1, positional.size()));
             String message = "Argument '" + greedy.name() + "' takes the rest of the input, so no argument like '" + next.name()
                                      + "' can follow it";
-            AnnotationMirror annotation = find(greedy.element(), ImperatAnnotations.GREEDY);
+            AnnotationMirror annotation = ImperatAnnotations.greedy(greedy.element());
             if (annotation != null) {
                 boolean unlimited = ImperatAnnotations.number(annotation, "limit", Integer.class, -1) == -1;
                 if (!unlimited || valueTypes.isLimitedNumber(greedy.valueType())) {
@@ -285,7 +285,7 @@ final class CommandMethodCheck {
                 boolean sameName = parameter.name().equals(greedy.name())
                                            || i == index && parameter.declaredName() == null && greedy.declaredName() == null;
                 if (sameName && types.isSameType(parameter.type(), greedy.type())
-                            && !has(parameter.element(), ImperatAnnotations.GREEDY)) {
+                            && ImperatAnnotations.greedy(parameter.element()) == null) {
                     return true;
                 }
             }

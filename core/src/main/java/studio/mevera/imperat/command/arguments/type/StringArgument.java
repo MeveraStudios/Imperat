@@ -1,5 +1,10 @@
 package studio.mevera.imperat.command.arguments.type;
 
+import org.jetbrains.annotations.ApiStatus;
+import studio.mevera.imperat.responses.ResponseKey;
+import studio.mevera.imperat.exception.ArgumentParseException;
+import studio.mevera.imperat.context.QuoteStyle;
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -25,12 +30,42 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
 
     @Override
     public String parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor) throws CommandException {
-        String input = isGreedy(argument) ? cursor.collectRemainingAsTyped() : cursor.nextOrNull();
+        boolean greedy = isGreedy(argument);
+        if (!greedy) {
+            checkQuotes(context, argument, cursor);
+        }
+        String input = greedy ? cursor.collectRemainingAsTyped() : cursor.nextOrNull();
         // An empty named value was supplied on purpose, unlike an empty token in a typed line.
         if (input == null || input.isEmpty() && !(context.arguments() instanceof NamedArgumentInput)) {
             throw new IllegalArgumentException("Input is empty");
         }
         return input;
+    }
+
+    /**
+     * Rejects the next token if it was typed in quotes that the mode of the argument does not allow. A platform with a
+     * String type of its own has to call this, too.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public static <S extends CommandSource> void checkQuotes(
+            @NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor
+    ) throws ArgumentParseException {
+        StringMode mode = argument.stringMode() != null ? argument.stringMode() : context.imperatConfig().getStringMode();
+        QuoteStyle typed = cursor.peekQuoteStyle();
+        if (mode == StringMode.DOUBLE_QUOTED_ONLY && typed == QuoteStyle.SINGLE) {
+            throw wrongQuote(cursor, "double");
+        }
+        if (mode == StringMode.SINGLE_QUOTED_ONLY && typed == QuoteStyle.DOUBLE) {
+            throw wrongQuote(cursor, "single");
+        }
+    }
+
+    private static <S extends CommandSource> ArgumentParseException wrongQuote(Cursor<S> cursor, String allowed) {
+        var error = new ArgumentParseException(ResponseKey.WRONG_QUOTE, cursor.peek());
+        error.withPlaceholder("quote", allowed);
+        return error;
     }
 
     @Override

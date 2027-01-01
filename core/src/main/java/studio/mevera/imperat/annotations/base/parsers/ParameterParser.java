@@ -1,5 +1,8 @@
 package studio.mevera.imperat.annotations.base.parsers;
 
+import studio.mevera.imperat.command.arguments.InputArgument;
+import studio.mevera.imperat.command.arguments.StringMode;
+import studio.mevera.imperat.annotations.types.ReadAs;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.annotations.base.AnnotationHelper;
@@ -76,7 +79,12 @@ final class ParameterParser<S extends CommandSource> {
         // Build base argument using Argument.of() factory
         String name = param.getName();
         boolean optional = param.isOptional();
-        boolean greedy = param.getAnnotation(Greedy.class) != null;
+        boolean greedyAnnotation = param.getAnnotation(Greedy.class) != null;
+        ReadAs readAs = param.getAnnotation(ReadAs.class);
+        if (greedyAnnotation && readAs != null && readAs.value() != StringMode.GREEDY) {
+            throw new IllegalStateException("@ReadAs on '" + name + "': @Greedy cannot be combined with " + readAs.value());
+        }
+        boolean greedy = greedyAnnotation || readAs != null && readAs.value() == StringMode.GREEDY;
 
         // Collect validators
         List<ArgValidator<S>> validators = parseValidators(param);
@@ -126,6 +134,10 @@ final class ParameterParser<S extends CommandSource> {
             argument.setFormat(config.replacePlaceholders(formatAnn.value()));
         }
 
+
+        if (readAs != null) {
+            ((InputArgument<S>) argument).readAs(readAs.value());
+        }
 
         argument = AnnotationArgumentDecorator.decorate(
                 argument, param

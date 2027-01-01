@@ -1,5 +1,6 @@
 package studio.mevera.imperat.annotations.parameters;
 
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
@@ -39,6 +40,11 @@ public final class AnnotationArgumentDecorator<S extends CommandSource> extends 
             ParameterElement element
     ) {
         return new AnnotationArgumentDecorator<>(parameter, element);
+    }
+
+    @Override
+    public @Nullable StringMode stringMode() {
+        return parameter.stringMode();
     }
 
     @Override

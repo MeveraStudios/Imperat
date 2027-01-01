@@ -1,10 +1,12 @@
 package studio.mevera.imperat.command.arguments.type;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.QuoteStyle;
 
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -116,6 +118,22 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
     }
 
     /**
+     * A cursor over the value of a flag, which are the tokens in the range {@code [from, to)} of {@code input}. It knows
+     * how they were quoted, and its typed text is the tokens joined, without the quotes.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    static <S extends CommandSource> Cursor<S> flagValue(
+            @NotNull CommandContext<S> context,
+            @NotNull ArgumentInput input,
+            int from,
+            int to
+    ) {
+        return new CursorImpl<>(context, List.copyOf(input.subList(from, to)), input, from, 0, false);
+    }
+
+    /**
      * Convenience for delegating to an inner argument type with a single
      * already-known token (default-value parsing, value-flag parsing, etc.).
      * Returns a fresh cursor positioned at the start of the one-token list.
@@ -221,6 +239,17 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
      */
     @NotNull
     String slice(int from, int to);
+
+    /**
+     * How the next token was quoted in the typed line, {@link QuoteStyle#UNKNOWN} if that is not known or no token is
+     * left.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    default @NotNull QuoteStyle peekQuoteStyle() {
+        return QuoteStyle.UNKNOWN;
+    }
 
     /**
      * Returns the text that the tokens in the half-open range {@code [from, to)} come from, exactly as the

@@ -34,6 +34,7 @@ final class ImperatAnnotations {
     static final String FLAG = "Flag";
     static final String SWITCH = "Switch";
     static final String GREEDY = "Greedy";
+    static final String READ_AS = "ReadAs";
     static final String OPTIONAL = "Optional";
     static final String DEFAULT = "Default";
     static final String DEFAULT_PROVIDER = "DefaultProvider";
@@ -125,6 +126,22 @@ final class ImperatAnnotations {
     /** Whether {@code value()} is {@code {}}. */
     static boolean isEmptyArray(AnnotationMirror mirror) {
         return value(mirror, "value").map(AnnotationValue::getValue).orElse(null) instanceof List<?> values && values.isEmpty();
+    }
+
+    /** The name of the mode that {@code @ReadAs} of the element declares, or {@code null}. */
+    static String stringMode(Element element) {
+        AnnotationMirror annotation = find(element, READ_AS);
+        if (annotation == null) {
+            return null;
+        }
+        Object mode = value(annotation, "value").map(AnnotationValue::getValue).orElse(null);
+        return mode instanceof VariableElement constant ? constant.getSimpleName().toString() : null;
+    }
+
+    /** The annotation that makes the element greedy, {@code @Greedy} or {@code @ReadAs(GREEDY)}, or {@code null}. */
+    static AnnotationMirror greedy(Element element) {
+        AnnotationMirror annotation = find(element, GREEDY);
+        return annotation != null || !"GREEDY".equals(stringMode(element)) ? annotation : find(element, READ_AS);
     }
 
     /** The strings of {@code value()}, without those that the compiler cannot resolve. */

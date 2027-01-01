@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.base.AnnotationReplacer;
@@ -512,6 +513,25 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
     @Nullable Object getCoroutineScope();
 
     boolean hasCoroutineScope();
+
+    /**
+     * The mode of the {@code String} arguments that choose none of their own.
+     *
+     * @since 4.5.0
+     */
+    default @NotNull StringMode getStringMode() {
+        return StringMode.ANY_QUOTED;
+    }
+
+    /**
+     * Sets the mode of the {@code String} arguments that choose none of their own.
+     *
+     * @throws IllegalArgumentException for {@link StringMode#GREEDY}, which only single arguments can have
+     * @since 4.5.0
+     */
+    default ImperatConfig<S> setStringMode(@NotNull StringMode mode) {
+        throw new UnsupportedOperationException("This configuration has a fixed string mode");
+    }
 
     ImperatConfig<S> setCommandParsingMode(CommandParsingMode mode);
 

@@ -143,4 +143,20 @@ public final class FlagValueDrain {
     public static <S extends CommandSource> @NotNull Cursor<S> cursor(@NotNull CommandContext<S> ctx, @NotNull List<String> tokens) {
         return Cursor.of(ctx, tokens);
     }
+
+    /**
+     * Like {@link #cursor(CommandContext, List)}, but for the value of the flag at {@code flagIndex} of
+     * {@code stream}: the cursor knows how it was typed, which the quoting rules of a value need.
+     *
+     * @param flagIndex the index of the flag token in the stream; its value is behind that token, or a part of it
+     *                  like in {@code --name=value}
+     * @since 4.5.0
+     */
+    public static <S extends CommandSource> @NotNull Cursor<S> cursor(
+            @NotNull RawInputStream<S> stream,
+            int flagIndex,
+            @NotNull List<String> tokens
+    ) {
+        return stream.flagValueCursor(flagIndex, tokens.size());
+    }
 }

@@ -138,6 +138,17 @@ public interface ArgumentInput extends List<String>, Cloneable {
     }
 
     /**
+     * How the argument at {@code index} was quoted, {@link QuoteStyle#UNKNOWN} if this input was not made from a line
+     * or was changed since.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    default @NotNull QuoteStyle quoteStyleAt(int index) {
+        return QuoteStyle.UNKNOWN;
+    }
+
+    /**
      * Returns an independent copy of this argument stack.
      *
      * @return A copy of this argument stack

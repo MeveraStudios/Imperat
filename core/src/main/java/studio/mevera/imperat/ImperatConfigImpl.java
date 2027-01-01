@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.base.AnnotationReplacer;
@@ -222,6 +223,21 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     @Override
     public boolean isStrictAmbiguityResolutionEnabled() {
         return behavioralOptionRegistry.getOptionValue(BehaviouralOptionKey.STRICT_AMBIGUITY_RESOLUTION);
+    }
+
+    @Override
+    public @NotNull StringMode getStringMode() {
+        return behavioralOptionRegistry.getOptionValue(BehaviouralOptionKey.STRING_MODE);
+    }
+
+    @Override
+    public ImperatConfig<S> setStringMode(@NotNull StringMode mode) {
+        Preconditions.notNull(mode, "mode");
+        if (mode == StringMode.GREEDY) {
+            throw new IllegalArgumentException("GREEDY cannot be the mode of all String arguments, use @ReadAs or @Greedy");
+        }
+        behavioralOptionRegistry.setOption(BehaviouralOptionKey.STRING_MODE, mode);
+        return this;
     }
 
     @Override

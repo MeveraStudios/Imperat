@@ -38,6 +38,8 @@ import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.Permission;
+import studio.mevera.imperat.annotations.types.ReadAs;
+import studio.mevera.imperat.command.arguments.StringMode;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
@@ -81,6 +83,29 @@ final class MinestomImperatTest {
                                   permission == null || source.isConsole() || ((TestPlayer) source.origin()).permissions.contains(permission))
                           .build();
         imperat.registerCommand(command);
+    }
+
+    /** Minestom has a String type of its own, which follows the string modes too. */
+    @Test
+    void stringModeRejectsTheOtherQuote() {
+        var strict = new StrictCommand();
+        imperat.registerCommand(strict);
+
+        imperat.execute(imperat.wrapSender(console), "strict 'a'");
+        assertThat(strict.seen).isNull();
+        imperat.execute(imperat.wrapSender(console), "strict \"a\"");
+        assertThat(strict.seen).isEqualTo("a");
+    }
+
+    @RootCommand("strict")
+    public static final class StrictCommand {
+
+        private String seen;
+
+        @Execute
+        public void run(MinestomCommandSource source, @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) String name) {
+            seen = name;
+        }
     }
 
     @AfterEach

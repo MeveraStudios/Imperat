@@ -1,5 +1,7 @@
 package studio.mevera.imperat.annotations.parameters;
 
+import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -104,6 +106,11 @@ public final class NumericArgumentDecorator<S extends CommandSource> extends Inp
     @ApiStatus.Internal
     public boolean hasSuggestionsFromRange() {
         return getSuggestionResolver() != null && parameter.getSuggestionResolver() == null;
+    }
+
+    @Override
+    public @Nullable StringMode stringMode() {
+        return parameter.stringMode();
     }
 
 }

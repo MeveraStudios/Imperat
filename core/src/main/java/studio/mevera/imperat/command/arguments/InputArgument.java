@@ -41,6 +41,7 @@ public abstract class InputArgument<S extends CommandSource> implements Argument
     protected PermissionsData permissionsData;
     protected Description description;
     protected int index;
+    private @Nullable StringMode stringMode;
 
     protected InputArgument(
             String name,
@@ -204,6 +205,36 @@ public abstract class InputArgument<S extends CommandSource> implements Argument
                                              : inputType instanceof CompletableFutureArgument<?, ?> future ? future.getValueType()
                                              : null;
         return wrapped instanceof MappedArgument<?, ?, ?> && readsString(wrapped);
+    }
+
+    @Override
+    public @Nullable StringMode stringMode() {
+        return stringMode;
+    }
+
+    /**
+     * Sets the mode this argument is read with.
+     *
+     * @throws IllegalStateException if the argument cannot be read that way
+     */
+    @ApiStatus.Internal
+    public void readAs(@NotNull StringMode mode) {
+        boolean valueFlag = isFlag() && !asFlagParameter().isSwitch();
+        ArgumentType<S, ?> valueType = valueFlag ? asFlagParameter().flagData().inputType() : type;
+        if (isFlag() && !valueFlag || !readsString(valueType)) {
+            throw invalidMode("only a String can have a mode");
+        }
+        if (greedy && mode != StringMode.GREEDY) {
+            throw invalidMode("a greedy argument cannot have the mode " + mode);
+        }
+        if (valueFlag && mode == StringMode.GREEDY) {
+            throw invalidMode("the value of a flag cannot be greedy");
+        }
+        this.stringMode = mode;
+    }
+
+    private IllegalStateException invalidMode(String reason) {
+        return new IllegalStateException("@ReadAs on '" + name + "': " + reason);
     }
 
     @Override

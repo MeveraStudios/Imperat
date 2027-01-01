@@ -3,6 +3,7 @@ package studio.mevera.imperat.util;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.QuoteStyle;
 import studio.mevera.imperat.context.TypedToken;
 
 import java.util.ArrayList;
@@ -66,15 +67,18 @@ public final class StringUtils {
         for (int i = 0; i < chars.length; i++) {
             char c = chars[i];
 
-            if (isQuoteChar(c) && i != chars.length - 1 && builder.isEmpty()) {
+            if (isQuoteChar(c) && i != chars.length - 1 && (builder.isEmpty() || isInlineFlagHead(builder))) {
                 // Quoted span: scan ahead for the matching end quote, honouring
-                // backslash escapes (\" → literal ", \\ → literal \). Only
-                // treats this as a quote opener when the builder is empty —
-                // mid-token quotes (e.g. foo"bar") are kept as literal chars
-                // so identifier-like inputs are not split unexpectedly.
+                // backslash escapes (\" → literal ", \\ → literal \). A quote
+                // opens a span at the start of a token, or right behind the `=` of
+                // a flag (--name="a b"). Other mid-token quotes (e.g. foo"bar") are
+                // kept as literal chars so identifier-like inputs are not split
+                // unexpectedly.
                 int endQuoteIndex = findClosingQuote(argumentsInOneLine, i + 1, c);
 
-                if (endQuoteIndex != -1) {
+                // Quotes behind a `=` count only if they surround the whole value.
+                if (endQuoteIndex != -1 && (builder.isEmpty() || endsWord(argumentsInOneLine, endQuoteIndex))) {
+                    int tokenStart = i - builder.length();
                     int j = i + 1;
                     while (j < endQuoteIndex) {
                         char ch = chars[j];
@@ -89,7 +93,8 @@ public final class StringUtils {
                         builder.append(ch);
                         j++;
                     }
-                    toCollect.add(new TypedToken(builder.toString(), i, endQuoteIndex + 1));
+                    QuoteStyle style = c == SINGLE_QUOTE ? QuoteStyle.SINGLE : QuoteStyle.DOUBLE;
+                    toCollect.add(new TypedToken(builder.toString(), tokenStart, endQuoteIndex + 1, style));
                     i = endQuoteIndex;
                     builder = new StringBuilder();
                     continue;
@@ -148,13 +153,24 @@ public final class StringUtils {
         return -1;
     }
 
+    /** Whether {@code head} is a flag and its {@code =}, so that the value of the flag comes next. */
+    private static boolean isInlineFlagHead(CharSequence head) {
+        String text = head.toString();
+        return !text.isEmpty() && text.indexOf('=') == text.length() - 1 && Patterns.isInputFlag(text);
+    }
+
+    private static boolean endsWord(String line, int index) {
+        return index + 1 == line.length() || Character.isWhitespace(line.charAt(index + 1));
+    }
+
     public static ArgumentInput parseToQueue(String argumentsInOneLine, boolean autoCompletion) {
         return parseToQueue(argumentsInOneLine, autoCompletion, false);
     }
 
     /**
      * Where a token ends when {@code line} is split like {@link #parseToQueue(String, boolean)} splits it. A quoted
-     * span ends with its closing quote, even without whitespace behind that.
+     * span ends with its closing quote, even without whitespace behind that. The quoted value of a flag, as in
+     * {@code --name="a b"}, is a part of the token of the flag.
      *
      * @param line the line the token is in
      * @param start the index of its first character, which is not whitespace
@@ -169,6 +185,13 @@ public final class StringUtils {
         }
         int end = start + 1;
         while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
+            char ch = line.charAt(end);
+            if (isQuoteChar(ch) && isInlineFlagHead(line.substring(start, end))) {
+                int closing = findClosingQuote(line, end + 1, ch);
+                if (closing != -1 && endsWord(line, closing)) {
+                    return closing + 1;
+                }
+            }
             end++;
         }
         return end;

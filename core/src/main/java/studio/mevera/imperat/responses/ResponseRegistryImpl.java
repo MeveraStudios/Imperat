@@ -23,6 +23,12 @@ final class ResponseRegistryImpl implements ResponseRegistry {
 
         // InvalidEnumException: String input, Class<? extends Enum> enumType
         registerResponse(
+                new Response(ResponseKey.WRONG_QUOTE, () -> "Invalid quoting for '%input%', use %quote% quotes")
+                        .addPlaceholder("input")
+                        .addPlaceholder("quote")
+                        .addContextPlaceholders()
+        );
+        registerResponse(
                 new Response(ResponseKey.INVALID_ENUM, () -> "Invalid %enum_type% '%input%'")
                         .addPlaceholder("input")
                         .addPlaceholder("enum_type")

@@ -24,6 +24,7 @@ public sealed class ArgumentBuilder<S extends CommandSource, T> permits FlagArgu
     protected Description description = Description.EMPTY;
     private @NotNull DefaultValueProvider valueSupplier;
     private SuggestionProvider<S> suggestionProvider = null;
+    protected @Nullable StringMode stringMode;
 
     ArgumentBuilder(String name, ArgumentType<S, T> type, boolean optional, boolean greedy) {
         this.name = name;
@@ -83,12 +84,25 @@ public sealed class ArgumentBuilder<S extends CommandSource, T> permits FlagArgu
         return this;
     }
 
+    /**
+     * @since 4.5.0
+     */
+    public ArgumentBuilder<S, T> stringMode(@NotNull StringMode stringMode) {
+        Preconditions.notNull(stringMode, "stringMode");
+        this.stringMode = stringMode;
+        return this;
+    }
+
     public Argument<S> build() {
-        return Argument.of(
+        Argument<S> argument = Argument.of(
                 name, type, permission, description,
-                optional, greedy, valueSupplier,
+                optional, greedy || stringMode == StringMode.GREEDY, valueSupplier,
                 suggestionProvider, validators
         );
+        if (stringMode != null) {
+            ((InputArgument<S>) argument).readAs(stringMode);
+        }
+        return argument;
     }
 
 }

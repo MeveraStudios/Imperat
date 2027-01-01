@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.QuoteStyle;
 
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -21,6 +22,8 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     /** Where the tokens come from, starting at {@link #inputStart}, or {@code null} if that is unknown. */
     private final @Nullable ArgumentInput input;
     private final int inputStart;
+    /** Whether {@link #textAsTyped} reads the line, or joins the tokens although their quotes are known. */
+    private final boolean readsLine;
     private int position;
 
     CursorImpl(
@@ -30,6 +33,18 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
             int inputStart,
             int position
     ) {
+        this(context, tokens, input, inputStart, position, true);
+    }
+
+    CursorImpl(
+            @NotNull CommandContext<S> context,
+            @NotNull List<String> tokens,
+            @Nullable ArgumentInput input,
+            int inputStart,
+            int position,
+            boolean readsLine
+    ) {
+        this.readsLine = readsLine;
         this.context = context;
         this.tokens = tokens;
         this.input = input;
@@ -130,8 +145,13 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     }
 
     @Override
+    public @NotNull QuoteStyle peekQuoteStyle() {
+        return input == null || position >= tokens.size() ? QuoteStyle.UNKNOWN : input.quoteStyleAt(inputStart + position);
+    }
+
+    @Override
     public @NotNull String textAsTyped(int from, int to) {
-        if (input == null) {
+        if (input == null || !readsLine) {
             return slice(from, to);
         }
         requireRange(from, to);
@@ -150,14 +170,14 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
     public @NotNull Cursor<S> split(int count) {
         requireRemaining(count);
         List<String> taken = List.copyOf(tokens.subList(position, position + count));
-        Cursor<S> split = new CursorImpl<>(context, taken, input, inputStart + position, 0);
+        Cursor<S> split = new CursorImpl<>(context, taken, input, inputStart + position, 0, readsLine);
         position += count;
         return split;
     }
 
     @Override
     public @NotNull Cursor<S> snapshot() {
-        return new CursorImpl<>(context, tokens, input, inputStart, position);
+        return new CursorImpl<>(context, tokens, input, inputStart, position, readsLine);
     }
 
     @Override

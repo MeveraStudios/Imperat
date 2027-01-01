@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import studio.mevera.imperat.command.arguments.type.StringArgument;
 import net.minestom.server.command.builder.exception.ArgumentSyntaxException;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
@@ -44,6 +45,9 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
             throws CommandException {
         // The cursor may go on behind this argument, so a type with a fixed number of tokens takes no more than those.
         // If there are fewer, Minestom's parser says what is missing.
+        if (type == String.class && !argument.isGreedyString()) {
+            StringArgument.checkQuotes(context, argument, cursor);
+        }
         String input;
         if (readsTextAsTyped(argument)) {
             input = cursor.collectRemainingAsTyped();

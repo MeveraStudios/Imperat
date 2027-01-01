@@ -60,6 +60,10 @@ final class ValueTypes {
                        || name.equals(CHARACTER) || name.equals(TEXT) || isEnum(type);
     }
 
+    boolean isText(TypeMirror type) {
+        return boxedName(type).equals(TEXT);
+    }
+
     /** Whether the type takes the rest of the input unless the plugin registers another one for it. */
     boolean takesEverything(TypeMirror type) {
         return type.getKind() == TypeKind.ARRAY || isSubclass(type, "java.util.Collection") || isSubclass(type, "java.util.Map");

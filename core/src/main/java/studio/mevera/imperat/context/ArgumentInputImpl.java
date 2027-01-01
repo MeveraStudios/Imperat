@@ -71,6 +71,11 @@ class ArgumentInputImpl extends ArrayList<String> implements ArgumentInput {
         return originalRaw.substring(typedTokens.get(from).start(), typedTokens.get(to - 1).end());
     }
 
+    @Override
+    public @NotNull QuoteStyle quoteStyleAt(int index) {
+        return isAsTyped() && index >= 0 && index < size() ? typedTokens.get(index).quoteStyle() : QuoteStyle.UNKNOWN;
+    }
+
     /** Whether this list still holds the tokens of the original line, so that their places in it apply. */
     private boolean isAsTyped() {
         if (typedTokens.size() != size()) {
