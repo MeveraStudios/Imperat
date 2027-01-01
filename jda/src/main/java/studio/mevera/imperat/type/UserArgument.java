@@ -19,7 +19,16 @@ import java.util.concurrent.TimeoutException;
 /**
  * A Discord user, given as a mention ({@code <@id>}) or an ID. Users the command already carries
  * (a slash option, a mention in the message) are found even when they are not cached; any other ID
- * (a text command's typed ID of someone Axyon hasn't seen, who left, or never joined) is fetched from Discord.
+ * (a text command's typed ID of someone the bot hasn't seen, who left, or never joined) is fetched from Discord.
+ *
+ * <p>For a received slash or text command, Imperat fetches these users before it runs the command, and no thread
+ * waits for them. The command then runs on another thread than the one that received it. Only when the bot runs a
+ * command itself, such as with {@code imperat.execute(...)}, does parsing hold the calling thread until Discord
+ * answers, for 5 seconds at most. Do not do that on a thread that JDA delivers events or answers on.</p>
+ *
+ * <p>The same wait is left in two cases that cannot be known beforehand: a {@code CompletableFuture<User>}
+ * parameter fetches on the worker thread that completes it, and an ID that a command processor puts into the
+ * input is fetched while parsing.</p>
  */
 public final class UserArgument extends SimpleArgumentType<JdaCommandSource, User> {
 
@@ -41,7 +50,7 @@ public final class UserArgument extends SimpleArgumentType<JdaCommandSource, Use
         }
         JdaCommandSource source = context.source();
         User user = source.origin() == null ? jda.getUserById(id) : source.findUser(id);
-        if (user == null) {
+        if (user == null && !source.hasLookedUpUser(id)) {
             user = retrieve(id);
         }
         if (user == null) {
@@ -50,7 +59,7 @@ public final class UserArgument extends SimpleArgumentType<JdaCommandSource, Use
         return user;
     }
 
-    /** The user from Discord; null when Discord has no such user or doesn't answer in time. */
+    /** Waits for the user from Discord; null when Discord has no such user or doesn't answer in time. */
     @Nullable User retrieve(long id) {
         try {
             return jda.retrieveUserById(id).submit().get(LOOKUP_SECONDS, TimeUnit.SECONDS);

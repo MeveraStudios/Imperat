@@ -19,10 +19,15 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.CommandSource;
 
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -46,6 +51,10 @@ public final class JdaCommandSource implements CommandSource {
     private final @Nullable JdaPrivateReplier privateReplier;
     private final String label;
     private final String commandPath;
+    /** What Discord answered when it was asked for a user before the command ran; empty if it gave none. */
+    private final Map<Long, Optional<User>> lookedUpUsers;
+    /** Only set while {@link JdaUserLookup} finds out which users the command needs. */
+    private final @Nullable MissingUsers missingUsers;
     /** Slash only: completes once JDA has the latest answer. JDA sends answers in the order it gets them. */
     private final AtomicReference<CompletableFuture<Void>> latestAnswer =
             new AtomicReference<>(CompletableFuture.completedFuture(null));
@@ -60,13 +69,27 @@ public final class JdaCommandSource implements CommandSource {
             @Nullable MessageReceivedEvent message,
             @Nullable JdaPrivateReplier privateReplier,
             String label,
-            String commandPath
+            String commandPath,
+            Map<Long, Optional<User>> lookedUpUsers,
+            @Nullable MissingUsers missingUsers
     ) {
         this.slash = slash;
         this.message = message;
         this.privateReplier = privateReplier;
         this.label = label;
         this.commandPath = commandPath;
+        this.lookedUpUsers = lookedUpUsers;
+        this.missingUsers = missingUsers;
+    }
+
+    private JdaCommandSource(
+            @Nullable SlashCommandInteractionEvent slash,
+            @Nullable MessageReceivedEvent message,
+            @Nullable JdaPrivateReplier privateReplier,
+            String label,
+            String commandPath
+    ) {
+        this(slash, message, privateReplier, label, commandPath, new ConcurrentHashMap<>(), null);
     }
 
     /** A slash command source. */
@@ -95,6 +118,11 @@ public final class JdaCommandSource implements CommandSource {
 
     static JdaCommandSource dummy() {
         return new JdaCommandSource(null, null, null, "", "");
+    }
+
+    /** The same source for a trial parse: it notes the users that have to be fetched, and has none of them. */
+    JdaCommandSource noting(MissingUsers missing) {
+        return new JdaCommandSource(slash, message, privateReplier, label, commandPath, lookedUpUsers, missing);
     }
 
     // ---------------------------------------------------------------- what ran the command
@@ -183,11 +211,43 @@ public final class JdaCommandSource implements CommandSource {
 
     /**
      * A user the invocation already resolved: a slash option's user or a mentioned user.
-     * Falls back to the JDA cache.
+     * Falls back to the JDA cache, then to the users that were fetched from Discord for this command's arguments.
      */
     public @Nullable User findUser(long id) {
         User found = fromInvocation(id, OptionMapping::getAsUser, m -> m.getMentions().getUsers());
-        return found != null ? found : jda().getUserById(id);
+        if (found == null) {
+            found = jda().getUserById(id);
+        }
+        return found != null ? found : lookedUpUsers.getOrDefault(id, Optional.empty()).orElse(null);
+    }
+
+    /**
+     * Whether Discord was asked for this user before the command ran. If {@link #findUser} has no such user then,
+     * Discord does not know them or did not answer in time, and there is no point in asking again.
+     *
+     * <p>Also {@code true} while Imperat parses a command only to find out which users to ask for. It notes the ID then.</p>
+     *
+     * <p>This is for {@link studio.mevera.imperat.type.UserArgument}. A type of your own gets its users best by
+     * delegating to that one.</p>
+     *
+     * @param id the user's ID
+     * @return whether an argument type must not fetch the user itself
+     * @since 4.5.0
+     */
+    public boolean hasLookedUpUser(long id) {
+        if (lookedUpUsers.containsKey(id)) {
+            return true;
+        }
+        if (missingUsers == null) {
+            return false;
+        }
+        missingUsers.add(id);
+        return true;
+    }
+
+    /** Takes what Discord answered when it was asked for a user, {@code null} if it gave none. */
+    void addLookedUpUser(long id, @Nullable User user) {
+        lookedUpUsers.put(id, Optional.ofNullable(user));
     }
 
     /** A member the invocation already resolved, falling back to the server's member cache. */
@@ -426,5 +486,23 @@ public final class JdaCommandSource implements CommandSource {
             throw new IllegalStateException("This source has no event (a dummy source)");
         }
         return message;
+    }
+
+    /** The users a trial parse would have to fetch. */
+    static final class MissingUsers {
+
+        private final Thread parsing = Thread.currentThread();
+        private final Set<Long> ids = new LinkedHashSet<>();
+
+        /** A {@code CompletableFuture} argument asks on a worker thread. Its handler starts without the user, so nobody waits for that one. */
+        private void add(long id) {
+            if (Thread.currentThread() == parsing) {
+                ids.add(id);
+            }
+        }
+
+        Set<Long> ids() {
+            return ids;
+        }
     }
 }
