@@ -25,10 +25,10 @@ import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.SuggestionContext;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Only one of several optional arguments has a node beside that of a greedy text. Brigadier and Imperat may disagree
@@ -39,7 +39,7 @@ import java.util.Map;
 class BukkitBrigadierOptionalsBesideGreedyTest {
 
     /** The names of the arguments whose {@link Counted} provider was asked. */
-    private static final List<String> ASKED = new ArrayList<>();
+    private static final List<String> ASKED = new CopyOnWriteArrayList<>();
 
     /** Suggests a word made of the name of the argument. */
     public static final class Counted implements studio.mevera.imperat.providers.SuggestionProvider<BukkitCommandSource> {

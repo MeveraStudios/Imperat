@@ -11,6 +11,7 @@ import net.dv8tion.jda.api.requests.ErrorResponse;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.command.suggestions.SuggestionTasks;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -59,7 +61,7 @@ final class SlashAutoCompleter<S extends JdaCommandSource> {
                 });
     }
 
-    private CompletableFuture<List<String>> suggest(CommandAutoCompleteInteractionEvent event, Command<S> command) {
+    private CompletableFuture<List<Suggestion>> suggest(CommandAutoCompleteInteractionEvent event, Command<S> command) {
         SlashCommandMapper.SlashMapping mapping = imperat.getSlashMapping(event.getName());
         SlashCommandMapper.Invocation invocation = mapping == null
                                                            ? null
@@ -72,14 +74,14 @@ final class SlashAutoCompleter<S extends JdaCommandSource> {
         SuggestionContext<S> context = imperat.config().getContextFactory().createSuggestionContext(
                 imperat, imperat.wrapSender(event), command, event.getName(),
                 NamedArgumentInput.toComplete(invocation.path(), readOptions(event, invocation), focused));
-        CompletableFuture<List<String>> suggestions;
+        CompletableFuture<List<Suggestion>> suggestions;
         try {
-            suggestions = command.autoCompleter().autoComplete(context);
+            suggestions = command.autoCompleter().autoCompleteWithTooltips(context);
         } catch (RuntimeException failure) {
             suggestions = CompletableFuture.failedFuture(failure);
         }
         return suggestions.exceptionally(failure -> {
-            imperat.config().handleExecutionError(failure, context, AutoCompleter.class, "autoComplete(context)");
+            imperat.config().handleExecutionError(failure, context, AutoCompleter.class, "autoCompleteWithTooltips(context)");
             return List.of();
         });
     }
@@ -109,12 +111,19 @@ final class SlashAutoCompleter<S extends JdaCommandSource> {
     /** The same text as in the finished command. Until then, Discord only sends the ID of a user, role or channel. */
     private static String textOf(OptionMapping option, OptionLimits limits) {
         return switch (option.getType()) {
-            case BOOLEAN, INTEGER, NUMBER -> JdaSlashCommandListener.mapOption(option, limits);
+            case BOOLEAN -> JdaSlashCommandListener.mapOption(option, limits);
+            case INTEGER, NUMBER -> {
+                try {
+                    yield JdaSlashCommandListener.mapOption(option, limits);
+                } catch (NumberFormatException unfinished) {
+                    yield option.getAsString();
+                }
+            }
             default -> option.getAsString();
         };
     }
 
-    private static void reply(CommandAutoCompleteInteractionEvent event, List<String> suggestions) {
+    private static void reply(CommandAutoCompleteInteractionEvent event, List<Suggestion> suggestions) {
         if (event.isAcknowledged()) {
             return;
         }
@@ -123,27 +132,44 @@ final class SlashAutoCompleter<S extends JdaCommandSource> {
     }
 
     /** The suggestions that Discord can show for an option. One that it cannot show would make it refuse all of them. */
-    static List<Choice> toChoices(List<String> suggestions, OptionType type) {
+    static List<Choice> toChoices(List<Suggestion> suggestions, OptionType type) {
         List<Choice> choices = new ArrayList<>();
         Set<Object> values = new HashSet<>();
-        for (String suggestion : suggestions) {
+        for (Suggestion suggestion : suggestions) {
             if (choices.size() == OptionData.MAX_CHOICES) {
                 break;
             }
-            if (suggestion == null || suggestion.isBlank() || suggestion.length() > OptionData.MAX_CHOICE_NAME_LENGTH) {
+            if (suggestion == null || suggestion.value().isBlank() || suggestion.value().length() > OptionData.MAX_CHOICE_NAME_LENGTH) {
                 continue;
             }
-            Object value = type == OptionType.STRING ? suggestion : OptionLimits.toNumber(suggestion, type);
-            if (value != null && values.add(value)) {
-                choices.add(value instanceof Long integer ? new Choice(suggestion, integer)
-                                    : value instanceof Double number ? new Choice(suggestion, number)
-                                    : new Choice(suggestion, suggestion));
+            String text = suggestion.value();
+            Object value = type == OptionType.STRING ? text : OptionLimits.toNumber(text, type);
+            // Two choices whose names differ only in upper and lower case look the same to Discord.
+            if (value != null && values.add(value instanceof String ? text.toLowerCase(Locale.ROOT) : value)) {
+                String name = nameOf(suggestion);
+                choices.add(value instanceof Long integer ? new Choice(name, integer)
+                                    : value instanceof Double number ? new Choice(name, number)
+                                    : new Choice(name, text));
             }
         }
         return choices;
     }
 
-    private List<String> printed(Throwable failure) {
+    /** The tooltip has no place of its own, so the name of the choice says it. Only the value reaches the command. */
+    private static String nameOf(Suggestion suggestion) {
+        if (!suggestion.hasTooltip()) {
+            return suggestion.value();
+        }
+        String name = suggestion.value() + " - " + suggestion.tooltip().strip();
+        if (name.length() <= OptionData.MAX_CHOICE_NAME_LENGTH) {
+            return name;
+        }
+        int end = OptionData.MAX_CHOICE_NAME_LENGTH - 1;
+        // Not in the middle of an emoji.
+        return name.substring(0, Character.isHighSurrogate(name.charAt(end - 1)) ? end - 1 : end).stripTrailing() + "…";
+    }
+
+    private List<Suggestion> printed(Throwable failure) {
         imperat.config().getThrowablePrinter().print(failure);
         return List.of();
     }

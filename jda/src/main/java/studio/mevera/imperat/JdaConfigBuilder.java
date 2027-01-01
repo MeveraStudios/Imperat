@@ -3,6 +3,7 @@ package studio.mevera.imperat;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
@@ -12,6 +13,7 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.annotations.types.DefaultPermissions;
 import studio.mevera.imperat.annotations.types.PrivateReply;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.NoDMSException;
@@ -22,6 +24,7 @@ import studio.mevera.imperat.type.MemberArgument;
 import studio.mevera.imperat.type.RoleArgument;
 import studio.mevera.imperat.type.UserArgument;
 import studio.mevera.imperat.util.TypeWrap;
+import studio.mevera.imperat.util.priority.Priority;
 
 import java.util.Objects;
 import java.util.function.Function;
@@ -92,11 +95,16 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
         config.registerContextArgumentProvider(User.class, (ctx, p) -> ctx.source().user());
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private void registerArgumentTypes() {
-        config.registerArgType(net.dv8tion.jda.api.entities.Role.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new RoleArgument());
-        config.registerArgType(User.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new UserArgument(jda));
-        config.registerArgType(Member.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new MemberArgument());
+        registerDefaultArgType(Role.class, new RoleArgument());
+        registerDefaultArgType(User.class, new UserArgument(jda));
+        registerDefaultArgType(Member.class, new MemberArgument());
+    }
+
+    /** Below the priority of {@code argType}, so an argument type of the user always replaces it. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void registerDefaultArgType(Class<?> type, ArgumentType<?, ?> argumentType) {
+        config.getArgumentTypeRegistry().registerResolver(type, () -> (ArgumentType) argumentType, Priority.LOW.plus(1));
     }
 
     private void registerThrowableResolvers() {

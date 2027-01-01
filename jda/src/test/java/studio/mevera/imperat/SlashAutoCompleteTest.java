@@ -38,6 +38,7 @@ import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.FuzzyAutoCompleter;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
@@ -273,16 +274,82 @@ final class SlashAutoCompleteTest {
     @Test
     void onlyWhatDiscordTakesIsSent() {
         var texts = Arrays.asList("a", null, "", " ", "b", "a", "A", LONGEST, LONGEST + "x");
-        assertThat(SlashAutoCompleter.toChoices(texts, OptionType.STRING)).extracting(Choice::getAsString)
-                .containsExactly("a", "b", "A", LONGEST);
+        assertThat(SlashAutoCompleter.toChoices(Suggestion.fromValues(texts), OptionType.STRING)).extracting(Choice::getAsString)
+                .containsExactly("a", "b", LONGEST);
 
         var numbers = List.of("1", "one", "1", "01", "2.5", "9007199254740993", "-3");
-        assertThat(SlashAutoCompleter.toChoices(numbers, OptionType.INTEGER)).extracting(Choice::getAsLong).containsExactly(1L, -3L);
+        assertThat(SlashAutoCompleter.toChoices(Suggestion.fromValues(numbers), OptionType.INTEGER)).extracting(Choice::getAsLong).containsExactly(1L, -3L);
         var decimals = List.of("1", "1.0", "NaN", "Infinity", "2.5", "x");
-        assertThat(SlashAutoCompleter.toChoices(decimals, OptionType.NUMBER)).extracting(Choice::getAsDouble).containsExactly(1.0, 2.5);
+        assertThat(SlashAutoCompleter.toChoices(Suggestion.fromValues(decimals), OptionType.NUMBER)).extracting(Choice::getAsDouble).containsExactly(1.0, 2.5);
 
         var many = IntStream.range(0, 100).mapToObj(number -> number < 10 ? "0" : "" + number).toList();
-        assertThat(SlashAutoCompleter.toChoices(many, OptionType.STRING)).hasSize(25);
+        assertThat(SlashAutoCompleter.toChoices(Suggestion.fromValues(many), OptionType.STRING)).hasSize(25);
+    }
+
+    @Test
+    void tooltipsAreInTheNameOfTheChoice() {
+        var suggestions = List.of(
+                Suggestion.of("archer", "A bow and 64 arrows"),
+                Suggestion.of("miner"),
+                Suggestion.of("long", "y".repeat(200)),
+                Suggestion.of("emoji", "x".repeat(90) + "\uD83C\uDFF9\uD83C\uDFF9"),
+                Suggestion.of(LONGEST, "no room left")
+        );
+
+        var choices = SlashAutoCompleter.toChoices(suggestions, OptionType.STRING);
+
+        assertThat(choices).extracting(Choice::getAsString).containsExactly("archer", "miner", "long", "emoji", LONGEST);
+        assertThat(choices).extracting(Choice::getName).containsExactly(
+                "archer - A bow and 64 arrows",
+                "miner",
+                "long - " + "y".repeat(92) + "…",
+                "emoji - " + "x".repeat(90) + "…",
+                "x".repeat(99) + "…"
+        );
+        assertThat(SlashAutoCompleter.toChoices(List.of(Suggestion.of("5", "five")), OptionType.INTEGER))
+                .singleElement()
+                .satisfies(choice -> {
+                    assertThat(choice.getName()).isEqualTo("5 - five");
+                    assertThat(choice.getAsLong()).isEqualTo(5);
+                });
+    }
+
+    @RootCommand("kit")
+    public static class Kit {
+
+        @Execute
+        public void give(
+                JdaCommandSource source,
+                @Named("name") @SuggestionProvider(Kits.class) String name,
+                @Named("amount") @Optional Integer amount
+        ) {
+        }
+    }
+
+    public static final class Kits implements studio.mevera.imperat.providers.TooltipSuggestionProvider<JdaCommandSource> {
+
+        @Override
+        public List<Suggestion> provideSuggestions(SuggestionContext<JdaCommandSource> context, Argument<JdaCommandSource> argument) {
+            return List.of(Suggestion.of("archer", "A bow and 64 arrows"), Suggestion.of("miner"));
+        }
+    }
+
+    @Test
+    void aMemberSeesTheTooltipsOfAProvider() {
+        invoker.register("kit", new Kit());
+
+        assertThat(fill(invoker, "kit", text("name", "a").focused()).awaitNames()).containsExactly("archer - A bow and 64 arrows");
+    }
+
+    /** Discord sends the other options as they are, so a number may still be unfinished. */
+    @Test
+    void anotherOptionThatIsNotFinishedDoesNoHarm() {
+        invoker.register("kit", new Kit());
+
+        var event = fill(invoker, "kit", of(OptionType.INTEGER, "amount", "1x"), text("name", "m").focused());
+
+        assertThat(event.awaitNames()).containsExactly("miner");
+        assertThat(printed).isEmpty();
     }
 
     public static final class Context implements studio.mevera.imperat.providers.SuggestionProvider<JdaCommandSource> {
