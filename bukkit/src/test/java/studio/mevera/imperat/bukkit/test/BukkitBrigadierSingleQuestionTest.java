@@ -59,6 +59,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /** A client only waits for the answer to one question, so it must never have two at the same position. */
 class BukkitBrigadierSingleQuestionTest {
@@ -211,6 +212,62 @@ class BukkitBrigadierSingleQuestionTest {
                 @Named("title") @Suggest("news") String title,
                 @Named("when") @Suggest({"now", "later"}) String when
         ) {
+        }
+    }
+
+    /** To the client, all first arguments are the same word. */
+    @RootCommand("give")
+    public static final class GiveCommand {
+
+        public enum Mode {
+            on, off
+        }
+
+        @Execute
+        public void mode(BukkitCommandSource source, @Named("mode") Mode mode) {
+        }
+
+        @Execute
+        public void item(
+                BukkitCommandSource source,
+                @Named("item") @Suggest("apple") String item,
+                @Named("amount") @Suggest("64") Integer amount,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("speed")
+        public void speed(BukkitCommandSource source, @Named("mode") Mode mode, @Named("speed") @Suggest("fast") String speed) {
+        }
+
+        @SubCommand("speed")
+        public void speed(
+                BukkitCommandSource source,
+                @Named("item") @Suggest("apple") String item,
+                @Named("amount") @Suggest("64") Integer amount,
+                @Named("reason") @Suggest("fun") String reason
+        ) {
+        }
+
+        @SubCommand("item")
+        public void item(BukkitCommandSource source, @Named("mode") Mode mode, @Named("item") @Suggest("minecraft:gold") String item) {
+        }
+
+        @SubCommand("item")
+        public void item(
+                BukkitCommandSource source,
+                @Named("name") @Suggest("apple") String name,
+                @Named("amount") @Suggest("64") Integer amount,
+                @Named("type") @Suggest("minecraft:gold") String type
+        ) {
+        }
+
+        @SubCommand("player")
+        public void player(BukkitCommandSource source, @Named("name") @Suggest("apple") String name) {
+        }
+
+        @SubCommand("player")
+        public void player(BukkitCommandSource source, @Named("player") Player player, @Named("amount") @Suggest("64") Integer amount) {
         }
     }
 
@@ -443,9 +500,10 @@ class BukkitBrigadierSingleQuestionTest {
         return root;
     }
 
-    private RootCommandNode<PlayerMock> detailedTree(String command) {
+    private RootCommandNode<PlayerMock> detailedTree(String command, boolean overloadsLeadOnTogether) {
         var root = new RootCommandNode<PlayerMock>();
-        root.addChild(DetailedTrees.detailedTree(new ModernPaperBrigadierManager<>(imperat), Objects.requireNonNull(imperat.getCommand(command))));
+        root.addChild(DetailedTrees.detailedTree(
+                new ModernPaperBrigadierManager<>(imperat), Objects.requireNonNull(imperat.getCommand(command)), overloadsLeadOnTogether));
         return root;
     }
 
@@ -476,10 +534,12 @@ class BukkitBrigadierSingleQuestionTest {
     private void showsWhatTheServerAnswers(
             Paper paper, List<AskingClient> clients, Set<String> completedByClient, String command, List<String> lines
     ) {
-        var detailedTree = detailedTree(command);
+        var detailedTree = detailedTree(command, true);
+        var separateOverloads = detailedTree(command, false);
         for (AskingClient client : clients) {
             PlayerMock player = players.get(clients.indexOf(client));
             var ideal = AskingClient.withRoomForAll(player, detailedTree);
+            var separate = AskingClient.withRoomForAll(player, separateOverloads);
             assertEquals(List.of(), client.positionsWithSeveralQuestions(), command);
             for (String line : lines) {
                 String situation = paper + " " + player.getName() + " '" + line + "'";
@@ -491,6 +551,7 @@ class BukkitBrigadierSingleQuestionTest {
                 assertEquals(expected, window.completions().stream()
                                                .filter(shown -> expected.contains(shown) || !completedByClient.contains(shown))
                                                .toList(), situation);
+                assertTrue(window.completions().containsAll(separate.complete(line).completions()), situation);
             }
         }
     }
@@ -737,7 +798,57 @@ class BukkitBrigadierSingleQuestionTest {
         imperat.registerCommand(new CaseCommand());
         showsWhatTheServerAnswers("case", 2, "5", "anna", "guilty");
 
-        assertEquals(Set.of("who", "price", "price_2"), namesAfter("case"));
+        assertEquals(Set.of("price", "who", "who_2"), namesAfter("case"));
+    }
+
+    /** The client follows the first argument that takes the word, so that one has to lead on for the others too. */
+    @Test
+    void overloadsOfDifferentLength() {
+        imperat.registerCommand(new GiveCommand());
+        for (AskingClient client : clients(players.get(0), "give")) {
+            assertEquals(List.of("-silent", "64"), client.complete("give apple ").completions());
+            assertEquals(List.of("64"), client.complete("give apple 6").completions());
+            assertEquals(List.of("64", "fast"), client.complete("give speed apple ").completions());
+            assertEquals(List.of("fun"), client.complete("give speed apple 64 ").completions());
+            assertEquals(List.of("minecraft:gold"), client.complete("give item apple minecraft:g").completions());
+            assertEquals(List.of("minecraft:gold"), client.complete("give item apple 1 minecraft:g").completions());
+            assertEquals(List.of("64"), client.complete("give player Steve ").completions());
+        }
+    }
+
+    /** What follows an argument is not for a player who may not use it, even if another argument leads there too. */
+    @Test
+    void overloadsOfDifferentLengthForDifferentPlayers() {
+        imperat.registerCommand(new TeamCommand());
+
+        for (PlayerMock player : players) {
+            List<String> roles = player.hasPermission("argument") ? List.of("member") : List.of();
+            for (AskingClient client : clients(player, "team")) {
+                assertEquals(roles, client.complete("team red ").completions(), player.getName());
+                assertEquals(roles, client.answerOfServer("team red "), player.getName());
+            }
+        }
+    }
+
+    /** Servers send a node once for every way to it, so there must not be more ways with every argument. */
+    @Test
+    void overloadsDoNotMultiplyTheTree() {
+        var command = Command.create(imperat, "long");
+        command.pathway(pathwayOf(IntStream.range(0, 6).mapToObj(i -> Argument.<BukkitCommandSource>requiredText("text" + i)).toList()));
+        command.pathway(pathwayOf(IntStream.range(0, 6).mapToObj(i -> Argument.<BukkitCommandSource>requiredInt("number" + i)).toList()));
+        imperat.registerSimpleCommand(command.build());
+
+        // Two arguments at each position, and what stands behind the one that leads nowhere.
+        assertEquals(1 + 5 * 3 + 2, waysThrough(tree("long").getChild("long")));
+    }
+
+    private static CommandPathway.Builder<BukkitCommandSource> pathwayOf(List<? extends ArgumentBuilder<BukkitCommandSource, ?>> arguments) {
+        return CommandPathway.<BukkitCommandSource>builder().argBuilders(List.copyOf(arguments)).execute((source, context) -> {
+        });
+    }
+
+    private static int waysThrough(CommandNode<?> node) {
+        return 1 + node.getChildren().stream().mapToInt(BukkitBrigadierSingleQuestionTest::waysThrough).sum();
     }
 
     /** Commands of all shapes, in which everything may need a permission. */
@@ -754,6 +865,7 @@ class BukkitBrigadierSingleQuestionTest {
             built.add(command.getName());
             showsWhatTheServerAnswers(command.getName(), 2, "word", "1", "-one", "-two", "sub");
             showsWhatTheServerAnswers(command.getName(), 2, "\"a b\"", "word");
+            showsWhatTheServerAnswers(command.getName(), 2, "a:b", "word");
         }
         assertTrue(built.size() > 100, "only " + built.size() + " of the commands are possible");
 

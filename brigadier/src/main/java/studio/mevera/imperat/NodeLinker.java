@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -11,11 +12,15 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -24,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Puts nodes below their parent without leaving name clashes to Brigadier.
@@ -39,14 +45,25 @@ import java.util.stream.Collectors;
  */
 final class NodeLinker<S extends CommandSource, BS> {
 
+    /** There is no such number. */
+    private static final ArgumentType<Integer> NO_INPUT = IntegerArgumentType.integer(1, 0);
+
     private final ArgumentType<?> anyWord;
+    private final boolean leadOnTogether;
     private final Map<CommandNode<BS>, Set<ScopePosition<S>>> positions = new IdentityHashMap<>();
     /** Joined nodes by their two origins, so that parents keep sharing the result. */
     private final Map<CommandNode<BS>, Map<CommandNode<BS>, CommandNode<BS>>> joined = new IdentityHashMap<>();
+    /** The results of {@link #leadOnTogether} by the nodes they were made from, for the same reason. */
+    private final Map<List<Integer>, List<CommandNode<BS>>> leadingOn = new HashMap<>();
+    private final Map<CommandNode<BS>, Integer> ids = new IdentityHashMap<>();
 
-    /** @param anyWord what the platform uses for an argument that takes a word of any kind */
-    NodeLinker(ArgumentType<?> anyWord) {
+    /**
+     * @param anyWord        what the platform uses for an argument that takes a word of any kind
+     * @param leadOnTogether whether clients read the tree as it is, see {@link #leadOnTogether}
+     */
+    NodeLinker(ArgumentType<?> anyWord, boolean leadOnTogether) {
         this.anyWord = anyWord;
+        this.leadOnTogether = leadOnTogether;
     }
 
     /** Every node after which the arguments, subcommands and flags of some scopes may be typed. */
@@ -82,17 +99,120 @@ final class NodeLinker<S extends CommandSource, BS> {
             CommandNode<BS> sibling = linked.get(name);
             linked.put(name, sibling != null ? join(sibling, child) : renamed(child, name));
         }
-        linked.values().forEach(parent::then);
+        Iterator<CommandNode<BS>> arguments = leadOnTogether(linked.values().stream().filter(NodeLinker::leadsOn).toList()).iterator();
+        linked.values().forEach(child -> parent.then(leadsOn(child) ? arguments.next() : child));
+    }
+
+    /** Whether something may follow the value of {@code node}, an argument. A text takes that as well. */
+    private static boolean leadsOn(CommandNode<?> node) {
+        return node instanceof ArgumentCommandNode<?, ?> argument && !BaseBrigadierManager.takesRestOfLine(argument.getType());
+    }
+
+    private boolean takesAnyWord(CommandNode<BS> node) {
+        return node instanceof ArgumentCommandNode<BS, ?> argument && takesAnyWord(argument.getType());
+    }
+
+    /**
+     * The {@code arguments}, which are siblings, in the order in which Brigadier shall try them.
+     *
+     * <p>Overloads may have arguments of different names at the same position. Brigadier only follows one of those that take
+     * the input, no matter which overload the player means. There would be no completions behind it, or only those of the
+     * wrong overload. So the arguments that take any word come first, and the first one that the player can see also leads on
+     * to what follows all others.</p>
+     *
+     * <p>The other ones of that kind are never followed then. A server sends a node once for every way that leads to it, so
+     * they would double the command with every argument. That is why they are only hints, and lead nowhere.</p>
+     */
+    private List<CommandNode<BS>> leadOnTogether(List<CommandNode<BS>> arguments) {
+        if (!leadOnTogether || arguments.size() < 2 || arguments.stream().noneMatch(this::takesAnyWord)) {
+            return arguments;
+        }
+        List<Integer> key = arguments.stream().map(argument -> ids.computeIfAbsent(argument, ignored -> ids.size())).toList();
+        List<CommandNode<BS>> known = leadingOn.get(key);
+        if (known != null) {
+            return known;
+        }
+        List<CommandNode<BS>> ordered = arguments.stream().sorted(Comparator.comparing(argument -> !takesAnyWord(argument))).toList();
+        List<CommandNode<BS>> result = new ArrayList<>();
+        CommandNode<BS> first = leadOnFor(ordered.get(0), ordered.subList(1, ordered.size()));
+        result.add(first);
+        List<Predicate<BS>> before = new ArrayList<>(List.of(first.getRequirement()));
+        for (int i = 1; i < ordered.size(); i++) {
+            CommandNode<BS> argument = ordered.get(i);
+            CommandNode<BS> leading = argument;
+            if (takesAnyWord(argument)) {
+                boolean isHint = Visibility.implies(argument.getRequirement(), before);
+                leading = isHint
+                                  ? copy(argument, argument.getRequirement(), List.of(), Set.of())
+                                  : leadOnFor(argument, ordered.subList(i + 1, ordered.size()));
+                before.add(argument.getRequirement());
+            }
+            result.add(withDeadEnd(leading, nameOfNext(argument, first)));
+        }
+        leadingOn.put(key, result);
+        return result;
+    }
+
+    /** A copy of {@code argument} that also leads on to what follows {@code others}. */
+    private CommandNode<BS> leadOnFor(CommandNode<BS> argument, List<CommandNode<BS>> others) {
+        List<CommandNode<BS>> children = new ArrayList<>(withoutDeadEnds(argument.getChildren()));
+        Set<ScopePosition<S>> continuing = new LinkedHashSet<>(positionsAfter(argument));
+        for (CommandNode<BS> other : others) {
+            withoutDeadEnds(other.getChildren()).forEach(child -> children.add(onlyAfter(other, child)));
+            continuing.addAll(positionsAfter(other));
+        }
+        return copy(argument, argument.getRequirement(), children, continuing);
+    }
+
+    /**
+     * Brigadier prefers an argument with nothing behind it to one that leads on to something that does not take the input. A
+     * client does not take a value with a colon, for example. So {@code argument} gets an argument behind it as well, if it
+     * has none. That one takes nothing.
+     *
+     * @param next the name of the new argument, or {@code null} if nothing follows the siblings of {@code argument} either
+     */
+    private CommandNode<BS> withDeadEnd(CommandNode<BS> argument, @Nullable String next) {
+        if (next == null || argument.getChildren().stream().anyMatch(ArgumentCommandNode.class::isInstance)) {
+            return argument;
+        }
+        List<CommandNode<BS>> children = new ArrayList<>(argument.getChildren());
+        children.add(RequiredArgumentBuilder.<BS, Integer>argument(next, NO_INPUT).build());
+        return copy(argument, argument.getRequirement(), children, positionsAfter(argument));
+    }
+
+    /** What a client shows behind {@code argument}: if possible what really follows it, or else what follows {@code first}. */
+    private @Nullable String nameOfNext(CommandNode<BS> argument, CommandNode<BS> first) {
+        return Stream.concat(argument.getChildren().stream(), first.getChildren().stream())
+                       .filter(ArgumentCommandNode.class::isInstance)
+                       .map(CommandNode::getName)
+                       .findFirst()
+                       .orElse(positionsAfter(first).stream().allMatch(position -> position.scope().flags().isEmpty()) ? null : "flag");
+    }
+
+    private static <BS> List<CommandNode<BS>> withoutDeadEnds(Collection<CommandNode<BS>> nodes) {
+        return nodes.stream()
+                       .filter(node -> !(node instanceof ArgumentCommandNode<BS, ?> argument && argument.getType() == NO_INPUT))
+                       .toList();
+    }
+
+    /** {@code child} for those who may use {@code argument}, since others also get there now. */
+    private CommandNode<BS> onlyAfter(CommandNode<BS> argument, CommandNode<BS> child) {
+        Predicate<BS> requirement = Visibility.both(child.getRequirement(), argument.getRequirement());
+        return requirement == child.getRequirement()
+                       ? child
+                       : copy(child, requirement, child.getChildren(), positionsAfter(child));
     }
 
     CommandNode<BS> renamed(CommandNode<BS> node, String name) {
-        if (name.equals(node.getName())) {
-            return node;
-        }
-        ArgumentBuilder<BS, ?> builder = node instanceof ArgumentCommandNode<BS, ?> argument
-                                                 ? argumentBuilder(argument, name, argument.getCustomSuggestions())
-                                                 : LiteralArgumentBuilder.literal(name);
-        return copy(node, builder, node.getRequirement(), node.getChildren(), positionsAfter(node));
+        return name.equals(node.getName())
+                       ? node
+                       : copy(node, builderLike(node, name), node.getRequirement(), node.getChildren(), positionsAfter(node));
+    }
+
+    private static <BS> ArgumentBuilder<BS, ?> builderLike(CommandNode<BS> node, String name) {
+        return node instanceof ArgumentCommandNode<BS, ?> argument
+                       ? argumentBuilder(argument, name, argument.getCustomSuggestions())
+                       : LiteralArgumentBuilder.literal(name);
     }
 
     /** Whether one node can stand for both types. If in doubt it cannot: a number costs less than rejected input. */
@@ -116,8 +236,8 @@ final class NodeLinker<S extends CommandSource, BS> {
         if (known != null) {
             return known;
         }
-        List<CommandNode<BS>> children = new ArrayList<>(first.getChildren());
-        children.addAll(second.getChildren());
+        List<CommandNode<BS>> children = new ArrayList<>(withoutDeadEnds(first.getChildren()));
+        children.addAll(withoutDeadEnds(second.getChildren()));
         Set<ScopePosition<S>> continuing = new LinkedHashSet<>(positionsAfter(first));
         continuing.addAll(positionsAfter(second));
 
@@ -157,6 +277,15 @@ final class NodeLinker<S extends CommandSource, BS> {
             SuggestionProvider<BS> suggestions
     ) {
         return RequiredArgumentBuilder.<BS, T>argument(name, node.getType()).suggests(suggestions);
+    }
+
+    private CommandNode<BS> copy(
+            CommandNode<BS> node,
+            Predicate<BS> requirement,
+            Collection<CommandNode<BS>> children,
+            Set<ScopePosition<S>> continuing
+    ) {
+        return copy(node, builderLike(node, node.getName()), requirement, children, continuing);
     }
 
     private CommandNode<BS> copy(

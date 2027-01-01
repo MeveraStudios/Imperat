@@ -72,6 +72,30 @@ final class Visibility implements Predicate<Object> {
         return new Visibility(either, allWays, List.of());
     }
 
+    /** Who passes both, or {@code first} itself if it is certain that this is everyone who passes it. */
+    static <T> Predicate<T> both(Predicate<T> first, Predicate<T> second) {
+        if (first == second || implies(first, List.of(second))) {
+            return first;
+        }
+        if (!(first instanceof Visibility visibility) || !(second instanceof Visibility other)) {
+            return first.and(second);
+        }
+        List<Way> ways = new ArrayList<>();
+        for (Way way : visibility.ways) {
+            for (Way otherWay : other.ways) {
+                List<PermissionHolder> permissions = new ArrayList<>(way.permissions);
+                permissions.addAll(otherWay.permissions);
+                // To claim less than both handlers together is only more cautious.
+                ways.add(new Way(permissions, way.handlers));
+            }
+        }
+        List<Visibility> hiddenBy = new ArrayList<>(visibility.hiddenBy);
+        hiddenBy.addAll(other.hiddenBy);
+        @SuppressWarnings("unchecked")
+        Predicate<T> both = (Predicate<T>) new Visibility(visibility.requirement.and(other.requirement), ways, hiddenBy);
+        return both;
+    }
+
     /** Whether it is certain that everyone who passes {@code requirement} also passes one of {@code others}. */
     static boolean implies(Predicate<?> requirement, Collection<? extends Predicate<?>> others) {
         return requirement instanceof Visibility visibility && visibility.ways.stream().allMatch(
