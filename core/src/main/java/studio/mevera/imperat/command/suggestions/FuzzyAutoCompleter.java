@@ -26,7 +26,7 @@ public final class FuzzyAutoCompleter<S extends CommandSource> extends AutoCompl
 
     @Override
     public CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(SuggestionContext<S> context) {
-        return startAsync(() -> command.tree().tabCompleteRawWithTooltips(context).thenApply(all -> {
+        return startAsync(context, () -> command.tree().tabCompleteRawWithTooltips(context).thenApply(all -> {
             String prefix = context.getArgToComplete().value();
             if (prefix.isBlank()) {
                 return all;

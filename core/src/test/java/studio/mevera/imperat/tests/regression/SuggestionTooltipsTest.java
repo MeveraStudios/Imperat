@@ -22,6 +22,7 @@ import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.NativeAutoCompleterFactory;
 import studio.mevera.imperat.command.suggestions.Suggestion;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.providers.SuggestionProvider;
@@ -30,6 +31,7 @@ import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperat;
 import studio.mevera.imperat.tests.TestImperatConfig;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -209,6 +211,12 @@ class SuggestionTooltipsTest {
         return imperat;
     }
 
+    /** That of {@code cmd} without anything behind it. */
+    private static SuggestionContext<TestCommandSource> contextOf(TestImperat imperat) {
+        return imperat.config().getContextFactory().createSuggestionContext(
+                imperat, SOURCE, imperat.getCommand("cmd"), "cmd", ArgumentInput.parseAutoCompletion("", true));
+    }
+
     private static SuggestionProvider<TestCommandSource> suggesting(Suggestion... suggestions) {
         return SuggestionProvider.withTooltips((context, argument) -> Arrays.asList(suggestions));
     }
@@ -384,12 +392,32 @@ class SuggestionTooltipsTest {
             return List.of(ARCHER);
         }));
         Command<TestCommandSource> command = imperat.getCommand("cmd");
-        var input = studio.mevera.imperat.context.ArgumentInput.parseAutoCompletion("", true);
-        var context = imperat.config().getContextFactory().createSuggestionContext(imperat, SOURCE, command, "cmd", input);
+        var context = contextOf(imperat);
 
         assertThat(command.tree().tabCompleteWithTooltips(context, argument -> true)).isCompletedWithValue(List.of(ARCHER));
         assertThat(askedOn).hasValue(Thread.currentThread());
         assertThat(command.tree().tabCompleteWithTooltips(context, argument -> false)).isCompletedWithValue(List.of());
+    }
+
+    @Test
+    void theInheritedMethodsUseTheSuggestionExecutor() {
+        List<Runnable> tasks = new ArrayList<>();
+        var imperat = withArgument(TestImperatConfig.builder().suggestionExecutor(tasks::add), new Kits());
+        var context = contextOf(imperat);
+        SuggestionProvider<TestCommandSource> lambda = (ignored, argument) -> List.of("one");
+
+        var withTooltips = new Kits().provideSuggestionsAsynchronously(context, null);
+        var strings = new Kits().provideAsynchronously(context, null);
+        var ofLambda = lambda.provideSuggestionsAsynchronously(context, null);
+        var completed = imperat.autoCompleteWithTooltips(SOURCE, "cmd m");
+
+        assertThat(tasks).hasSize(4);
+        assertThat(withTooltips).isNotDone();
+        tasks.forEach(Runnable::run);
+        assertThat(withTooltips).isCompletedWithValue(List.of(ARCHER, MINER, PLAIN));
+        assertThat(strings).isCompletedWithValue(List.of("archer", "miner", "plain"));
+        assertThat(ofLambda).isCompletedWithValue(List.of(Suggestion.of("one")));
+        assertThat(completed).isCompletedWithValue(List.of(MINER));
     }
 
     @Test

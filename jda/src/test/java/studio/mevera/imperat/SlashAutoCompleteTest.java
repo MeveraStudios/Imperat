@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -605,6 +606,37 @@ final class SlashAutoCompleteTest {
         broken.register("plain", new Plain());
 
         assertThat(fill(broken, "plain", text("text", "").focused()).awaitAnswer()).isEmpty();
+        assertThat(printed).hasSize(1);
+    }
+
+    @Test
+    void theSuggestionExecutorDecidesAboutTheThread() {
+        var direct = new SlashInvoker(builder().suggestionExecutor(Runnable::run));
+        direct.register("slow", new Slow());
+        var askedOn = new AtomicReference<Thread>();
+        Pending.ANSWER.set(() -> {
+            askedOn.set(Thread.currentThread());
+            return CompletableFuture.completedFuture(List.of("now"));
+        });
+
+        var event = fill(direct, "slow", text("name", "").focused());
+
+        assertThat(event.answers()).isEqualTo(1);
+        assertThat(event.awaitNames()).containsExactly("now");
+        assertThat(askedOn).hasValue(Thread.currentThread());
+    }
+
+    @Test
+    void anExecutorThatIsShutDownEndsTheWaiting() {
+        var executor = Executors.newSingleThreadExecutor();
+        executor.shutdown();
+        var stopped = new SlashInvoker(builder().suggestionExecutor(executor));
+        stopped.register("plain", new Plain());
+
+        var event = fill(stopped, "plain", text("text", "").focused());
+
+        assertThat(event.answers()).isEqualTo(1);
+        assertThat(event.awaitAnswer()).isEmpty();
         assertThat(printed).hasSize(1);
     }
 

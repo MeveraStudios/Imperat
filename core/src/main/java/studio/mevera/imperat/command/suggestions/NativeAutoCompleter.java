@@ -27,7 +27,7 @@ final class NativeAutoCompleter<S extends CommandSource> extends AutoCompleter<S
 
     @Override
     public CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(SuggestionContext<S> context) {
-        return startAsync(() -> command.tree().tabCompleteWithTooltips(context, argument -> true));
+        return startAsync(context, () -> command.tree().tabCompleteWithTooltips(context, argument -> true));
     }
 
 }

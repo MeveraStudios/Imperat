@@ -4,6 +4,7 @@ import org.jetbrains.annotations.ApiStatus;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.suggestions.Suggestion;
+import studio.mevera.imperat.command.suggestions.SuggestionTasks;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -58,7 +59,8 @@ public interface SuggestionProvider<S extends CommandSource> {
     }
 
     /**
-     * Provides the suggestions right away, on the thread that completes the command.
+     * Provides the suggestions right away, on the thread that completes the command. Which one that is can be changed
+     * with {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}.
      *
      * @param context   the context for suggestions
      * @param argument the argument of the value to complete
@@ -79,14 +81,15 @@ public interface SuggestionProvider<S extends CommandSource> {
      * completion ask for it on the main thread. Do not let the future depend on a task that runs on that thread, the
      * server would wait for itself.</p>
      *
-     * <p>By default, this runs {@link #provide} on another thread.</p>
+     * <p>By default, this runs {@link #provide} on the executor that was set with
+     * {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}, which is another thread if none was set.</p>
      *
      * @param context   the context for suggestions
      * @param parameter the argument of the value to complete
      * @return the future suggestions of the current argument
      */
     default CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> parameter) {
-        return CompletableFuture.supplyAsync(() -> provide(context, parameter));
+        return SuggestionTasks.start(context == null ? null : context.imperatConfig(), () -> provide(context, parameter));
     }
 
     /**
@@ -111,7 +114,8 @@ public interface SuggestionProvider<S extends CommandSource> {
      * failures applies here as well. If both methods are overridden, Imperat only asks this one.
      *
      * <p>By default, these are the suggestions of {@link #provideAsynchronously} if the provider overrides it, and
-     * otherwise this runs {@link #provideSuggestions} on another thread.</p>
+     * otherwise this runs {@link #provideSuggestions} on the executor that was set with
+     * {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}.</p>
      *
      * @param context  the context for suggestions
      * @param argument the argument of the value to complete
@@ -120,7 +124,7 @@ public interface SuggestionProvider<S extends CommandSource> {
      */
     default CompletableFuture<List<Suggestion>> provideSuggestionsAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
         if (!ProviderOverrides.of(this).strings()) {
-            return CompletableFuture.supplyAsync(() -> provideSuggestions(context, argument));
+            return SuggestionTasks.start(context == null ? null : context.imperatConfig(), () -> provideSuggestions(context, argument));
         }
         CompletableFuture<List<String>> answer = provideAsynchronously(context, argument);
         return answer == null ? CompletableFuture.completedFuture(List.of()) : answer.thenApply(Suggestion::fromValues);

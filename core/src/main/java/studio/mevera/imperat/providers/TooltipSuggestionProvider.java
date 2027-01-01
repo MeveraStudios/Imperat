@@ -2,6 +2,7 @@ package studio.mevera.imperat.providers;
 
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.suggestions.Suggestion;
+import studio.mevera.imperat.command.suggestions.SuggestionTasks;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -44,7 +45,7 @@ public interface TooltipSuggestionProvider<S extends CommandSource> extends Sugg
 
     @Override
     default CompletableFuture<List<Suggestion>> provideSuggestionsAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
-        return CompletableFuture.supplyAsync(() -> provideSuggestions(context, argument));
+        return SuggestionTasks.start(context == null ? null : context.imperatConfig(), () -> provideSuggestions(context, argument));
     }
 
     /** The values of {@link #provideSuggestionsAsynchronously}, which is the method to override instead of this one. */

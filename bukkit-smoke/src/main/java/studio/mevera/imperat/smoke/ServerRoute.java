@@ -49,7 +49,10 @@ final class ServerRoute implements CommandRoute, Listener {
         rejection = "the server does not know '" + event.getCommandLine() + "'";
     }
 
-    /** Lacks what a suggestion provider returns: Imperat asks it on another thread, and the command map does not wait. */
+    /**
+     * Lacks what a suggestion provider returns: by default Imperat asks it on another thread, and the command map does not
+     * wait.
+     */
     @Override
     public @NotNull List<String> suggest(@NotNull String line) {
         List<String> suggestions = Bukkit.getCommandMap().tabComplete(Bukkit.getConsoleSender(), line);

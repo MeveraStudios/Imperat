@@ -16,6 +16,7 @@ import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 
 /** Runs the test commands as the console, before and after a data reload, and reports what went wrong. */
 final class SelfTest implements Listener {
@@ -124,6 +125,21 @@ final class SelfTest implements Listener {
             requireEquals(List.of(), brigadier.suggest("smoke offset 1"));
             requireEquals(List.of(), brigadier.suggest("smoke offset 1 -2 3.5 h"));
         });
+        checkSuggestionExecutor();
+    }
+
+    /** The command map does not wait for a provider on another thread, so it only has an answer from this one. */
+    private void checkSuggestionExecutor() {
+        Executor before = imperat.config().getSuggestionExecutor();
+        imperat.config().setSuggestionExecutor(Runnable::run);
+        try {
+            report.check("suggest-from-provider-on-calling-thread", () -> {
+                requireSuggestions(server, "smoke color ", List.of("red", "green", "blue"), List.of());
+                requireSuggestions(brigadier, "smoke color r", List.of("red"), List.of("green", "blue"));
+            });
+        } finally {
+            imperat.config().setSuggestionExecutor(before);
+        }
     }
 
     /** The scenarios already run the subcommand with its permission. */

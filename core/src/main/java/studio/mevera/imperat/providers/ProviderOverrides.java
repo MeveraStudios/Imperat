@@ -7,7 +7,7 @@ import studio.mevera.imperat.context.SuggestionContext;
 
 /**
  * Which of its asynchronous methods a provider implements itself. Those it inherits only run the blocking ones on
- * another thread.
+ * the suggestion executor.
  *
  * @param strings     whether it overrides {@link SuggestionProvider#provideAsynchronously}
  * @param suggestions whether it overrides {@link SuggestionProvider#provideSuggestionsAsynchronously}

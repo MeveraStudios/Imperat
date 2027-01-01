@@ -7,6 +7,8 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.internal.ContextFactory;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
+import java.util.concurrent.Executor;
+
 public final class ExecutionConfig<S extends CommandSource> {
 
     private final ImperatConfig<S> config;
@@ -22,6 +24,20 @@ public final class ExecutionConfig<S extends CommandSource> {
 
     public ExecutionConfig<S> globalCoordinator(CommandCoordinator<S> commandCoordinator) {
         config.setGlobalCommandCoordinator(commandCoordinator);
+        return this;
+    }
+
+    /**
+     * Sets the executor on which Imperat computes suggestions.
+     *
+     * @param suggestionExecutor the executor to use. With {@code Runnable::run}, a slow provider holds up the thread
+     *                           that asks, which can be the main thread of a game server.
+     * @return this config for chaining
+     * @see ConfigBuilder#suggestionExecutor(Executor)
+     * @since 4.5.0
+     */
+    public ExecutionConfig<S> suggestionExecutor(@NotNull Executor suggestionExecutor) {
+        config.setSuggestionExecutor(suggestionExecutor);
         return this;
     }
 
