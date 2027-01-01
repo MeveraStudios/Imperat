@@ -10,7 +10,11 @@ import studio.mevera.imperat.annotations.base.element.RootCommandClass;
 import studio.mevera.imperat.annotations.base.element.selector.ElementSelector;
 import studio.mevera.imperat.annotations.base.parsers.CommandClassParser;
 import studio.mevera.imperat.annotations.base.parsers.MethodCommandExceptionHandler;
+import studio.mevera.imperat.annotations.types.ExceptionHandler;
+import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.ExternalSubCommand;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
+import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.command.Command;
@@ -19,6 +23,8 @@ import studio.mevera.imperat.exception.AmbiguousCommandException;
 import studio.mevera.imperat.exception.DuplicateCommandException;
 import studio.mevera.imperat.util.ImperatDebugger;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +33,13 @@ import java.util.stream.Stream;
 
 @ApiStatus.Internal
 final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationReader<S> {
+
+    private static final Set<Class<? extends Annotation>> CLASS_ANNOTATIONS = Set.of(
+            RootCommand.class, SubCommand.class, ExternalSubCommand.class
+    );
+    private static final Set<Class<? extends Annotation>> METHOD_ANNOTATIONS = Set.of(
+            RootCommand.class, SubCommand.class, PathwayCommand.class, Execute.class, Processor.class, ExceptionHandler.class
+    );
 
     //private final Comparator<Method> METHOD_COMPARATOR;
 
@@ -127,12 +140,34 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
                 ImperatDebugger.debug("Ignoring abnormal sub class '%s'", child.getTypeName());
                 continue;
             }
+            if (!belongsToCommand(child)) {
+                ImperatDebugger.debug("Ignoring helper class '%s'", child.getTypeName());
+                continue;
+            }
             root.addChild(
                     readClass(imperat, parser, root, child)
             );
         }
 
         return root;
+    }
+
+    /**
+     * Whether a nested class declares anything of a command, itself or in a class inside it. Any other one is a helper of the
+     * plugin, such as a record or an anonymous {@code Runnable}, that Imperat may not even be able to create.
+     */
+    private boolean belongsToCommand(Class<?> nested) {
+        return isAnnotated(nested, CLASS_ANNOTATIONS)
+                       || Stream.of(nested.getDeclaredMethods()).anyMatch(method -> isAnnotated(method, METHOD_ANNOTATIONS))
+                       || SourceOrderHelper.getInnerClassesInSourceOrder(nested).stream()
+                                  .anyMatch(child -> !AnnotationHelper.isAbnormalClass(child) && belongsToCommand(child));
+    }
+
+    /** An annotation with a replacer counts too, as it may stand for one of the {@code types}. */
+    private boolean isAnnotated(AnnotatedElement element, Set<Class<? extends Annotation>> types) {
+        return Stream.of(element.getDeclaredAnnotations())
+                       .map(Annotation::annotationType)
+                       .anyMatch(type -> types.contains(type) || parser.hasAnnotationReplacerFor(type));
     }
 
     private void validateCmdNames(String[] arr, Class<?> clazz, @Nullable Method method) {

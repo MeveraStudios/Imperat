@@ -12,6 +12,7 @@ import studio.mevera.imperat.annotations.types.DefaultProvider;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Format;
 import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.Range;
 import studio.mevera.imperat.annotations.types.Suggest;
@@ -90,7 +91,7 @@ final class ParameterParser<S extends CommandSource> {
 
             argument = Argument.flag(name, type)
                            .suggestForInputValue(suggestionProviderFunction)
-                           .aliases(getAllExceptFirst(flagAliases))
+                           .aliases(aliasesOf(param, flagAliases))
                            .flagDefaultInputValue(defaultValueProvider)
                            .description(desc)
                            .permission(perms)
@@ -100,7 +101,7 @@ final class ParameterParser<S extends CommandSource> {
         } else if (switchAnn != null) {
             String[] switchAliases = switchAnn.value();
             argument = Argument.<S>flagSwitch(name)
-                               .aliases(getAllExceptFirst(switchAliases))
+                               .aliases(aliasesOf(param, switchAliases))
                                .description(desc)
                                .permission(perms)
                                .validate(validators)
@@ -286,10 +287,10 @@ final class ParameterParser<S extends CommandSource> {
                        .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
-    private List<String> getAllExceptFirst(String[] flagAliases) {
-        if (flagAliases.length <= 1) {
-            return List.of();
-        }
-        return Arrays.asList(Arrays.copyOfRange(flagAliases, 1, flagAliases.length));
+    /** The first of the {@code names} is the name of the argument, unless {@code @Named} gives it another one. */
+    private static List<String> aliasesOf(ParameterElement param, String[] names) {
+        return param.isAnnotationPresent(Named.class)
+                       ? Arrays.stream(names).filter(name -> !name.equals(param.getName())).distinct().toList()
+                       : Arrays.asList(names).subList(1, names.length);
     }
 }
