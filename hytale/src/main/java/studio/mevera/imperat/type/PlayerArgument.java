@@ -29,7 +29,7 @@ public class PlayerArgument extends HytaleArgumentType<PlayerRef> {
     @Override
     public @NotNull PlayerRef parse(@NotNull CommandContext<HytaleCommandSource> context, @NotNull Argument<HytaleCommandSource> argument,
             @NotNull Cursor<HytaleCommandSource> cursor) throws CommandException {
-        String input = cursor.collectRemaining();
+        String input = cursor.next();
         if (input.equalsIgnoreCase("me") || input.equalsIgnoreCase("~")) {
             if (context.source().isConsole()) {
                 throw new UnknownPlayerException(input);
