@@ -25,6 +25,8 @@ import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
 
 import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -53,9 +55,10 @@ final class CommandsPacketTest {
 
     /** The protocol of 1.21.11 and the one of 26.4, in which strings have three parsers, and times and positions new properties. */
     static Stream<Arguments> parsers() {
-        boolean newProtocol = Arrays.stream(ArgumentParserType.values()).anyMatch(parser -> parser.name().equals("QUOTED_STRING"));
+        Set<String> names = Arrays.stream(ArgumentParserType.values()).map(Enum::name).collect(Collectors.toSet());
+        boolean newProtocol = names.contains("QUOTED_STRING");
         String string = newProtocol ? "QUOTED_STRING" : "STRING 01";
-        String color = newProtocol ? "TEAM_COLOR" : "COLOR";
+        String color = names.contains("TEAM_COLOR") ? "TEAM_COLOR" : "COLOR";
         return Stream.of(
                 arguments("string", string),
                 arguments("integer", "INTEGER 00"),
