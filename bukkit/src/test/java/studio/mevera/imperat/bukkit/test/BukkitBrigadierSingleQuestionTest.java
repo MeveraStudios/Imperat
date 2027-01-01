@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import org.bukkit.GameMode;
@@ -30,6 +32,7 @@ import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
+import studio.mevera.imperat.backend.modern.PaperManagers;
 import studio.mevera.imperat.backend.modern.argument.PaperArgumentTypes;
 import studio.mevera.imperat.backend.modern.argument.PaperBukkitArgumentType;
 import studio.mevera.imperat.bukkit.test.commands.QuadCoord;
@@ -47,6 +50,7 @@ import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
@@ -193,6 +197,45 @@ class BukkitBrigadierSingleQuestionTest {
         }
     }
 
+    @RootCommand("mail")
+    public static final class MailCommand {
+
+        @Execute
+        public void byId(BukkitCommandSource source, @Named("id") @Suggest("7") Integer id, @Named("text") @Suggest("hi") String text) {
+        }
+
+        @Execute
+        public void toGroup(
+                BukkitCommandSource source,
+                @Named("group") @Suggest("vip") String group,
+                @Named("title") @Suggest("news") String title,
+                @Named("when") @Suggest({"now", "later"}) String when
+        ) {
+        }
+    }
+
+    /** Both arguments called {@code who} share a node, which starts as that of the number. */
+    @RootCommand("find")
+    public static final class FindCommand {
+
+        @Execute
+        public void price(BukkitCommandSource source, @Named("price") @Suggest("9") Double price, @Named("count") Integer count) {
+        }
+
+        @Execute
+        public void number(BukkitCommandSource source, @Named("who") @Suggest("7") Integer who) {
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source,
+                @Named("who") @Suggest("anna") String who,
+                @Named("where") @Suggest("nether") String where,
+                @Named("when") @Suggest("now") String when
+        ) {
+        }
+    }
+
     private record Seller() {
     }
 
@@ -289,22 +332,35 @@ class BukkitBrigadierSingleQuestionTest {
         MockBukkit.unmock();
     }
 
+    /** What the server sends depends on its version, and so does the client. */
+    private enum Paper {
+        BEFORE_26_4, SINCE_26_4;
+
+        BaseBrigadierManager<BukkitCommandSource> manager(BukkitImperat<BukkitCommandSource> imperat) {
+            return PaperManagers.create(imperat, this == SINCE_26_4);
+        }
+
+        RootCommandNode<PlayerMock> tree(BukkitImperat<BukkitCommandSource> imperat, String command) {
+            return new BrigadierHarness(manager(imperat), imperat, command).root();
+        }
+
+        AskingClient client(PlayerMock player, RootCommandNode<PlayerMock> tree) {
+            return this == SINCE_26_4 ? AskingClient.withEqualTypes(player, tree) : AskingClient.of(player, tree);
+        }
+    }
+
     private RootCommandNode<PlayerMock> tree(String command) {
-        return new BrigadierHarness(manager(), imperat, command).root();
+        return Paper.BEFORE_26_4.tree(imperat, command);
     }
 
     private RootCommandNode<PlayerMock> detailedTree(String command) {
         var root = new RootCommandNode<PlayerMock>();
-        root.addChild(DetailedTrees.detailedTree(manager(), Objects.requireNonNull(imperat.getCommand(command))));
+        root.addChild(DetailedTrees.detailedTree(new ModernPaperBrigadierManager<>(imperat), Objects.requireNonNull(imperat.getCommand(command))));
         return root;
     }
 
-    private BaseBrigadierManager<BukkitCommandSource> manager() {
-        return new ModernPaperBrigadierManager<>(imperat);
-    }
-
-    private static List<AskingClient> clients(PlayerMock player, RootCommandNode<PlayerMock> tree) {
-        return List.of(AskingClient.of(player, tree), AskingClient.withEqualTypes(player, tree));
+    private List<AskingClient> clients(PlayerMock player, String command) {
+        return Arrays.stream(Paper.values()).map(paper -> paper.client(player, paper.tree(imperat, command))).toList();
     }
 
     private void showsWhatTheServerAnswers(String command, int words, String... vocabulary) {
@@ -313,23 +369,28 @@ class BukkitBrigadierSingleQuestionTest {
 
     /** @param completedByClient what the client adds by itself, maybe also where it does not fit */
     private void showsWhatTheServerAnswers(Set<String> completedByClient, String command, int words, String... vocabulary) {
-        var tree = tree(command);
+        for (Paper paper : Paper.values()) {
+            showsWhatTheServerAnswers(paper, completedByClient, command, lines(command + " ", words, vocabulary));
+        }
+    }
+
+    private void showsWhatTheServerAnswers(Paper paper, Set<String> completedByClient, String command, List<String> lines) {
+        var tree = paper.tree(imperat, command);
         var detailedTree = detailedTree(command);
         for (PlayerMock player : players) {
             var ideal = AskingClient.withRoomForAll(player, detailedTree);
-            for (AskingClient client : clients(player, tree)) {
-                assertEquals(List.of(), client.positionsWithSeveralQuestions(), command);
-                for (String line : lines(command + " ", words, vocabulary)) {
-                    String situation = player.getName() + " '" + line + "'";
-                    assertEquals(ideal.answerOfServer(line), client.answerOfServer(line), situation);
+            var client = paper.client(player, tree);
+            assertEquals(List.of(), client.positionsWithSeveralQuestions(), command);
+            for (String line : lines) {
+                String situation = paper + " " + player.getName() + " '" + line + "'";
+                assertEquals(ideal.answerOfServer(line), client.answerOfServer(line), situation);
 
-                    var window = client.complete(line);
-                    var expected = ideal.complete(line).completions();
-                    assertNotNull(window.completions(), situation);
-                    assertEquals(expected, window.completions().stream()
-                                                   .filter(shown -> expected.contains(shown) || !completedByClient.contains(shown))
-                                                   .toList(), situation);
-                }
+                var window = client.complete(line);
+                var expected = ideal.complete(line).completions();
+                assertNotNull(window.completions(), situation);
+                assertEquals(expected, window.completions().stream()
+                                               .filter(shown -> expected.contains(shown) || !completedByClient.contains(shown))
+                                               .toList(), situation);
             }
         }
     }
@@ -393,7 +454,7 @@ class BukkitBrigadierSingleQuestionTest {
         List<Throwable> handled = new ArrayList<>();
         imperat.config().setErrorHandler(IllegalStateException.class, (error, context) -> handled.add(error));
         imperat.registerCommand(new FaultyCommand());
-        for (AskingClient client : clients(players.get(0), tree("faulty"))) {
+        for (AskingClient client : clients(players.get(0), "faulty")) {
             ASKED.set(0);
             handled.clear();
 
@@ -415,9 +476,10 @@ class BukkitBrigadierSingleQuestionTest {
         imperat.registerCommand(new SoloCommand());
         imperat.registerCommand(new DuoCommand());
         for (List<String> order : List.of(List.of("solo", "duo"), List.of("duo", "solo"))) {
-            var root = new RootCommandNode<PlayerMock>();
-            order.forEach(command -> tree(command).getChildren().forEach(root::addChild));
-            for (AskingClient client : clients(players.get(0), root)) {
+            for (Paper paper : Paper.values()) {
+                var root = new RootCommandNode<PlayerMock>();
+                order.forEach(command -> paper.tree(imperat, command).getChildren().forEach(root::addChild));
+                AskingClient client = paper.client(players.get(0), root);
                 assertEquals(List.of("anna"), client.complete("solo ").completions());
                 assertEquals(List.of("5", "anna"), client.complete("duo ").completions());
             }
@@ -437,6 +499,60 @@ class BukkitBrigadierSingleQuestionTest {
         assertEquals(Set.of("amount", "who"), namesAfter("pay"));
         assertEquals(Set.of("where", "set", "switch", "flag", "flag_2"), namesAfter("warp"));
         assertEquals(Set.of("speed", "who", "switch", "flag"), namesAfter("speed"));
+    }
+
+    /** The client has to read a quoted value too, or it does not ask for anything behind it. */
+    @Test
+    void quotedValuesOfAnOverload() {
+        imperat.registerCommand(new MailCommand());
+        showsWhatTheServerAnswers("mail", 4, "7", "vips", "\"my vips\"", "\"big news\"");
+
+        for (AskingClient client : clients(players.get(0), "mail")) {
+            assertEquals(List.of("now"), client.complete("mail \"my vips\" news n").completions());
+            assertEquals(List.of("later"), client.complete("mail \"my vips\" \"big news\" la").completions());
+        }
+    }
+
+    @Test
+    void quotedValuesOfAnArgumentThatIsAlsoANumber() {
+        imperat.registerCommand(new FindCommand());
+        for (AskingClient client : clients(players.get(0), "find")) {
+            assertEquals(List.of("7", "9", "anna"), client.complete("find ").completions());
+            assertEquals(List.of("now"), client.complete("find \"my name\" nether n").completions());
+        }
+    }
+
+    /** Brigadier leaves out a node that throws this, and shows what the others have. */
+    @Test
+    void aNodeMayRefuseToSuggestAnything() {
+        imperat.registerCommand(new PayCommand());
+        var manager = new BaseBrigadierManager<>(imperat) {
+
+            @Override
+            public BukkitCommandSource wrapCommandSource(Object source) {
+                return imperat.wrapSender(source);
+            }
+
+            @Override
+            public ArgumentType<?> getArgumentType(Argument<BukkitCommandSource> parameter) {
+                return getStringArgType(parameter);
+            }
+
+            @Override
+            protected <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS> createSuggestionProvider(
+                    Command<BukkitCommandSource> command, Argument<BukkitCommandSource> parameter
+            ) {
+                if (parameter.getName().equals("amount")) {
+                    return (context, builder) -> {
+                        throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownArgument().create();
+                    };
+                }
+                return super.createSuggestionProvider(command, parameter);
+            }
+        };
+        var client = AskingClient.of(players.get(0), new BrigadierHarness(manager, imperat, "pay").root());
+
+        assertEquals(List.of("red"), client.complete("pay ").completions());
     }
 
     /** With either permission alone, a player sees only one of the two, so neither can ask for the other. */
@@ -487,6 +603,7 @@ class BukkitBrigadierSingleQuestionTest {
             }
             built++;
             showsWhatTheServerAnswers(command.getName(), 2, "word", "1", "-one", "-two", "sub");
+            showsWhatTheServerAnswers(Paper.BEFORE_26_4, Set.of(), command.getName(), lines(command.getName() + " ", 2, "\"a b\"", "word"));
         }
         assertTrue(built > 100, "only " + built + " of the commands are possible");
     }

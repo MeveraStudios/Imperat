@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -14,6 +15,7 @@ import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,12 +36,14 @@ import java.util.stream.Collectors;
  * node. It joins overloads in a new node when one node can stand for both, and numbers an argument
  * that only happens to share its name with something else.</p>
  *
- * <p>It also remembers which scopes continue after each node, through every copy it makes.</p>
+ * <p>It also remembers which scopes continue after each node and which nodes take text, through every copy it makes.</p>
  */
 final class NodeLinker<S extends CommandSource, BS> {
 
     private final ArgumentType<?> anyWord;
     private final Map<CommandNode<BS>, Set<ScopePosition<S>>> positions = new IdentityHashMap<>();
+    /** The types of the arguments that take text, which a player may put in quotes. */
+    private final Set<ArgumentType<?>> texts = Collections.newSetFromMap(new IdentityHashMap<>());
     /** Joined nodes by their two origins, so that parents keep sharing the result. */
     private final Map<CommandNode<BS>, Map<CommandNode<BS>, CommandNode<BS>>> joined = new IdentityHashMap<>();
 
@@ -57,6 +61,15 @@ final class NodeLinker<S extends CommandSource, BS> {
         if (!continuing.isEmpty()) {
             positions.computeIfAbsent(node, ignored -> new LinkedHashSet<>()).addAll(continuing);
         }
+    }
+
+    void markAsText(ArgumentType<?> type) {
+        texts.add(type);
+    }
+
+    /** Whether {@code type} is that of an argument for text, or of one joined with such an argument. */
+    boolean takesText(ArgumentType<?> type) {
+        return texts.contains(type);
     }
 
     /** Adds {@code children}, in order, to {@code parent}, which must not have any yet. */
@@ -115,6 +128,10 @@ final class NodeLinker<S extends CommandSource, BS> {
         if (known != null) {
             return known;
         }
+        if (first instanceof ArgumentCommandNode<BS, ?> argument && second instanceof ArgumentCommandNode<BS, ?> other
+                    && takesText(other.getType())) {
+            markAsText(argument.getType());
+        }
         List<CommandNode<BS>> children = new ArrayList<>(first.getChildren());
         children.addAll(second.getChildren());
         Set<ScopePosition<S>> continuing = new LinkedHashSet<>(positionsAfter(first));
@@ -130,17 +147,21 @@ final class NodeLinker<S extends CommandSource, BS> {
         return result;
     }
 
-    /** What every node suggests that the source may use. */
+    /** What every node suggests that the source may use. As in Brigadier, a node may refuse without taking the others along. */
     static <BS> SuggestionProvider<BS> suggestionsOf(List<? extends CommandNode<BS>> nodes) {
         return (context, builder) -> {
             CompletableFuture<Suggestions> all = Suggestions.empty();
             for (CommandNode<BS> node : nodes) {
-                if (node.canUse(context.getSource())) {
-                    all = all.thenCombine(
-                            node.listSuggestions(context, builder.restart()),
-                            (left, right) -> Suggestions.merge(builder.getInput(), List.of(left, right))
-                    );
+                if (!node.canUse(context.getSource())) {
+                    continue;
                 }
+                CompletableFuture<Suggestions> own;
+                try {
+                    own = node.listSuggestions(context, builder.restart());
+                } catch (CommandSyntaxException ignored) {
+                    continue;
+                }
+                all = all.thenCombine(own, (left, right) -> Suggestions.merge(builder.getInput(), List.of(left, right)));
             }
             return all;
         };

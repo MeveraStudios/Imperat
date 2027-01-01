@@ -38,14 +38,21 @@ final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
 
     private final Function<ArgumentType<?>, @Nullable ArgumentType<?>> silentType;
     private final Predicate<ArgumentType<?>> asksAnyway;
+    private final Predicate<ArgumentType<?>> takesText;
 
     /**
      * @param silentType see {@link BaseBrigadierManager#silentArgumentType}
      * @param asksAnyway see {@link BaseBrigadierManager#asksAnyway}
+     * @param takesText  see {@link NodeLinker#takesText}
      */
-    SingleQuestion(Function<ArgumentType<?>, @Nullable ArgumentType<?>> silentType, Predicate<ArgumentType<?>> asksAnyway) {
+    SingleQuestion(
+            Function<ArgumentType<?>, @Nullable ArgumentType<?>> silentType,
+            Predicate<ArgumentType<?>> asksAnyway,
+            Predicate<ArgumentType<?>> takesText
+    ) {
         this.silentType = silentType;
         this.asksAnyway = asksAnyway;
+        this.takesText = takesText;
     }
 
     /** The {@code siblings} in the same order, but at most one of those that a player can see has suggestions. */
@@ -77,10 +84,11 @@ final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
 
     /** Each of them asks the players who see none of those before it. */
     private List<ArgumentCommandNode<BS, ?>> inOrderOfChoice(List<ArgumentCommandNode<BS, ?>> nodes) {
-        // If a client cannot read a value, such as a quoted one, as a silent argument, it takes the other way.
-        // That one should lead on.
+        // A client may be unable to read a quoted value as a silent argument, and nothing that follows it is completed then.
+        // Players only put text in quotes, so a text asks rather than a number or a flag. Of several, one that leads on.
         List<ArgumentCommandNode<BS, ?>> order = new ArrayList<>(nodes);
         order.sort(Comparator.<ArgumentCommandNode<BS, ?>>comparingInt(this::needToAsk).reversed()
+                           .thenComparing(node -> !takesText.test(node.getType()))
                            .thenComparing(node -> node.getChildren().isEmpty()));
 
         int greatestNeed = needToAsk(order.get(0));
@@ -164,6 +172,7 @@ final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
                                        .requires(visible)
                                        .suggests(suggestions)
                                        .executes(node.getCommand())
+                                       .forward(node.getRedirect(), node.getRedirectModifier(), node.isFork())
                                        .build();
         node.getChildren().forEach(copy::addChild);
         return copy;
