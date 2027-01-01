@@ -42,6 +42,7 @@ public final class ImperatSmokePlugin extends JavaPlugin {
                                                              .argType(Warp.class, Warp.TYPE)
                                                              .build();
         imperat.registerCommand(new SmokeCommand(imperat, answers));
+        imperat.registerCommand(new FlyCommand(answers));
         return imperat;
     }
 }

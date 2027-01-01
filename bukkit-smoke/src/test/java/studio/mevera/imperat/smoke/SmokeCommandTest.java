@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
@@ -60,7 +61,11 @@ class SmokeCommandTest {
     void onlySuggestsWhatTheKindOfSenderCanRun() {
         assertEquals(List.of("maintenance"), suggest(Bukkit.getConsoleSender(), "smoke m"));
         assertEquals(List.of("future"), suggest(Bukkit.getConsoleSender(), "smoke f"));
-        assertEquals(List.of("fly", "future"), suggest(server.addPlayer("Steve"), "smoke f"));
+        assertEquals(List.of("status"), suggest(Bukkit.getConsoleSender(), "smokefly "));
+
+        Player player = server.addPlayer("Steve");
+        assertEquals(List.of("fly", "future"), suggest(player, "smoke f"));
+        assertEquals(List.of("fast", "status"), suggest(player, "smokefly "));
     }
 
     private List<String> suggest(CommandSender sender, String line) {
