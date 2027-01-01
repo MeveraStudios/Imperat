@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
@@ -18,6 +19,7 @@ import studio.mevera.imperat.command.tree.help.HelpQuery;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.exception.PermissionDeniedException;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.placeholders.PlaceholderDataProvider;
 import studio.mevera.imperat.responses.Response;
@@ -35,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -330,6 +333,129 @@ final class ContextualResponseTest {
         imperat.execute(ann, "shop buy x");
 
         assertThat(fetched).singleElement().isSameAs(text);
+    }
+
+    // ---------------------------------------------------------------- a text that cannot be computed
+
+    /** A text fails at once, or only in the future that the fetcher returns. The fetcher itself can fail as well. */
+    enum Breakdown {
+        TEXT, ASYNCHRONOUS_TEXT, FETCHER;
+
+        void register(TestImperat imperat, ResponseKey key) {
+            var registry = imperat.config().getResponseRegistry();
+            Supplier<String> broken = () -> {
+                throw new IllegalStateException("BAD");
+            };
+            switch (this) {
+                case TEXT -> registry.registerResponse(key, broken);
+                case ASYNCHRONOUS_TEXT ->
+                        registry.registerResponse(key, broken, text -> CompletableFuture.supplyAsync(text, Runnable::run));
+                case FETCHER -> registry.registerContextualResponse(key, context -> "hi", text -> {
+                    throw new RejectedExecutionException("BAD");
+                });
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aBrokenTextDoesNotHideAMissingPermission(Breakdown breakdown) {
+        var imperat = shop(config());
+        breakdown.register(imperat, ResponseKey.PERMISSION_DENIED);
+
+        var result = imperat.execute(ann, "shop secret");
+
+        assertThat(result.getError()).isInstanceOf(PermissionDeniedException.class);
+        assertThat(ann.messages).isEmpty();
+        assertThat(printed).singleElement().satisfies(failure -> assertThat(failure).hasStackTraceContaining("BAD"));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aBrokenTextDoesNotHideAnUnexpectedError(Breakdown breakdown) {
+        var imperat = shop(config());
+        breakdown.register(imperat, ResponseKey.UNHANDLED_EXCEPTION);
+
+        var result = imperat.execute(ann, "shop crash");
+
+        assertThat(result.getError()).hasStackTraceContaining("UnsupportedOperationException: crash");
+        assertThat(ann.messages).isEmpty();
+        assertThat(printed).hasSize(2);
+        assertThat(printed.get(0)).hasMessage("crash");
+        assertThat(printed.get(1)).hasStackTraceContaining("BAD");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aBrokenTextDoesNotHideWrongInput(Breakdown breakdown) {
+        var imperat = shop(config());
+        breakdown.register(imperat, ResponseKey.INVALID_NUMBER_FORMAT);
+
+        var result = imperat.execute(ann, "shop buy x");
+
+        assertThat(result.getError()).isInstanceOfSatisfying(ResponseException.class,
+                error -> assertThat(error.getResponseKey()).isEqualTo(ResponseKey.INVALID_NUMBER_FORMAT));
+        assertThat(ann.messages).isEmpty();
+        assertThat(printed).singleElement().satisfies(failure -> assertThat(failure).hasStackTraceContaining("BAD"));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void theClosestUsageIsStillShownAfterABrokenText(Breakdown breakdown) {
+        var imperat = shop(config());
+        breakdown.register(imperat, ResponseKey.INVALID_SYNTAX);
+
+        imperat.execute(ann, "shop buy");
+
+        assertThat(ann.messages).containsExactly("error: You probably meant '/shop buy <amount> [-coupon <value>]'");
+        assertThat(printed).singleElement().satisfies(failure -> assertThat(failure).hasStackTraceContaining("BAD"));
+    }
+
+    /** Kotlin's {@code TODO()} throws an {@link Error} too. */
+    @Test
+    void anErrorInTheFunctionOrTheResolverLeavesTheDefaultText() {
+        var imperat = shop(config()
+                                   .contextualResponse(ResponseKey.PERMISSION_DENIED, context -> {
+                                       throw new AssertionError("function");
+                                   })
+                                   .responseContentResolver((key, context, defaultText) -> {
+                                       throw new AssertionError("resolver");
+                                   }));
+
+        var result = imperat.execute(ann, "shop secret");
+
+        assertThat(result.getError()).isInstanceOf(PermissionDeniedException.class);
+        assertThat(ann.messages).containsExactly("error: You don't have permission to execute: 'shop' (denied by secret)");
+        assertThat(printed).extracting(failure -> failure.getCause().getMessage()).containsExactly("function", "resolver");
+    }
+
+    @Test
+    void aResponseWithoutAnyTextIsPrinted() {
+        var imperat = shop(config().contextualResponse(CLOSED, context -> null, "time"));
+
+        imperat.execute(ann, "shop open");
+
+        assertThat(ann.messages).isEmpty();
+        assertThat(printed).singleElement().satisfies(failure -> assertThat(failure).hasMessageContaining("shop.closed"));
+    }
+
+    /** Nothing has used the returned future until now, so a plugin may have got away with this. */
+    @Test
+    void aResponseOfAPluginMayReturnNoFuture() {
+        var imperat = shop(config().response(new Response(ResponseKey.INVALID_NUMBER_FORMAT, () -> "ignored") {
+            @Override
+            public <S extends CommandSource> CompletableFuture<Void> sendContent(
+                    CommandContext<S> ctx, @Nullable PlaceholderDataProvider placeholders
+            ) {
+                ctx.source().warn("title");
+                return null;
+            }
+        }));
+
+        imperat.execute(ann, "shop buy x");
+
+        assertThat(ann.messages).containsExactly("warn: title");
+        assertThat(printed).isEmpty();
     }
 
     // ---------------------------------------------------------------- what used to be fixed texts

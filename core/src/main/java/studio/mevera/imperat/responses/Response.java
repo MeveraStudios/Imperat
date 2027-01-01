@@ -12,6 +12,7 @@ import studio.mevera.imperat.util.Preconditions;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -109,8 +110,7 @@ public class Response {
         return getContent(ctx, placeholders)
                 .thenAccept((content) -> {
                     if (content == null) {
-                        throw new IllegalStateException(
-                                "Failed to fetch content for response '" + key.getKey() + "'. Check previous logs for more details.");
+                        throw noText();
                     }
                     if (sentAsError) {
                         src.error(content);
@@ -137,9 +137,13 @@ public class Response {
     ) {
         String content = contentFor(ctx).get();
         if (content == null) {
-            throw new IllegalStateException("The response '" + key.getKey() + "' has no text");
+            throw noText();
         }
         return applyPlaceholders(content, placeholders);
+    }
+
+    private IllegalStateException noText() {
+        return new IllegalStateException("The response '" + key.getKey() + "' has no text");
     }
 
     private <S extends CommandSource> CompletableFuture<String> getContent(CommandContext<S> ctx, @Nullable PlaceholderDataProvider placeholders) {
@@ -154,8 +158,13 @@ public class Response {
                        .thenApply(content -> applyPlaceholders(content, placeholders))
                        .exceptionally((ex) -> {
                            ImperatDebugger.error("Failed to fetch content for response '" + key.getKey() + "', caused by: " + ex.getMessage());
-                           return null;
+                           throw new IllegalStateException("Failed to fetch content for response '" + key.getKey() + "'", causeOf(ex));
                        });
+    }
+
+    /** What went wrong in a future, without the exception that Java wraps around it. */
+    static Throwable causeOf(Throwable failure) {
+        return failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
     }
 
     /** Without anything that depends on the context this is always the same supplier, so a fetcher can recognize it. */
@@ -177,8 +186,13 @@ public class Response {
                 if (content != null) {
                     return content;
                 }
-            } catch (Exception | LinkageError failure) {
-                printFailure(ctx, "The function that is registered for the response '" + key.getKey() + "' failed", failure);
+            } catch (Throwable thrown) {
+                var failure = new IllegalStateException(
+                        "The function that is registered for the response '" + key.getKey() + "' failed", thrown);
+                if (contentSupplier == null) {
+                    throw failure;
+                }
+                ctx.imperatConfig().getThrowablePrinter().print(failure);
             }
         }
         return contentSupplier == null ? null : contentSupplier.get();
@@ -192,14 +206,11 @@ public class Response {
         try {
             String content = resolver.resolve(key, ctx, registered);
             return content == null ? registered : content;
-        } catch (Exception | LinkageError failure) {
-            printFailure(ctx, "The response content resolver failed for the response '" + key.getKey() + "'", failure);
+        } catch (Throwable thrown) {
+            ctx.imperatConfig().getThrowablePrinter().print(new IllegalStateException(
+                    "The response content resolver failed for the response '" + key.getKey() + "'", thrown));
             return registered;
         }
-    }
-
-    private static void printFailure(CommandContext<?> ctx, String message, Throwable failure) {
-        ctx.imperatConfig().getThrowablePrinter().print(new IllegalStateException(message, failure));
     }
 
     private String applyPlaceholders(

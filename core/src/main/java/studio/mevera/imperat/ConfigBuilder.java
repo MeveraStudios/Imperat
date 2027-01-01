@@ -149,8 +149,8 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
     /**
      * Registers a text that depends on who receives it:
      * <pre>{@code
-     * builder.contextualResponse(ResponseKey.INVALID_INTEGER,
-     *         context -> translations.get(context.source(), "invalid.integer"));
+     * builder.contextualResponse(ResponseKey.INVALID_NUMBER_FORMAT,
+     *         context -> translations.get(context.source(), "invalid.number"));
      * }</pre>
      *
      * <p>Without this setting for a key, its text is the same for everyone. To translate all responses in one place, use
@@ -159,7 +159,7 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
      *
      * @param key          the key of the response
      * @param content      computes the text from the context of the command. If it returns {@code null} or fails, the
-     *                     source gets the text that was registered for the key before.
+     *                     source gets the last text that was registered for the key with a {@link Supplier}.
      * @param placeholders the placeholders that the text may use. Those of the response that is replaced are always
      *                     possible.
      * @return the current builder instance for chaining

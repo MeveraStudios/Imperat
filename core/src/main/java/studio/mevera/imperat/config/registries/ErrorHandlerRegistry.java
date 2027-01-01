@@ -109,10 +109,7 @@ public final class ErrorHandlerRegistry<S extends CommandSource> {
         });
 
         register(ResponseException.class, (exception, context) -> {
-            var response = responseRegistry.getResponse(exception.getResponseKey());
-            if (response != null) {
-                response.sendContent(context, exception.getPlaceholderDataProvider());
-            }
+            responseRegistry.sendResponse(exception.getResponseKey(), context, exception.getPlaceholderDataProvider());
         });
 
         register(EventException.class, (ex, ctx) -> {

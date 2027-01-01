@@ -7,7 +7,6 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.placeholders.PlaceholderDataProvider;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -48,15 +47,16 @@ public interface ResponseRegistry {
     /**
      * Registers a text that depends on who receives it, for example on the language of a player:
      * <pre>{@code
-     * registry.registerContextualResponse(ResponseKey.INVALID_INTEGER,
-     *         (CommandContext<BukkitCommandSource> context) -> translations.get(context.source(), "invalid.integer"));
+     * registry.registerContextualResponse(ResponseKey.INVALID_NUMBER_FORMAT,
+     *         (CommandContext<BukkitCommandSource> context) -> translations.get(context.source(), "invalid.number"));
      * }</pre>
      *
      * <p>Placeholders are replaced in the text afterwards, as in any other. If the function returns {@code null} or
-     * fails, the source gets the default text: the one that was registered for the key before, such as the text that
-     * Imperat brings along. A failure is also printed with the {@link studio.mevera.imperat.ThrowablePrinter}. For a
-     * key of your own, register a default text first with {@link #registerResponse(ResponseKey, Supplier, String...)}.
-     * Without one, nothing is sent then.</p>
+     * fails, the source gets the default text: the last one that was registered for the key with a {@link Supplier},
+     * such as the text that Imperat brings along. A function that was registered for the key before is not asked. A
+     * failure is also printed with the {@link studio.mevera.imperat.ThrowablePrinter}. For a key of your own, register
+     * a default text first with {@link #registerResponse(ResponseKey, Supplier, String...)}. Without one, nothing is
+     * sent then, and that is printed.</p>
      *
      * <p>To translate all responses in one place, set a {@link ResponseContentResolver} instead. If there are both, it
      * gets the text of this function and has the last word.</p>
@@ -82,7 +82,8 @@ public interface ResponseRegistry {
      *
      * @param contentFetcher runs the function and the {@link ResponseContentResolver}, for example
      *                       {@link ResponseContentFetcher#async()} if they wait for a database. {@code null} for
-     *                       {@link #loadDefaultContentFetcher()}.
+     *                       {@link #loadDefaultContentFetcher()}. It must not cache the text, which can be another one
+     *                       for the next source. If the fetcher itself fails, nothing is sent.
      * @since 4.5.0
      */
     default <S extends CommandSource> void registerContextualResponse(
@@ -105,8 +106,9 @@ public interface ResponseRegistry {
     Response getResponse(ResponseKey key);
 
     /**
-     * Sends the response that is registered for a key to the source of a command. If that fails, the failure is printed
-     * with the {@link studio.mevera.imperat.ThrowablePrinter}.
+     * Sends the response that is registered for a key to the source of a command. If that fails, at once or later, the
+     * failure is printed with the {@link studio.mevera.imperat.ThrowablePrinter}. This never throws it, so that it does
+     * not take the place of the error that the response is about.
      *
      * @param key          the key of the response
      * @param context      the context of the command
@@ -123,9 +125,18 @@ public interface ResponseRegistry {
         if (response == null) {
             return CompletableFuture.completedFuture(null);
         }
-        return response.sendContent(context, placeholders).exceptionally(failure -> {
-            boolean wrapped = failure instanceof CompletionException && failure.getCause() != null;
-            context.imperatConfig().getThrowablePrinter().print(wrapped ? failure.getCause() : failure);
+        CompletableFuture<Void> sent;
+        try {
+            sent = response.sendContent(context, placeholders);
+        } catch (Throwable failure) {
+            sent = CompletableFuture.failedFuture(failure);
+        }
+        if (sent == null) {
+            // Nobody used to look at what a subclass of Response returns.
+            return CompletableFuture.completedFuture(null);
+        }
+        return sent.exceptionally(failure -> {
+            context.imperatConfig().getThrowablePrinter().print(Response.causeOf(failure));
             return null;
         });
     }
