@@ -2,9 +2,8 @@ name: Paper Smoke Test
 
 # Runs the commands of the bukkit-smoke module on real Paper servers. The unit tests only see a mocked server.
 
+# Starting a server accepts the Minecraft EULA (https://aka.ms/MinecraftEULA), so this only runs when somebody starts it.
 on:
-  pull_request:
-    branches: [ "master", "release/**" ]
   workflow_dispatch:
 
 permissions:
