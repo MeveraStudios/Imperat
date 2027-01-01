@@ -131,7 +131,7 @@ final class NodeLinker<S extends CommandSource, BS> {
     }
 
     /** What every node suggests that the source may use. */
-    private static <BS> SuggestionProvider<BS> suggestionsOf(List<CommandNode<BS>> nodes) {
+    static <BS> SuggestionProvider<BS> suggestionsOf(List<? extends CommandNode<BS>> nodes) {
         return (context, builder) -> {
             CompletableFuture<Suggestions> all = Suggestions.empty();
             for (CommandNode<BS> node : nodes) {

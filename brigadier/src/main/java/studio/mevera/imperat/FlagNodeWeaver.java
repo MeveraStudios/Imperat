@@ -2,11 +2,14 @@ package studio.mevera.imperat;
 
 import com.mojang.brigadier.tree.CommandNode;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.function.UnaryOperator;
 
 /**
  * Puts the nodes for flags between the arguments and subcommands of a command.
@@ -76,11 +79,16 @@ final class FlagNodeWeaver<BS> {
     }
 
     private final Map<CommandNode<BS>, FlagNodes<BS>> attachPoints;
+    private final UnaryOperator<List<CommandNode<BS>>> finisher;
     private final Map<CommandNode<BS>, Map<UsedFlags, CommandNode<BS>>> woven = new IdentityHashMap<>();
 
-    /** @param attachPoints the nodes after which a scope continues, with the flags it takes there, if any */
-    FlagNodeWeaver(Map<CommandNode<BS>, FlagNodes<BS>> attachPoints) {
+    /**
+     * @param attachPoints the nodes after which a scope continues, with the flags it takes there, if any
+     * @param finisher     gets all nodes that may follow another one, and returns those that do, in the same order
+     */
+    FlagNodeWeaver(Map<CommandNode<BS>, FlagNodes<BS>> attachPoints, UnaryOperator<List<CommandNode<BS>>> finisher) {
         this.attachPoints = attachPoints;
+        this.finisher = finisher;
     }
 
     /** A copy of the command {@code root} with flags. {@code root} itself stays as it is. */
@@ -98,29 +106,31 @@ final class FlagNodeWeaver<BS> {
         if (known != null) {
             return known;
         }
-        CommandNode<BS> result = node.createBuilder().build();
-        node.getChildren().forEach(child -> result.addChild(weave(child, used)));
+        List<CommandNode<BS>> children = new ArrayList<>();
+        node.getChildren().forEach(child -> children.add(weave(child, used)));
         if (flags != null && flags.mostFlags() > 0 && !flags.areTakenByText()) {
-            addFlags(node, flags, used, result);
+            addFlags(node, flags, used, children);
         }
+        CommandNode<BS> result = node.createBuilder().build();
+        finisher.apply(children).forEach(result::addChild);
         wovenByUsedFlags.put(used, result);
         return result;
     }
 
-    private void addFlags(CommandNode<BS> attachPoint, FlagNodes<BS> flags, UsedFlags used, CommandNode<BS> result) {
-        Set<String> taken = NodeLinker.namesOf(result.getChildren());
+    private void addFlags(CommandNode<BS> attachPoint, FlagNodes<BS> flags, UsedFlags used, List<CommandNode<BS>> children) {
+        Set<String> taken = NodeLinker.namesOf(children);
         if (used.count() == flags.mostFlags()) {
-            result.addChild(flags.createSurplusFlag(NodeLinker.firstFree("flag", taken::contains)));
+            children.add(flags.createSurplusFlag(NodeLinker.firstFree("flag", taken::contains)));
             return;
         }
         CommandNode<BS> switchNode = flags.createSwitch(NodeLinker.firstFree("switch", taken::contains));
         UsedFlags oneMore = new UsedFlags(flags.names(), used.count() + 1);
         weave(attachPoint, oneMore).getChildren().forEach(switchNode::addChild);
-        result.addChild(switchNode);
+        children.add(switchNode);
         for (int valueLength : flags.valueLengths()) {
             String name = NodeLinker.firstFree("flag", taken::contains);
             taken.add(name);
-            result.addChild(flags.createFlag(name, valueLength, switchNode));
+            children.add(flags.createFlag(name, valueLength, switchNode));
         }
     }
 

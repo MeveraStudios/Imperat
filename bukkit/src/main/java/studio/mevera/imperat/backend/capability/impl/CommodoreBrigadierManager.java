@@ -53,7 +53,7 @@ final class CommodoreBrigadierManager<S extends BukkitCommandSource> extends Bas
 
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
-        return new ClientCommandTree<BS>(ANY_WORD, FLAG).describe(super.parseCommandIntoNode(command, label));
+        return new ClientCommandTree<BS>(ANY_WORD, FLAG).describe(createDetailedTree(command, label));
     }
 
     @Override

@@ -11,6 +11,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import io.papermc.paper.plugin.configuration.PluginMeta;
+import org.bukkit.World;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jspecify.annotations.NonNull;
@@ -186,16 +187,44 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
     }
 
     private static ArgumentType<String> wrapStringLike(ArgumentType<String> delegate, ArgumentType<String> nativeType) {
-        return new CustomArgumentType<String, String>() {
-            @Override
-            public @NonNull String parse(@NonNull StringReader reader) throws CommandSyntaxException {
-                return delegate.parse(reader);
-            }
-            @Override
-            public @NonNull ArgumentType<String> getNativeType() {
-                return nativeType;
-            }
-        };
+        return new StringLike(delegate, nativeType);
+    }
+
+    private static final class StringLike implements CustomArgumentType<String, String> {
+
+        private final ArgumentType<String> delegate;
+        private final ArgumentType<String> nativeType;
+
+        private StringLike(ArgumentType<String> delegate, ArgumentType<String> nativeType) {
+            this.delegate = delegate;
+            this.nativeType = nativeType;
+        }
+
+        @Override
+        public @NonNull String parse(@NonNull StringReader reader) throws CommandSyntaxException {
+            return delegate.parse(reader);
+        }
+
+        @Override
+        public @NonNull ArgumentType<String> getNativeType() {
+            return nativeType;
+        }
+    }
+
+    /**
+     * The client gets {@code word()} in place of {@code string()}. Since Minecraft 26.4 all types of the same kind are
+     * equal for the server, so another {@code string()} is not enough.
+     */
+    @Override
+    protected @Nullable ArgumentType<?> silentArgumentType(@NotNull ArgumentType<?> type) {
+        return type instanceof StringLike word ? wrapStringLike(word.delegate, StringArgumentType.word()) : null;
+    }
+
+    /** With {@code server-side-dimension-suggestions}, the default since 26.3, Paper gives every world the suggestions of the server. */
+    @Override
+    protected boolean asksAnyway(@NotNull ArgumentType<?> type) {
+        var world = bukkitImperat.config().getArgumentType(World.class);
+        return world != null && type == paperNativeOf(world);
     }
 
     /**
