@@ -44,12 +44,16 @@ import java.util.function.Predicate;
  * {@code PaperBukkitArgumentType} wrappers ({@code World},
  * {@code GameMode}, {@code ItemStack}, etc.) and Imperat-side parsers
  * with native rendering ({@code PaperTargetSelectorArgument}). Imperat
- * types without a native counterpart fall back to plain string.</p>
+ * types without a native counterpart fall back to plain string. What the
+ * plugin has registered with {@code brigadierType} comes before all of these.</p>
  *
  * @since 4.0.0 (Paper module)
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> extends BaseBrigadierManager<S> {
+
+    /** Where the types of Paper's {@code ArgumentTypes} are, also in the tests of a plugin. */
+    private static final List<String> NATIVE_TYPE_PACKAGES = List.of("io.papermc.paper.", "org.mockbukkit.");
 
     private final BukkitImperat<S> bukkitImperat;
     private final @Nullable BootstrappedPlugin bootstrapped;
@@ -63,7 +67,7 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
      * @since 4.5.0
      */
     public ModernPaperBrigadierManager(@NotNull BukkitImperat<S> imperat, @Nullable BootstrappedPlugin bootstrapped) {
-        super(imperat);
+        super(imperat, imperat.brigadierTypes());
         this.bukkitImperat = imperat;
         this.bootstrapped = bootstrapped;
     }
@@ -205,6 +209,65 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
 
     private static ArgumentType<String> wrapStringLike(ArgumentType<String> delegate, ArgumentType<String> nativeType) {
         return new StringLike(delegate, nativeType);
+    }
+
+    /**
+     * Paper only sends its own types and those of Brigadier. It also refuses a {@link CustomArgumentType} that has another
+     * one behind it, so the one at the end of the chain is used.
+     */
+    @Override
+    protected @NotNull ArgumentType<?> clientTypeOf(@NotNull ArgumentType<?> type) {
+        if (type instanceof CustomArgumentType<?, ?> custom) {
+            return clientTypeOf(custom.getNativeType());
+        }
+        if (NATIVE_TYPE_PACKAGES.stream().anyMatch(type.getClass().getName()::startsWith)) {
+            return type;
+        }
+        try {
+            return super.clientTypeOf(type);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Minecraft does not know " + type.getClass().getName() + ", so it cannot be sent to the players. "
+                                                       + "Use a type of Brigadier or of Paper's ArgumentTypes, "
+                                                       + "or a CustomArgumentType with one of them as its native type.", e);
+        }
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    protected @NotNull ArgumentType<?> describedAs(@NotNull ArgumentType<?> clientType, @NotNull ArgumentType<String> reader) {
+        return new Described((ArgumentType<Object>) clientType, reader);
+    }
+
+    /** Like {@link #parseCommandIntoNode(Command)}, but only to find out whether the types from the plugin can be sent. */
+    public void check(@NotNull Command<S> command) {
+        checkRegisteredTypes(command);
+    }
+
+    /** Paper sends {@code clientType} and reads with {@code reader}. Nodes of overloads are joined if their types are equal. */
+    private record Described(ArgumentType<Object> clientType, ArgumentType<String> reader) implements CustomArgumentType<String, Object> {
+
+        @Override
+        public @NonNull String parse(@NonNull StringReader input) throws CommandSyntaxException {
+            return reader.parse(input);
+        }
+
+        @Override
+        public @NonNull ArgumentType<Object> getNativeType() {
+            return clientType;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Described type
+                           && clientType.equals(type.clientType)
+                           && (reader.equals(type.reader)
+                                       || (reader instanceof PermissiveStringArgumentType && type.reader instanceof PermissiveStringArgumentType));
+        }
+
+        @Override
+        public int hashCode() {
+            return clientType.hashCode();
+        }
     }
 
     private static final class StringLike implements CustomArgumentType<String, String> {

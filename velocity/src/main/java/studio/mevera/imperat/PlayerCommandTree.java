@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -13,11 +14,13 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Copies trees into what one player gets to see of them.
@@ -25,7 +28,7 @@ import java.util.Optional;
  * <ul>
  *   <li>Nodes that the player may not use are left out. Velocity does that for commands before it lets plugins change
  *   them, and sends everything that is there afterwards.</li>
- *   <li>Arguments have types of Minecraft. Velocity cannot send another one, and the player would get no commands at
+ *   <li>Arguments have types of Brigadier. Velocity cannot send another one, and the player would get no commands at
  *   all.</li>
  *   <li>Only one argument asks the proxy for completions wherever several may follow. A client waits for one answer at a
  *   time and shows nothing if it asks twice. The proxy completes the whole line, so it does not matter which one asks.</li>
@@ -41,6 +44,12 @@ final class PlayerCommandTree {
     /** What a copy was made of: its name, and the numbers of the nodes that it stands for. */
     private record Source(String name, List<Integer> originals) {
     }
+
+    /** What a client can tell apart. */
+    private record Word(String name, ArgumentType<?> type) {
+    }
+
+    private static final ArgumentType<String> ANY_WORD = StringArgumentType.string();
 
     private final CommandSource player;
     private final Map<CommandNode<CommandSource>, Integer> numbers = new IdentityHashMap<>();
@@ -86,15 +95,21 @@ final class PlayerCommandTree {
         }
     }
 
-    /** Adds a node for each name among {@code words}. The first one stands for all of them, and the others lead to the same. */
+    /**
+     * Adds a node for each name among {@code words}. The first one stands for all of them, and the others lead to the same.
+     * If one of a name has another type, it gets a number: the client must not refuse what fits it.
+     */
     private void addWords(List<CommandNode<CommandSource>> words, CommandNode<CommandSource> parent) {
+        Set<Word> known = new HashSet<>();
         CommandNode<CommandSource> first = null;
         for (CommandNode<CommandSource> word : words) {
+            boolean isNew = known.add(new Word(word.getName(), typeOf(word)));
+            CommandNode<CommandSource> sibling = parent.getChild(word.getName());
             if (first == null) {
                 first = copyOf(freeName(word.getName(), parent), words);
                 parent.addChild(first);
-            } else if (parent.getChild(word.getName()) == null) {
-                CommandNode<CommandSource> other = builderFor(word, word.getName(), null).build();
+            } else if (sibling == null || isNew && sibling instanceof ArgumentCommandNode) {
+                CommandNode<CommandSource> other = builderFor(word, freeName(word.getName(), parent), null).build();
                 first.getChildren().forEach(other::addChild);
                 parent.addChild(other);
             }
@@ -145,11 +160,18 @@ final class PlayerCommandTree {
         if (original instanceof LiteralCommandNode) {
             builder = LiteralArgumentBuilder.literal(name);
         } else {
-            // Like on Paper, a client marks a character such as ':' as an error unless it is part of greedy text.
-            StringArgumentType type = takesRestOfLine(original) ? StringArgumentType.greedyString() : StringArgumentType.string();
-            builder = RequiredArgumentBuilder.<CommandSource, String>argument(name, type).suggests(suggestions);
+            builder = RequiredArgumentBuilder.<CommandSource, Object>argument(name, typeOf(original)).suggests(suggestions);
         }
         return builder.executes(original.getCommand());
+    }
+
+    /** Apart from the one for greedy text, a type that can be sent is one that the plugin has registered. */
+    @SuppressWarnings("unchecked")
+    private static ArgumentType<Object> typeOf(CommandNode<CommandSource> original) {
+        ArgumentType<?> type = ((ArgumentCommandNode<CommandSource, ?>) original).getType();
+        // Like on Paper, a client marks a character such as ':' as an error unless it is part of greedy text.
+        boolean takesAnyWord = type instanceof PermissiveStringArgumentType || type instanceof FlagTokenArgumentType;
+        return (ArgumentType<Object>) (takesAnyWord ? ANY_WORD : type);
     }
 
     /** Velocity only tells the client that there are some. It completes the whole line with the command that it knows. */

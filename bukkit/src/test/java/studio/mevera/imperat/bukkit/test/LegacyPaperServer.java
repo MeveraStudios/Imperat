@@ -19,6 +19,7 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
 import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.BukkitConfigBuilder;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.BukkitUtil;
 import studio.mevera.imperat.backend.capability.impl.PaperLegacyBrigadierRegistration;
@@ -27,6 +28,7 @@ import java.io.StringReader;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * What Paper 1.17.1 to 1.20.4 does with commands: it keeps them in a plain command map, builds the Brigadier
@@ -52,8 +54,12 @@ final class LegacyPaperServer implements AutoCloseable {
 
     /** An Imperat on the legacy backend, which MockBukkit's server version would not choose. */
     BukkitImperat<BukkitCommandSource> imperat(String pluginName) {
+        return imperat(pluginName, builder -> builder);
+    }
+
+    BukkitImperat<BukkitCommandSource> imperat(String pluginName, UnaryOperator<BukkitConfigBuilder<BukkitCommandSource>> settings) {
         Plugin plugin = load(pluginName);
-        BukkitImperat<BukkitCommandSource> imperat = BukkitImperat.builder(plugin).build();
+        BukkitImperat<BukkitCommandSource> imperat = settings.apply(BukkitImperat.builder(plugin)).build();
         var legacy = new PaperLegacyBrigadierRegistration<BukkitCommandSource>();
         legacy.initialize(plugin, imperat, imperat.backend().adventureProvider());
         try {

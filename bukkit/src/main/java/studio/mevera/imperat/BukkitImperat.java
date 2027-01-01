@@ -8,6 +8,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.command.UnknownCommandEvent;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
@@ -68,6 +69,7 @@ import java.util.logging.Level;
 public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImperat<S> {
 
     private final AdventureProvider<CommandSender> adventureProvider;
+    private final BrigadierTypeRegistry<S> brigadierTypes;
     private final RegistrationCapability<S> backend;
     private final boolean rewriteUnknownCommandMessage;
     /** {@code null} from the bootstrapper of the plugin until {@link #bindPlugin}. */
@@ -77,11 +79,13 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
             Plugin plugin,
             AdventureProvider<CommandSender> adventureProvider,
             ImperatConfig<S> config,
+            BrigadierTypeRegistry<S> brigadierTypes,
             boolean rewriteUnknownCommandMessage
     ) {
         super(config);
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
+        this.brigadierTypes = brigadierTypes;
         this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
 
         ImperatDebugger.setLogger(plugin.getLogger());
@@ -102,11 +106,13 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
     BukkitImperat(
             AdventureProvider<CommandSender> adventureProvider,
             ImperatConfig<S> config,
+            BrigadierTypeRegistry<S> brigadierTypes,
             boolean rewriteUnknownCommandMessage,
             RegistrationCapability<S> backend
     ) {
         super(config);
         this.adventureProvider = adventureProvider;
+        this.brigadierTypes = brigadierTypes;
         this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
         this.backend = backend;
     }
@@ -276,6 +282,16 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      */
     public BukkitCapability capability() {
         return backend.kind();
+    }
+
+    /**
+     * What {@link BukkitConfigBuilder#brigadierType} has registered, for the backend.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public @NotNull BrigadierTypeRegistry<S> brigadierTypes() {
+        return brigadierTypes;
     }
 
     @Override

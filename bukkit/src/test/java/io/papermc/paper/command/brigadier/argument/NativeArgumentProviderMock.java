@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import io.papermc.paper.command.brigadier.argument.resolvers.BlockPositionResolver;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
@@ -55,6 +56,11 @@ public final class NativeArgumentProviderMock extends VanillaArgumentProviderMoc
         return new NativeType<>(NamespacedKey::fromString, List.of());
     }
 
+    @Override
+    public ArgumentType<BlockPositionResolver> blockPosition() {
+        return new BlockPositionType();
+    }
+
     private static String nameOf(GameMode mode) {
         return mode.name().toLowerCase(Locale.ROOT);
     }
@@ -84,6 +90,31 @@ public final class NativeArgumentProviderMock extends VanillaArgumentProviderMoc
                 completions.stream().filter(word -> word.startsWith(builder.getRemaining())).forEach(builder::suggest);
             }
             return builder.buildFuture();
+        }
+    }
+
+    /** Reads three words, and suggests the position of the player, like Minecraft does. */
+    private static final class BlockPositionType implements ArgumentType<BlockPositionResolver> {
+
+        @Override
+        public BlockPositionResolver parse(StringReader reader) throws CommandSyntaxException {
+            int start = reader.getCursor();
+            for (int coordinate = 1; coordinate <= 3; coordinate++) {
+                reader.readInt();
+                if (coordinate < 3 && !(reader.canRead() && reader.peek() == ' ')) {
+                    reader.setCursor(start);
+                    throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownArgument().createWithContext(reader);
+                }
+                if (coordinate < 3) {
+                    reader.skip();
+                }
+            }
+            return source -> null;
+        }
+
+        @Override
+        public <S> CompletableFuture<Suggestions> listSuggestions(CommandContext<S> context, SuggestionsBuilder builder) {
+            return builder.suggest("~ ~ ~").buildFuture();
         }
     }
 }

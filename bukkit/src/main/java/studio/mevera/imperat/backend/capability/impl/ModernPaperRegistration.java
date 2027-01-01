@@ -170,12 +170,16 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void registerCommand(@NotNull Command<S> command) {
+        PaperCommandTree tree = commandTree;
+        if (tree != null) {
+            // A bootstrapper cannot create the types yet. A wrong one is logged when the server asks for the commands.
+            brigadierManager.check(command);
+        }
         boolean again = isRegistered(command);
         if (!again) {
             // Remembered first, so that the next event registers it whatever happens now.
             commands.add(command);
         }
-        PaperCommandTree tree = commandTree;
         if (tree != null && tree.isPublished()) {
             tree.onServerThread(() -> registerInRunningServer(tree, command, again));
         }

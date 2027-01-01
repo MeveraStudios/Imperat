@@ -11,8 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
 import io.papermc.paper.brigadier.NullCommandSender;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import io.papermc.paper.command.brigadier.argument.NativeArgumentProviderMock;
 import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 import io.papermc.paper.plugin.configuration.PluginMeta;
@@ -57,6 +60,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 
@@ -531,6 +535,23 @@ class PaperBootstrapTest {
         var refusal = assertThrows(IllegalStateException.class, () -> ImperatBootstrap.builder(context).build());
 
         assertTrue(refusal.getMessage().contains("bootstrap("), refusal.getMessage());
+    }
+
+    @RootCommand("reward")
+    public static class Reward {
+
+        @Execute
+        public void run(BukkitCommandSource source, @Named("prize") TimeUnit prize) {
+        }
+    }
+
+    @Test
+    void aBrigadierTypeOfThePluginMayNeedTheRegistries() {
+        ImperatBootstrap.builder(context).brigadierType(TimeUnit.class, argument -> ArgumentTypes.itemStack()).build().registerCommand(new Reward());
+        loadData();
+
+        var prize = (ArgumentCommandNode<?, ?>) dispatcher().getRoot().getChild("reward").getChild("prize");
+        assertSame(ArgumentTypes.itemStack().getClass(), ((CustomArgumentType<?, ?>) prize.getType()).getNativeType().getClass());
     }
 
     public static class Traveller extends BukkitCommandSource {

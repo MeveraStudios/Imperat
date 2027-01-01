@@ -40,8 +40,8 @@ class SmokeCommandTest {
 
     @TestFactory
     Stream<DynamicTest> answersEveryScenario() {
-        imperat.registerCommand(new ToggleCommand(answers));
-        return Stream.of(Scenario.SMOKE, List.of(Scenario.GREEDY_SPACES), Scenario.TOGGLE).flatMap(List::stream).map(scenario ->
+        imperat.registerCommands(new ToggleCommand(answers), new TypesCommand(answers));
+        return Stream.of(Scenario.SMOKE, List.of(Scenario.GREEDY_SPACES), Scenario.TOGGLE, Scenario.TYPES).flatMap(List::stream).map(scenario ->
                 DynamicTest.dynamicTest(scenario.name(), () -> assertEquals(scenario.answer(), run(scenario.line()))));
     }
 
@@ -73,11 +73,11 @@ class SmokeCommandTest {
 
     @Test
     void clientsOnlyHaveOneQuestionAtATime() {
-        imperat.registerCommand(new ToggleCommand(answers));
+        imperat.registerCommands(new ToggleCommand(answers), new TypesCommand(answers));
         var brigadier = new ModernPaperBrigadierManager<>(imperat);
 
         for (CommandSender sender : List.of(Bukkit.getConsoleSender(), server.addPlayer("Steve"))) {
-            for (String command : List.of("smoke", "smokefly", ToggleCommand.NAME)) {
+            for (String command : List.of("smoke", "smokefly", ToggleCommand.NAME, TypesCommand.NAME)) {
                 var node = brigadier.<CommandSender>parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand(command)));
 
                 assertEquals(List.of(), BrigadierRoute.positionsWithSeveralQuestions(node, sender), command);
