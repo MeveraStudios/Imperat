@@ -1225,7 +1225,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             }
             return text.getPermissionsData().isEmpty()
                            && (withText.stream().anyMatch(pathway -> pathway.getPermissionsData().isEmpty())
-                                       || flags.stream().allMatch(flag -> withText.contains(flag.owningPathway())));
+                                       || flags.stream().noneMatch(flag -> isOfAPathwayOutside(withText, flag)));
+        }
+
+        private boolean isOfAPathwayOutside(List<CommandPathway<S>> withText, ProjectedFlag<S> flag) {
+            return !withText.containsAll(flag.declaringPathways())
+                           || handlers.anyPathway(pathway -> !withText.contains(pathway) && !flagsNamed(pathway, flag.name()).isEmpty());
         }
     }
 
@@ -1476,16 +1481,30 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     private Predicate<S> flagVisibility(Command<S> rootCommand, ProjectedFlag<S> flag, HandlerAccess<S> handlers) {
-        return source -> isFlagPermitted(rootCommand, flag, source) && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
+        return source -> isFlagPermitted(rootCommand, flag, handlers, source)
+                                 && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
     }
 
-    private boolean isFlagPermitted(Command<S> rootCommand, ProjectedFlag<S> flag, S source) {
+    /** One pathway with the flag that the source may use is enough, be it an overload here or a subcommand below. */
+    private boolean isFlagPermitted(Command<S> rootCommand, ProjectedFlag<S> flag, HandlerAccess<S> handlers, S source) {
         if (rootCommand.isIgnoringACPerms()) {
             return true;
         }
+        Predicate<CommandPathway<S>> isPermitted = pathway -> isFlagPermitted(pathway, flag.name(), source);
+        return flag.declaringPathways().stream().anyMatch(isPermitted) || handlers.anyPathway(isPermitted);
+    }
+
+    /** Whether the pathway has such a flag and the source the permissions for both. */
+    private boolean isFlagPermitted(CommandPathway<S> pathway, String name, S source) {
         var checker = dispatcher.config().getPermissionChecker();
-        return checker.hasPermission(source, flag.owningPathway())
-                       && checker.hasPermission(source, flag.flag());
+        return checker.hasPermission(source, pathway)
+                       && flagsNamed(pathway, name).stream().anyMatch(flag -> checker.hasPermission(source, flag));
+    }
+
+    private static <S extends CommandSource> List<FlagArgument<S>> flagsNamed(CommandPathway<S> pathway, String name) {
+        return pathway.getFlagExtractor().getRegisteredFlags().stream()
+                       .filter(flag -> flag.getName().equalsIgnoreCase(name))
+                       .toList();
     }
 
     private @NotNull SuggestionContext<S> createSuggestionContext(

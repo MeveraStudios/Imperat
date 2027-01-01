@@ -183,6 +183,11 @@ public final class HandlerAccess<S extends CommandSource> {
         return sources <= 1 || handlers.equals(other.handlers);
     }
 
+    /** Whether one of the handlers belongs to a pathway that {@code condition} holds for. */
+    public boolean anyPathway(@NotNull Predicate<? super CommandPathway<S>> condition) {
+        return handlers.stream().map(Handler::pathway).anyMatch(condition);
+    }
+
     /**
      * Whether one of the handlers takes {@code source}, no matter what the source is permitted to do. Without any
      * handler there is nothing to go by, and so no reason to hide anything.

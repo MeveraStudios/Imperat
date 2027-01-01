@@ -27,6 +27,7 @@ import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.ParseOrder;
 import studio.mevera.imperat.annotations.types.PathwayCommand;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
@@ -580,6 +581,100 @@ class BukkitBrigadierSenderTypeTest {
 
         imperat.execute(imperat.wrapSender(player), "export -silent -format json mine");
         assertEquals("true json", export.exported);
+    }
+
+    @RootCommand("homes")
+    public static class Homes {
+
+        @Execute
+        @Permission("homes.others")
+        @ParseOrder(1)
+        public void others(
+                BukkitCommandSource source,
+                @Named("owner") @Suggest("Alex") String owner,
+                @Switch("silent") boolean silent,
+                @Flag("sort") @Suggest("name") String sort
+        ) {
+        }
+
+        @Execute
+        @ParseOrder(2)
+        public void own(
+                BukkitCommandSource source,
+                @Optional @Named("page") @Suggest("1") Integer page,
+                @Switch("silent") boolean silent,
+                @Flag("sort") @Suggest("name") String sort
+        ) {
+        }
+
+        @SubCommand("top")
+        public void top(BukkitCommandSource source) {
+        }
+    }
+
+    @Test
+    void aFlagOfSeveralOverloadsStaysForWhoeverMayUseOneOfThem() {
+        var tree = tree(new Homes());
+
+        assertEquals(List.of("flag", "page", "switch", "top"), visible(tree, player));
+        assertEquals(List.of("-silent", "-sort", "1", "top"), serverCompletions(tree, player, "homes "));
+        assertEquals(List.of("-silent", "-sort"), serverCompletions(tree, player, "homes -"));
+        assertEquals(List.of("-silent", "-sort"), serverCompletions(tree, player, "homes 1 -"));
+        assertEquals(List.of("-sort", "1", "top"), serverCompletions(tree, player, "homes -silent "));
+        assertEquals(List.of("name"), serverCompletions(tree, player, "homes -sort "));
+    }
+
+    @RootCommand("report")
+    public static class Report {
+
+        @Execute
+        @Permission("report.all")
+        public void all(
+                BukkitCommandSource source,
+                @Switch("silent") boolean silent,
+                @Flag("format") @Suggest("json") String format
+        ) {
+        }
+
+        @SubCommand("mine")
+        public void mine(BukkitCommandSource source, @Switch("silent") boolean silent, @Switch("short") boolean brief) {
+        }
+    }
+
+    /** The flag of a subcommand may also stand in front of its name, where the command has the same one. */
+    @Test
+    void aFlagOfAPermittedSubcommandStaysInFrontOfIt() {
+        var tree = tree(new Report());
+
+        assertEquals(List.of("-short"), serverCompletions(tree, player, "report -silent mine "));
+        assertEquals(List.of("mine"), serverCompletions(tree, player, "report "));
+    }
+
+    @RootCommand("motd")
+    public static class Motd {
+
+        @Execute
+        @Permission("motd.set")
+        @ParseOrder(1)
+        public void set(BukkitCommandSource source, @Optional @Named("text") @Greedy String text, @Switch("silent") boolean silent) {
+        }
+
+        @Execute
+        @ParseOrder(2)
+        public void show(BukkitCommandSource source, @Switch("silent") boolean silent) {
+        }
+    }
+
+    /** Greedy text takes the place of the flags, but only for those who have it. */
+    @Test
+    void aFlagBesideTextStaysForWhoeverMayNotUseTheText() {
+        var tree = tree(new Motd());
+
+        assertEquals(List.of("flag", "switch"), visible(tree, player));
+        assertEquals(List.of("-silent"), serverCompletions(tree, player, "motd "));
+
+        player.addAttachment(plugin, "motd.set", true);
+        assertEquals(List.of("text"), visible(tree, player));
     }
 
     @RootCommand("teleport")
