@@ -20,8 +20,8 @@ import java.util.function.Supplier;
  * (with placeholders) to the source.
  * <p>
  * <strong>NOT</strong> for structural/flow exceptions like {@link InvalidSyntaxException}
- * or {@link PermissionDeniedException} — those extend {@link CommandException} directly
- * and carry their own plain message.
+ * or {@link PermissionDeniedException} — those extend {@link CommandException} directly.
+ * Their handlers send a response of their own, such as {@link ResponseKey#PERMISSION_DENIED}.
  */
 public abstract class ResponseException extends CommandException {
 

@@ -43,6 +43,8 @@ import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.exception.UnknownPlayerException;
+import studio.mevera.imperat.responses.MinestomResponseKey;
 
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
@@ -144,6 +146,20 @@ final class MinestomImperatTest {
         execute(console, "homes");
 
         assertThat(toConsole).containsExactly(Component.text("No homes yet"));
+    }
+
+    @Test
+    void theMessageForAnUnknownPlayerCanBeChanged() {
+        imperat.registerCommand(new FindCommand());
+
+        execute(console, "find Ann");
+        imperat.config().setResponseContentResolver((key, context, defaultText) ->
+                key.getKey().equals(MinestomResponseKey.UNKNOWN_PLAYER.getKey()) ? "%input% ist nicht da" : null);
+        execute(console, "find Ann");
+
+        assertThat(toConsole).containsExactly(
+                Component.text("A player with the name 'Ann' is not online.", NamedTextColor.RED),
+                Component.text("Ann ist nicht da", NamedTextColor.RED));
     }
 
     @Test
@@ -383,6 +399,15 @@ final class MinestomImperatTest {
 
     private static String textOf(Component message) {
         return ((TextComponent) message).content();
+    }
+
+    @RootCommand("find")
+    public static final class FindCommand {
+
+        @Execute
+        public void find(MinestomCommandSource source, @Named("name") String name) throws UnknownPlayerException {
+            throw new UnknownPlayerException(name);
+        }
     }
 
     private static final class RecordingConsole extends ConsoleSender {

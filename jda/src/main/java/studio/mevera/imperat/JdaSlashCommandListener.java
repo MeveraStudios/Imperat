@@ -8,7 +8,9 @@ import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.NamedArgumentInput;
+import studio.mevera.imperat.responses.JdaResponseKey;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -54,7 +56,11 @@ final class JdaSlashCommandListener implements EventListener {
 
         JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(JdaCommandSource.ofSlash(event, repliesPrivately));
         if (!imperat.config().getPermissionChecker().hasPermission(source, command)) {
-            source.error("You don't have permission to use this command.");
+            imperat.config().getResponseRegistry().sendResponse(
+                    JdaResponseKey.NO_PERMISSION,
+                    imperat.config().getContextFactory().createContext(
+                            imperat, source, command, event.getName(), ArgumentInput.empty()),
+                    null);
             return;
         }
 
