@@ -569,7 +569,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
             boolean optionalCompletesOtherText = greedyOptional != null && !Objects.equals(
                     arg.value(),
-                    createSuggestionContext(command, context.getSource(), context.getInput(), builder, greedyOptional)
+                    createSuggestionContext(command, context, builder, greedyOptional)
                             .getArgToComplete().value()
             );
             return suggestFromTree(
@@ -1111,7 +1111,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (context.getInput().indexOf('=') < 0) {
                 return suggestions.getSuggestions(context, builder);
             }
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, argument);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, argument);
             return isInlineFlag(ctx.getArgToComplete().value())
                            ? builder.buildFuture()
                            : suggestions.getSuggestions(context, builder);
@@ -1212,7 +1212,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (!Character.isWhitespace(typed.charAt(typed.length() - 1))) {
             return false;
         }
-        String line = normalizeInput(context.getInput().substring(startOfCommand(context)));
+        String line = context.getInput().substring(startOfCommand(command, context));
         List<CommandPathway<S>> pathways = pathwaysOf(resolveActiveScope(command, line).command());
         ArgumentInput tokens = ArgumentInput.parse(typed);
         // The tokens that only have complete flags before them. A flag value may have several lengths.

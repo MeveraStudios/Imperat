@@ -125,6 +125,7 @@ class BukkitBrigadierExecuteRunTest {
             }
         }
     }
+
     @Test
     void aForkRunsTheCommandOnceForEachSource() {
         server.addPlayer("Alex");
