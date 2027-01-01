@@ -223,6 +223,27 @@ class BrokenCommandsTest {
                                 @Greedy java.util.Optional<String> text, //!
                                 @Switch("s") boolean silent, @Optional Integer amount) {}
                         """)),
+                broken("mode on a number", "@ReadAs works only on a String", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) int amount) {} //!
+                        """)),
+                broken("mode on a switch", "@ReadAs works only on a String", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Switch("s") @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) boolean silent) {} //!
+                        """)),
+                broken("greedy with a quoted mode", "cannot be read as DOUBLE_QUOTED_ONLY", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Greedy @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) String text) {} //!
+                        """)),
+                broken("greedy flag value", "The value of a flag cannot be greedy", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Flag("r") @ReadAs(StringMode.GREEDY) String reason) {} //!
+                        """)),
+                broken("text read as greedy in the middle", "'text' takes the rest of the input", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @ReadAs(StringMode.GREEDY) String text, //!
+                                int amount) {}
+                        """)),
                 broken("flag and switch", "both @Flag and @Switch", root("""
                         @Execute public void run(TestCommandSource source,
                                 @Flag("a") @Switch("a") boolean a) {} //!

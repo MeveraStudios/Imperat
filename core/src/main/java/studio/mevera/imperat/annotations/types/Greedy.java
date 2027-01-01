@@ -24,6 +24,8 @@ import java.lang.annotation.Target;
  *
  * <p>Greedy collections, arrays, maps and custom types still read these tokens. A custom type can read
  * the typed text with {@link Cursor#collectRemainingAsTyped()}.</p>
+ *
+ * <p>{@code @ReadAs(StringMode.GREEDY)} does the same for a {@code String}, without a limit of its own.</p>
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.TYPE, ElementType.PARAMETER})

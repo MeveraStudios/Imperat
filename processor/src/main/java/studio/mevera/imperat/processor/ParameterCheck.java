@@ -4,6 +4,8 @@ import static studio.mevera.imperat.processor.ImperatAnnotations.ARG_TYPE;
 import static studio.mevera.imperat.processor.ImperatAnnotations.DEFAULT;
 import static studio.mevera.imperat.processor.ImperatAnnotations.DEFAULT_PROVIDER;
 import static studio.mevera.imperat.processor.ImperatAnnotations.FLAG;
+import static studio.mevera.imperat.processor.ImperatAnnotations.READ_AS;
+import static studio.mevera.imperat.processor.ImperatAnnotations.GREEDY;
 import static studio.mevera.imperat.processor.ImperatAnnotations.NAMED;
 import static studio.mevera.imperat.processor.ImperatAnnotations.RANGE;
 import static studio.mevera.imperat.processor.ImperatAnnotations.SWITCH;
@@ -45,9 +47,28 @@ final class ParameterCheck {
             problems.suspicious(element, find(element, SWITCH),
                     "The value of a switch is a boolean and cannot be passed as '" + parameter.type() + "'. Use @Flag for other values");
         }
+        checkReadAs(parameter);
         checkDefault(parameter);
         checkDefaultProvider(element);
         checkRange(parameter);
+    }
+
+    private void checkReadAs(CommandParameter parameter) {
+        VariableElement element = parameter.element();
+        String mode = ImperatAnnotations.stringMode(element);
+        if (mode == null) {
+            return;
+        }
+        AnnotationMirror readAs = find(element, READ_AS);
+        boolean noText = valueTypes.isPlainValue(parameter.valueType()) && !valueTypes.isText(parameter.valueType())
+                                 || valueTypes.takesEverything(parameter.valueType());
+        if (has(element, SWITCH) || noText && !has(element, ARG_TYPE)) {
+            problems.broken(element, readAs, "@ReadAs works only on a String, not on '" + parameter.type() + "'", element);
+        } else if (has(element, GREEDY) && !mode.equals("GREEDY")) {
+            problems.broken(element, readAs, "A @Greedy argument cannot be read as " + mode, element);
+        } else if (has(element, FLAG) && mode.equals("GREEDY")) {
+            problems.broken(element, readAs, "The value of a flag cannot be greedy", element);
+        }
     }
 
     private void checkDefault(CommandParameter parameter) {

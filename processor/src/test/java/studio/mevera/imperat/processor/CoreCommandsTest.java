@@ -57,7 +57,8 @@ class CoreCommandsTest {
                 "BrokenCommandClassTest.java",
                 "BrokenCommandCleanupTest.java",
                 "InvalidGreedyInMiddle.java",
-                "InvalidGreedyWithOptional.java"
+                "InvalidGreedyWithOptional.java",
+                "ReadAsRegistrationTest.java"
         );
     }
 
