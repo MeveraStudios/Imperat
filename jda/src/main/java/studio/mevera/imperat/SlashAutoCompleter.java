@@ -11,6 +11,7 @@ import net.dv8tion.jda.api.requests.ErrorResponse;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
+import studio.mevera.imperat.command.suggestions.SuggestionTasks;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -26,7 +27,8 @@ import java.util.function.Function;
 
 /**
  * Answers Discord when a member fills in an option that has suggestions, with what the command's
- * {@link AutoCompleter} finds for it. Nothing of that happens on the thread that received the event.
+ * {@link AutoCompleter} finds for it. All of that happens on the suggestion executor of the configuration. Unless the
+ * bot wants it otherwise, that is not the thread that received the event.
  */
 final class SlashAutoCompleter<S extends JdaCommandSource> {
 
@@ -45,7 +47,7 @@ final class SlashAutoCompleter<S extends JdaCommandSource> {
         if (command == null) {
             return;
         }
-        CompletableFuture.supplyAsync(() -> suggest(event, command))
+        SuggestionTasks.start(imperat.config(), () -> suggest(event, command))
                 .thenCompose(Function.identity())
                 .exceptionally(this::printed)
                 // An empty list ends the loading animation. What a provider finds later is of no use anymore.

@@ -29,6 +29,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -147,6 +148,40 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     public B globalCoordinator(CommandCoordinator<S> commandCoordinator) {
         config.setGlobalCommandCoordinator(commandCoordinator);
+        return (B) this;
+    }
+
+    /**
+     * Sets the executor on which Imperat computes suggestions: where it looks up what can follow the typed text, and
+     * asks the providers that do not override {@link SuggestionProvider#provideAsynchronously}. Without this setting,
+     * that is the common pool of Java. Imperat never shuts the executor down.
+     *
+     * <p>With {@code Runnable::run}, suggestions are computed on the thread that asks for them. That saves the change
+     * of threads, which takes longer than the completion of a small command. <strong>But a slow provider then holds up
+     * that thread.</strong> On a game server it can be the main thread, and the whole server freezes until the provider
+     * has answered. For a Discord bot it is the thread that receives all events. Only use it if every provider answers
+     * from memory, or overrides {@link SuggestionProvider#provideAsynchronously} to do its work elsewhere:</p>
+     * <pre>{@code
+     * builder.suggestionExecutor(Runnable::run);
+     * }</pre>
+     *
+     * <p>The executor has to run or reject each task without the help of the thread that asks. That thread may wait for
+     * the suggestions, so one that queues tasks for the main thread of a server makes the server wait for itself. If
+     * the executor rejects a task, for example because it was shut down together with a plugin, there is nothing to
+     * suggest, and the exception is handled like one of a provider.</p>
+     *
+     * <p>Where Imperat uses Paper's own Brigadier API, which is on 1.20.6 and newer, some completions always run on the
+     * thread that asks, whatever this setting says. Among them are those for flags, for the values of flags, and for a
+     * required greedy argument. A slow provider for one of these has to override
+     * {@link SuggestionProvider#provideAsynchronously}. Older Paper versions and all other platforms use the executor
+     * for them as well.</p>
+     *
+     * @param suggestionExecutor the executor to use for every command, also for those that already exist
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B suggestionExecutor(@NotNull Executor suggestionExecutor) {
+        config.setSuggestionExecutor(suggestionExecutor);
         return (B) this;
     }
 

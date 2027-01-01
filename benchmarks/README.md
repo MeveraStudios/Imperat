@@ -10,10 +10,11 @@ them. The module is not published. Every build compiles it, but only the `jmh` t
 | `ExecutionBenchmark.lastOf100Subcommands`             | Execute the last of 100 sibling subcommands                        |
 | `ExecutionBenchmark.overloadedCommand`                | Execute one of three overloads of `teleport`                       |
 | `CompletionBenchmark.autoComplete`                    | Complete with `imperat.autoComplete`, which uses another thread    |
+| `CompletionBenchmark.autoCompleteOnCallingThread`     | The same with `suggestionExecutor(Runnable::run)`                  |
 | `CompletionBenchmark.tabCompleteOnCallingThread`      | Complete with `command.tree().tabComplete`, without another thread |
 | `RegistrationBenchmark.classWith100Subcommands`       | Register an annotated class with 100 subcommands in a new Imperat  |
 
-Both completion benchmarks run once for each `target`:
+The completion benchmarks run once for each `target`:
 
 - `SUBCOMMAND_OF_2` and `SUBCOMMAND_OF_100`: a subcommand name among 2 or 100 subcommands.
 - `ARGUMENT_OF_1000`: an argument whose provider returns 1000 suggestions, of which the typed text keeps 10.
@@ -79,6 +80,6 @@ that the average is between 950 and 1050 ns.
 - Compare only results from one machine. The scores of two machines say nothing about the code.
 - The allocated bytes from `-prof gc` hardly depend on how busy the machine is, so they show small changes better than
   the time does.
-- `autoComplete` minus `tabCompleteOnCallingThread` is roughly the cost of using another thread.
+- `autoComplete` minus `autoCompleteOnCallingThread` is roughly the cost of using another thread.
 - The scores are for warmed up code. A server registers its commands once, right after it starts, so a real registration
   takes longer than `classWith100Subcommands` says.
