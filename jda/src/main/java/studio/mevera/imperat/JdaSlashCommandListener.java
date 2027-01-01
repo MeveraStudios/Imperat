@@ -35,23 +35,24 @@ final class JdaSlashCommandListener implements EventListener {
             return;
         }
 
-        event.deferReply().queue();
+        SlashCommandMapper.SlashMapping mapping = imperat.getSlashMapping(event.getName());
+        SlashCommandMapper.Invocation invocation = mapping == null
+                                                           ? null
+                                                           : mapping.invocationFor(event.getSubcommandGroup(), event.getSubcommandName());
 
-        JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(event);
+        // The first answer takes the place of this response and its visibility, so it is settled now.
+        boolean repliesPrivately = invocation != null && mapping.repliesPrivately(invocation);
+        event.deferReply().setEphemeral(repliesPrivately).queue();
+        if (repliesPrivately) {
+            event.getHook().setEphemeral(true); // also for what the command sends past its source
+        }
+
+        JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(JdaCommandSource.ofSlash(event, repliesPrivately));
         if (!imperat.config().getPermissionChecker().hasPermission(source, command)) {
             source.error("You don't have permission to use this command.");
             return;
         }
 
-        SlashCommandMapper.SlashMapping mapping = imperat.getSlashMapping(event.getName());
-        if (mapping == null) {
-            return;
-        }
-
-        SlashCommandMapper.Invocation invocation = mapping.invocationFor(
-                event.getSubcommandGroup(),
-                event.getSubcommandName()
-        );
         if (invocation == null) {
             return;
         }

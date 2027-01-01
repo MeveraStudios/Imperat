@@ -106,6 +106,33 @@ final class SlashAnswerTest {
         assertThat(unacknowledged.requests()).doesNotContain("delete original");
     }
 
+    @Test
+    void anAcceptedReplyIsKeptWhenItsMessageCannotBeLookedUp() {
+        var unacknowledged = new FakeInteraction().refuse("get original");
+        var source = JdaCommandSource.ofSlash(unacknowledged.event());
+
+        var first = source.send(MessageCreateData.fromContent("one"));
+        source.error("two");
+
+        assertThat(first).as("there is no message to hand out").isCompletedExceptionally();
+        assertThat(unacknowledged.channel()).containsExactly("public one", "private ❌ two");
+        assertThat(unacknowledged.requests()).containsExactly("respond one", "get original", "send ❌ two");
+    }
+
+    @Test
+    void aReplyThatIsTheResponseItselfStaysWhenItsCallerGivesUp() {
+        var unacknowledged = new FakeInteraction();
+        var source = JdaCommandSource.ofSlash(unacknowledged.event());
+
+        unacknowledged.hold();
+        source.send(MessageCreateData.fromContent("one")).cancel(true);
+        source.error("two");
+        unacknowledged.answerAll();
+
+        assertThat(unacknowledged.channel()).as("JDA sends nothing else without the response")
+                .containsExactly("public one", "private ❌ two");
+    }
+
     // ---------------------------------------------------------------- several answers
 
     @Test
@@ -370,6 +397,9 @@ final class SlashAnswerTest {
 
         assertThat(interaction.requests()).endsWith("send ❌ one", "send ❌ two", "send three");
         assertThat(interaction.channel()).hasSize(3).endsWith("private ❌ two", "public three");
+        assertThat(loggedFailures).as("the first error is visible to everyone, which is logged once").singleElement()
+                .satisfies(failure -> assertThat(failure).hasMessageContaining("everyone")
+                                              .hasRootCauseMessage("delete original"));
     }
 
     @Test
