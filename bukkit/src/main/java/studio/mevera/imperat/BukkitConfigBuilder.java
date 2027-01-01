@@ -8,6 +8,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.adventure.CastingAdventure;
 import studio.mevera.imperat.adventure.EmptyAdventure;
@@ -57,12 +58,13 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
 
     private final static BukkitPermissionChecker<?> DEFAULT_PERMISSION_RESOLVER = new BukkitPermissionChecker<>();
 
-    private final Plugin plugin;
+    private final @Nullable Plugin plugin;
     private final BrigadierTypeRegistry<S> brigadierTypes = new BrigadierTypeRegistry<>();
     private AdventureProvider<CommandSender> adventureProvider;
     private boolean setOverrideBrigadierMessaging = true;
 
-    @SuppressWarnings({"unchecked", "rawtypes"}) BukkitConfigBuilder(Plugin plugin, Class<S> sourceClass,
+    /** @param plugin {@code null} when a bootstrapper runs, see {@link ImperatBootstrap} */
+    @SuppressWarnings({"unchecked", "rawtypes"}) BukkitConfigBuilder(@Nullable Plugin plugin, Class<S> sourceClass,
             CommandSourceMapper<BukkitCommandSource, S> mapper) {
         super(sourceClass);
         this.plugin = plugin;
@@ -103,9 +105,10 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
             );
         });
 
-        // Plugin / Server are raw-class-keyed — no S parametrization, eager is fine
-        config.registerContextArgumentProvider(Plugin.class, (ctx, paramElement) -> plugin);
-        config.registerContextArgumentProvider(Server.class, (ctx, paramElement) -> plugin.getServer());
+        // Plugin / Server are raw-class-keyed — no S parametrization, eager is fine.
+        // The plugin of a bootstrapper does not exist yet, so Imperat is asked for it.
+        config.registerContextArgumentProvider(Plugin.class, (ctx, paramElement) -> (Plugin) ctx.imperat().getPlatform());
+        config.registerContextArgumentProvider(Server.class, (ctx, paramElement) -> ((Plugin) ctx.imperat().getPlatform()).getServer());
     }
 
     private void registerDefaultSourceProviders() {
@@ -234,6 +237,8 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
      * command map, and a warning says so. That happens on the calling thread: after loading data
      * asynchronously, go back to the server's main thread first.
      *
+     * <p>A Paper plugin can register commands in its bootstrapper with {@link ImperatBootstrap}.</p>
+     *
      * @throws IllegalPluginAccessException if the plugin is not enabled, for example in a constructor, a
      *         bootstrapper, {@code onLoad()} or {@code onDisable()}
      */
@@ -243,13 +248,26 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
             throw new IllegalPluginAccessException("Cannot create Imperat for the plugin '" + plugin.getName() + "', because it is not enabled. "
                                                            + "Build BukkitImperat in onEnable().");
         }
+        return new BukkitImperat<>(plugin, completeConfig(), this.config, brigadierTypes, setOverrideBrigadierMessaging);
+    }
+
+    final BrigadierTypeRegistry<S> brigadierTypes() {
+        return brigadierTypes;
+    }
+
+    final boolean overridesBrigadierMessaging() {
+        return setOverrideBrigadierMessaging;
+    }
+
+    /** Fills in what was left open. */
+    final @NotNull AdventureProvider<CommandSender> completeConfig() {
         if (this.adventureProvider == null) {
             this.adventureProvider = this.loadAdventure();
         }
         // Drain deferred defaults AFTER mapper is set — the mapper might
         // have been swapped by the user's `.source(...)` call.
         materializeDeferredDefaults();
-        return new BukkitImperat<>(plugin, adventureProvider, this.config, brigadierTypes, setOverrideBrigadierMessaging);
+        return this.adventureProvider;
     }
 
     @SuppressWarnings("ConstantConditions")

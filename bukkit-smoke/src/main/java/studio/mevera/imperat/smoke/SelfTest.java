@@ -7,6 +7,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
@@ -33,9 +34,11 @@ final class SelfTest implements Listener {
     private final ServerRoute server;
     private final BrigadierRoute brigadier;
     private final List<CommandRoute> routes;
+    private final @Nullable BootstrapCheck bootstrap;
     private final Runnable whenFinished;
     private boolean reloading;
 
+    /** @param bootstrap {@code null} if the server lacks what it needs */
     SelfTest(
             JavaPlugin plugin,
             BukkitImperat<BukkitCommandSource> imperat,
@@ -43,6 +46,7 @@ final class SelfTest implements Listener {
             SmokeReport report,
             ServerRoute server,
             BrigadierRoute brigadier,
+            @Nullable BootstrapCheck bootstrap,
             Runnable whenFinished
     ) {
         this.plugin = plugin;
@@ -52,6 +56,7 @@ final class SelfTest implements Listener {
         this.server = server;
         this.brigadier = brigadier;
         this.routes = List.of(server, brigadier);
+        this.bootstrap = bootstrap;
         this.whenFinished = whenFinished;
     }
 
@@ -77,6 +82,9 @@ final class SelfTest implements Listener {
         checkOneQuestion("smokefly");
         checkArgumentNamedSwitch();
         checkRegisteredTypes();
+        if (bootstrap != null) {
+            bootstrap.run(report, brigadier);
+        }
         checkLateRegistration();
         checkCreationAfterStartup();
         reloadData();
@@ -336,6 +344,9 @@ final class SelfTest implements Listener {
         });
         report.check("creation-after-startup-after-reload",
                 () -> requireOnEveryRoute("key minecraft:stone", "smokekey minecraft:stone"));
+        if (bootstrap != null) {
+            bootstrap.runAgain(report, brigadier, "-after-reload");
+        }
         finish();
     }
 

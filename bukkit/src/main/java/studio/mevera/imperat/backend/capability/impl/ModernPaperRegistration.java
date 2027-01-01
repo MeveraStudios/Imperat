@@ -2,10 +2,12 @@ package studio.mevera.imperat.backend.capability.impl;
 
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.ImperatConfig;
@@ -13,14 +15,18 @@ import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.capability.CapabilityUnavailableException;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
+import studio.mevera.imperat.backend.modern.BootstrappedPlugin;
 import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
 import studio.mevera.imperat.backend.modern.argument.PaperArgumentMappings;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.util.ImperatDebugger;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * {@link BukkitCapability#MODERN_NATIVE_BRIGADIER} registration impl.
@@ -37,19 +43,41 @@ import java.util.logging.Level;
  * <p>Paper only accepts the hook until the {@code onEnable()} of the plugin has returned. {@link #initialize}
  * throws a {@link CapabilityUnavailableException} after that.</p>
  *
+ * <h2>Bootstrappers</h2>
+ * Paper fires the event twice for every new dispatcher: for the handlers of bootstrappers before it reads the
+ * functions of the data packs, and for those of plugins when the dispatcher is in use. Commands from a bootstrapper
+ * are registered by the first event. The second one, which {@link #bindPlugin} hooks, keeps the nodes of those commands,
+ * except for what was registered, registered again or unregistered since then.
+ *
  * @since 4.0.0
  */
 public final class ModernPaperRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
     /** Read by the event on the server thread while any thread may register commands. */
-    private final List<Command<S>> commands = new CopyOnWriteArrayList<>();
-    private BukkitImperat<S> owner;
-    private Plugin plugin;
+    private final List<Registration<S>> commands = new CopyOnWriteArrayList<>();
     private AdventureProvider<CommandSender> adventureProvider;
     private ModernPaperBrigadierManager<S> brigadierManager;
-    private PaperCommandTree commandTree;
+    private Logger logger;
+    private @Nullable BootstrappedPlugin bootstrapped;
+    /** {@code null} until there is a plugin. */
+    private volatile @Nullable PaperCommandTree commandTree;
+    /** What the event for bootstrappers has added to the tree that the next event for plugins completes. */
+    private volatile List<Registration<S>> registeredByBootstrap = List.of();
     @SuppressWarnings("rawtypes")
     private CommandSourceMapper mapper;
+
+    /**
+     * One call of {@link #registerCommand}. Only equal to itself: a command that is registered again after a change gets a
+     * new one, and the nodes of the old one are outdated.
+     */
+    private static final class Registration<S extends BukkitCommandSource> {
+
+        private final Command<S> command;
+
+        private Registration(Command<S> command) {
+            this.command = command;
+        }
+    }
 
     /** Reflective instantiation entrypoint — wiring happens in {@link #initialize}. */
     public ModernPaperRegistration() {
@@ -59,61 +87,134 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     public void initialize(@NotNull Plugin plugin,
             @NotNull BukkitImperat<S> imperat,
             @NotNull AdventureProvider<CommandSender> adventureProvider) {
-        this.owner = imperat;
-        this.plugin = plugin;
         this.adventureProvider = adventureProvider;
         this.brigadierManager = new ModernPaperBrigadierManager<>(imperat);
-        this.commandTree = new PaperCommandTree(plugin);
+        this.logger = plugin.getLogger();
         this.mapper = imperat.config().sourceMapper();
-        registerLifecycleHook();
-    }
-
-    private void registerLifecycleHook() {
         try {
-            plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> registerAll(event.registrar()));
+            hookInto(plugin);
         } catch (IllegalStateException e) {
-            throw unavailable("Paper only allows that until onEnable() has returned. Build BukkitImperat in onEnable().", e);
+            throw unavailable(plugin, "Paper only allows that until onEnable() has returned. Build BukkitImperat in onEnable().", e);
         } catch (RuntimeException | LinkageError e) {
             // Older MockBukkit versions end up here, and servers whose API differs from the one Imperat knows.
-            throw unavailable("this server does not support it the way Imperat needs it: " + e, e);
+            throw unavailable(plugin, "this server does not support it the way Imperat needs it: " + e, e);
         }
     }
 
-    private CapabilityUnavailableException unavailable(String reason, Throwable cause) {
+    /**
+     * Like {@link #initialize(Plugin, BukkitImperat, AdventureProvider)}, for the bootstrapper of a plugin that does not
+     * exist yet. {@link #bindPlugin} has to follow.
+     *
+     * @throws IllegalStateException if the bootstrapper has returned already
+     * @since 4.5.0
+     */
+    public void initialize(@NotNull BootstrapContext context,
+            @NotNull BukkitImperat<S> imperat,
+            @NotNull AdventureProvider<CommandSender> adventureProvider) {
+        BootstrappedPlugin bootstrapped = new BootstrappedPlugin(context.getPluginMeta());
+        this.adventureProvider = adventureProvider;
+        this.brigadierManager = new ModernPaperBrigadierManager<>(imperat, bootstrapped);
+        this.logger = bootstrapped.logger();
+        this.mapper = imperat.config().sourceMapper();
+        this.bootstrapped = bootstrapped;
+        ImperatDebugger.setLogger(logger);
+        try {
+            context.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS,
+                    event -> registeredByBootstrap = registerAll(event.registrar(), commands));
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException("Cannot hook into Paper's command registration for the plugin '" + context.getPluginMeta().getName()
+                                                    + "': Paper only allows that until bootstrap(BootstrapContext) has returned.", e);
+        }
+    }
+
+    @Override
+    public void bindPlugin(@NotNull Plugin plugin) {
+        BootstrappedPlugin bootstrapped = this.bootstrapped;
+        if (bootstrapped == null) {
+            RegistrationCapability.super.bindPlugin(plugin);
+            return;
+        }
+        bootstrapped.requireSame(plugin);
+        try {
+            hookInto(plugin);
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException("The plugin '" + plugin.getName() + "' cannot take over the commands of its bootstrapper anymore: "
+                                                    + "Paper only allows that until onEnable() has returned. Call bindPlugin(this) in onEnable().", e);
+        }
+        bootstrapped.bind(plugin);
+    }
+
+    private void hookInto(Plugin plugin) {
+        PaperCommandTree tree = new PaperCommandTree(plugin);
+        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> completeTree(tree, event.registrar()));
+        this.commandTree = tree;
+    }
+
+    private static CapabilityUnavailableException unavailable(Plugin plugin, String reason, Throwable cause) {
         return new CapabilityUnavailableException(
                 "Cannot hook into Paper's command registration for the plugin '" + plugin.getName() + "': " + reason, cause);
     }
 
-    private void registerAll(Commands registrar) {
-        commandTree.publishedBy(registrar);
-        for (Command<S> command : commands) {
+    private void completeTree(PaperCommandTree tree, Commands registrar) {
+        tree.publishedBy(registrar);
+        List<Registration<S>> present = registeredByBootstrap;
+        registeredByBootstrap = List.of();
+        List<Registration<S>> current = List.copyOf(commands);
+        // Also those that were registered again: Paper would keep their old aliases.
+        present.stream().filter(registration -> !current.contains(registration)).forEach(outdated -> removeFrom(tree, outdated.command));
+        registerAll(registrar, current.stream().filter(registration -> !present.contains(registration)).toList());
+    }
+
+    private void removeFrom(PaperCommandTree tree, Command<S> command) {
+        try {
+            tree.remove(command);
+        } catch (RuntimeException e) {
+            // Paper looks up the plugin of every label, and fails if that plugin has not been loaded.
+            logger.log(Level.SEVERE, "The command '/" + command.getName() + "' is outdated, but could not be removed from the server.", e);
+        }
+    }
+
+    /** @return those whose command is in the tree now */
+    private List<Registration<S>> registerAll(Commands registrar, List<Registration<S>> registrations) {
+        List<Registration<S>> registered = new ArrayList<>();
+        for (Registration<S> registration : registrations) {
+            Command<S> command = registration.command;
             try {
                 brigadierManager.register(registrar, command);
+                registered.add(registration);
             } catch (Throwable e) {
                 // Whatever leaves an event handler stops the server while it starts, and breaks off a data reload.
                 if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
                     throw e;
                 }
-                plugin.getLogger().log(Level.SEVERE, "The command '/" + command.getName() + "' could not be registered on the server. "
-                                                             + "The other commands of the plugin are not affected.", e);
+                logger.log(Level.SEVERE, "The command '/" + command.getName() + "' could not be registered on the server. "
+                                                 + "The other commands of the plugin are not affected.", e);
             }
         }
+        return registered;
     }
 
     @Override
     public void registerCommand(@NotNull Command<S> command) {
-        brigadierManager.check(command);
-        boolean again = isRegistered(command);
-        if (!again) {
-            // Remembered first, so that the next event registers it whatever happens now.
-            commands.add(command);
+        PaperCommandTree tree = commandTree;
+        if (tree != null) {
+            // A bootstrapper cannot create the types yet. A wrong one is logged when the server asks for the commands.
+            brigadierManager.check(command);
         }
-        if (commandTree.isPublished()) {
-            commandTree.onServerThread(() -> registerInRunningServer(command, again));
+        // Remembered first, so that the next event registers it whatever happens now.
+        Registration<S> registration = new Registration<>(command);
+        boolean again = isRegistered(command);
+        if (again) {
+            commands.replaceAll(other -> other.command == command ? registration : other);
+        } else {
+            commands.add(registration);
+        }
+        if (tree != null && tree.isPublished()) {
+            tree.onServerThread(() -> registerInRunningServer(tree, command, again));
         }
     }
 
-    private void registerInRunningServer(Command<S> command, boolean again) {
+    private void registerInRunningServer(PaperCommandTree commandTree, Command<S> command, boolean again) {
         if (!isRegistered(command)) {
             // Unregistered by another thread before the server thread got here.
             return;
@@ -127,21 +228,22 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
         if (registered) {
             commandTree.updatePlayers();
         } else {
-            plugin.getLogger().warning("The command '/" + command.getName() + "' could not be added to the running server. "
-                                               + "It will be available after the next data reload (/minecraft:reload).");
+            logger.warning("The command '/" + command.getName() + "' could not be added to the running server. "
+                                   + "It will be available after the next data reload (/minecraft:reload).");
         }
     }
 
     /** By identity: another command of the same name may have taken its place. */
     private boolean isRegistered(Command<S> command) {
-        return commands.stream().anyMatch(registered -> registered == command);
+        return commands.stream().anyMatch(registration -> registration.command == command);
     }
 
     @Override
     public void unregisterCommand(@NotNull Command<S> command) {
-        commands.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
-        if (commandTree.isPublished()) {
-            commandTree.updatePlayers();
+        commands.removeIf(registration -> registration.command.getName().equalsIgnoreCase(command.getName()));
+        PaperCommandTree tree = commandTree;
+        if (tree != null && tree.isPublished()) {
+            tree.updatePlayers();
         }
     }
 
@@ -164,7 +266,11 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void applyArgumentTypeDefaults(@NotNull ImperatConfig<S> config) {
-        PaperArgumentMappings.applyDefaults((ImperatConfig) config);
+        if (bootstrapped != null) {
+            PaperArgumentMappings.applyBootstrapDefaults((ImperatConfig) config);
+        } else {
+            PaperArgumentMappings.applyDefaults((ImperatConfig) config);
+        }
     }
 
     @Override
@@ -175,7 +281,10 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void shutdown() {
-        commandTree.flushPlayerUpdate();
+        PaperCommandTree tree = commandTree;
+        if (tree != null) {
+            tree.flushPlayerUpdate();
+        }
         if (adventureProvider != null) {
             adventureProvider.close();
         }

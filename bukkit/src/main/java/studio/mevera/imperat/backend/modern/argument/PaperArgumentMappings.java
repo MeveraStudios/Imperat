@@ -45,6 +45,21 @@ public final class PaperArgumentMappings {
 
     @SuppressWarnings("UnstableApiUsage")
     public static void applyDefaults(ImperatConfig<BukkitCommandSource> config) {
+        applyDefaults(config, false);
+    }
+
+    /**
+     * {@link #applyDefaults} for the bootstrapper of a plugin. Paper cannot create the native types that early, because
+     * there are no registries yet. Here each one is created when the first command that uses it is registered on the server.
+     *
+     * @since 4.5.0
+     */
+    public static void applyBootstrapDefaults(ImperatConfig<BukkitCommandSource> config) {
+        applyDefaults(config, true);
+    }
+
+    @SuppressWarnings("UnstableApiUsage")
+    private static void applyDefaults(ImperatConfig<BukkitCommandSource> config, boolean bootstrapping) {
         // Player → name-based Imperat-side argument (mirror of legacy
         // bukkit module). Suggestion provider returns online player names
         // via Imperat's customSuggestions path.
@@ -75,11 +90,11 @@ public final class PaperArgumentMappings {
         // (TestAbortedException would otherwise propagate up through
         // `BukkitImperat`'s ctor and JUnit would mark the @BeforeEach as
         // aborted, silently skipping every test in the class).
-        registerNative(config, World.class, ArgumentTypes::world);
-        registerNative(config, GameMode.class, ArgumentTypes::gameMode);
-        registerNative(config, ItemStack.class, ArgumentTypes::itemStack);
-        registerNative(config, NamespacedKey.class, ArgumentTypes::namespacedKey);
-        registerNative(config, UUID.class, ArgumentTypes::uuid);
+        registerNative(config, World.class, ArgumentTypes::world, bootstrapping);
+        registerNative(config, GameMode.class, ArgumentTypes::gameMode, bootstrapping);
+        registerNative(config, ItemStack.class, ArgumentTypes::itemStack, bootstrapping);
+        registerNative(config, NamespacedKey.class, ArgumentTypes::namespacedKey, bootstrapping);
+        registerNative(config, UUID.class, ArgumentTypes::uuid, bootstrapping);
     }
 
     /**
@@ -117,8 +132,13 @@ public final class PaperArgumentMappings {
     private static <T> void registerNative(
             ImperatConfig<BukkitCommandSource> config,
             Class<T> type,
-            java.util.function.Supplier<com.mojang.brigadier.arguments.ArgumentType<T>> factory
+            java.util.function.Supplier<com.mojang.brigadier.arguments.ArgumentType<T>> factory,
+            boolean bootstrapping
     ) {
+        if (bootstrapping) {
+            registerDefault(config, type, new PaperBukkitArgumentType<>(type, new DeferredPaperArgumentType<>(factory)));
+            return;
+        }
         registerNative(config, type, factory, paperType -> new PaperBukkitArgumentType<>(type, paperType));
     }
 

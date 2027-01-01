@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Starts the Paper server in a directory with the ImperatSmoke plugin and fails unless its self test passes.
-# The directory has to contain paper.jar and plugins/ImperatSmoke.jar. Everything the server prints ends up in console.log.
+# Starts the Paper server in a directory with the ImperatSmoke plugins and fails unless the self test passes.
+# The directory has to contain paper.jar, plugins/ImperatSmoke.jar and plugins/ImperatSmokeBootstrap.jar. Everything the
+# server prints ends up in console.log.
 #
 # Usage: run-self-test.sh <server directory> [time limit in seconds]
 
@@ -20,10 +21,19 @@ view-distance=2
 simulation-distance=2
 PROPERTIES
 
+# Functions with a command of ImperatSmokeBootstrap. Minecraft reads them before there are plugins, and drops one if it
+# does not know its command. Up to 1.20.6 the directory is called "functions".
+pack=world/datapacks/imperatsmoke
+mkdir -p "$pack"/data/imperatsmoke/{function,functions}
+echo '{"pack": {"pack_format": 61, "description": "Uses a command from a bootstrapper"}}' > "$pack/pack.mcmeta"
+echo 'smokeboot ping' | tee "$pack"/data/imperatsmoke/{function,functions}/boot.mcfunction > /dev/null
+echo 'smokeboot guarded' | tee "$pack"/data/imperatsmoke/{function,functions}/guarded.mcfunction > /dev/null
+
 timeout --kill-after=30 "$time_limit" \
   java -Xms1G -Xmx2G \
   -Dcom.mojang.eula.agree=true \
   -Dimperat.smoke.exit=true \
+  -Dimperat.smoke.bootstrap=true \
   -Dterminal.ansi=false \
   -jar paper.jar --nogui < /dev/null 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}

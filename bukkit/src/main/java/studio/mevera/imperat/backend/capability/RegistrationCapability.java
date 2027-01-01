@@ -46,6 +46,17 @@ public interface RegistrationCapability<S extends BukkitCommandSource> extends B
     default void applyCommandMapArgumentTypes(@NotNull ImperatConfig<S> config) {
     }
 
+    /**
+     * Hands the commands that were registered from a Paper bootstrapper over to the plugin, now that it is enabled.
+     *
+     * @throws IllegalStateException if this capability was not initialized by a bootstrapper, or if {@code plugin} cannot
+     *         take over any more
+     * @since 4.5.0
+     */
+    default void bindPlugin(@NotNull Plugin plugin) {
+        throw new IllegalStateException("Only commands from a Paper bootstrapper can be bound to a plugin");
+    }
+
     /** Identifies the capability this impl satisfies — for diagnostics. */
     @NotNull BukkitCapability kind();
 }

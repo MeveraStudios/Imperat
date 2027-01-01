@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.plugin.bootstrap.BootstrapContext;
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEvent;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
@@ -98,6 +99,20 @@ final class PaperServerMock extends ServerMock {
     void fireCommandsEvent(ReloadableRegistrarEvent.Cause cause) {
         registrar.valid = true;
         LifecycleEventRunnerMock.INSTANCE.callReloadableRegistrarEvent(LifecycleEvents.COMMANDS, registrar, Plugin.class, cause);
+    }
+
+    /** The event for the handlers that bootstrappers registered. The first one comes before the server exists. */
+    static void fireBootstrapCommandsEvent(Registrar registrar, ReloadableRegistrarEvent.Cause cause) {
+        PaperCommandsMock.INSTANCE.newDispatcher();
+        registrar.valid = true;
+        LifecycleEventRunnerMock.INSTANCE.callReloadableRegistrarEvent(LifecycleEvents.COMMANDS, registrar, BootstrapContext.class, cause);
+    }
+
+    /** {@code /minecraft:reload}: a new tree, with the commands of the bootstrappers first. */
+    @Override
+    public void reloadData() {
+        fireBootstrapCommandsEvent(registrar, ReloadableRegistrarEvent.Cause.RELOAD);
+        fireCommandsEvent(ReloadableRegistrarEvent.Cause.RELOAD);
     }
 
     /** The background part of a data reload: the registrar already writes to the dispatcher that comes next. */

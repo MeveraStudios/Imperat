@@ -12,6 +12,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -116,10 +117,20 @@ final class PaperCommandTree {
 
     /** Paper replaces a command that is registered again, but keeps the aliases it already has. */
     void removeAliases(@NotNull Command<?> command) {
+        remove(command.aliases());
+    }
+
+    /** Removes every label of the command that belongs to the plugin. */
+    void remove(@NotNull Command<?> command) {
+        remove(List.of(command.getName()));
+        removeAliases(command);
+    }
+
+    private void remove(Collection<String> names) {
         Map<String, org.bukkit.command.Command> knownCommands = Bukkit.getCommandMap().getKnownCommands();
         String namespace = plugin.getName().toLowerCase(Locale.ROOT) + ":";
-        for (String alias : command.aliases()) {
-            for (String label : List.of(alias, namespace + alias)) {
+        for (String name : names) {
+            for (String label : List.of(name, namespace + name)) {
                 // PluginCommand is a plugin.yml command, never something Imperat registered.
                 if (knownCommands.get(label) instanceof PluginIdentifiableCommand entry
                             && !(entry instanceof PluginCommand)

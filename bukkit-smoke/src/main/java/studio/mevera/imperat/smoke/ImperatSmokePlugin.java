@@ -17,6 +17,11 @@ public final class ImperatSmokePlugin extends JavaPlugin {
 
     /** Shuts the server down after the self test when this system property is {@code true}. */
     private static final String EXIT_PROPERTY = "imperat.smoke.exit";
+    /**
+     * Also checks the ImperatSmokeBootstrap plugin when this system property is {@code true}. That takes a data pack as
+     * well, so {@code run-self-test.sh} sets it.
+     */
+    private static final String BOOTSTRAP_PROPERTY = "imperat.smoke.bootstrap";
 
     @Override
     public void onEnable() {
@@ -29,8 +34,9 @@ public final class ImperatSmokePlugin extends JavaPlugin {
 
         BukkitImperat<BukkitCommandSource> imperat = createImperat(this, answers);
 
+        BootstrapCheck bootstrap = Boolean.getBoolean(BOOTSTRAP_PROPERTY) ? new BootstrapCheck() : null;
         SmokeReport report = new SmokeReport(getServer().getLogger()::info, KnownFailures.UNTIL_FIXED);
-        SelfTest selfTest = new SelfTest(this, imperat, answers, report, server, brigadier, () -> {
+        SelfTest selfTest = new SelfTest(this, imperat, answers, report, server, brigadier, bootstrap, () -> {
             if (Boolean.getBoolean(EXIT_PROPERTY)) {
                 Bukkit.shutdown();
             }
