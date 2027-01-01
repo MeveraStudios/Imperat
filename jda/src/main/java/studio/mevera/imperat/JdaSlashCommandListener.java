@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import net.dv8tion.jda.api.events.GenericEvent;
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.hooks.EventListener;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
@@ -17,15 +18,19 @@ import java.util.Map;
 final class JdaSlashCommandListener implements EventListener {
 
     private final JdaImperat imperat;
+    private final SlashAutoCompleter<?> autoCompleter;
 
     JdaSlashCommandListener(JdaImperat imperat) {
         this.imperat = imperat;
+        this.autoCompleter = new SlashAutoCompleter<>((JdaImperat<?>) imperat);
     }
 
     @Override
     public void onEvent(@NotNull GenericEvent event) {
         if (event instanceof SlashCommandInteractionEvent slashEvent) {
             handleSlashCommand(slashEvent);
+        } else if (event instanceof CommandAutoCompleteInteractionEvent autoCompleteEvent) {
+            autoCompleter.answer(autoCompleteEvent);
         }
     }
 
@@ -93,7 +98,7 @@ final class JdaSlashCommandListener implements EventListener {
         return NamedArgumentInput.of(invocation.path(), values, typedLine);
     }
 
-    private String mapOption(OptionMapping option, OptionLimits limits) {
+    static String mapOption(OptionMapping option, OptionLimits limits) {
         return switch (option.getType()) {
             case BOOLEAN -> Boolean.toString(option.getAsBoolean());
             case INTEGER -> limits.asDeclared(Long.toString(option.getAsLong()));
