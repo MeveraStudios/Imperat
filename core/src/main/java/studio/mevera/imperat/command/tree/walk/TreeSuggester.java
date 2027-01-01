@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 /**
@@ -76,7 +77,21 @@ public final class TreeSuggester<S extends CommandSource> {
      * @since 4.5.0
      */
     public @NotNull CompletableFuture<List<String>> tabCompleteAsync(@NotNull SuggestionContext<S> context) {
-        return collectSuggestions(context, true);
+        return tabCompleteAsync(context, argument -> true);
+    }
+
+    /**
+     * Variant of {@link #tabCompleteAsync(SuggestionContext)} that leaves out the arguments and subcommands that
+     * {@code included} rejects, without asking their providers. Flags are not subject to it: their names and values
+     * are always completed.
+     *
+     * @since 4.5.0
+     */
+    public @NotNull CompletableFuture<List<String>> tabCompleteAsync(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return collectSuggestions(context, included, true);
     }
 
     /**
@@ -96,7 +111,7 @@ public final class TreeSuggester<S extends CommandSource> {
      * @since 4.5.0
      */
     public @NotNull CompletableFuture<List<String>> tabCompleteRawAsync(@NotNull SuggestionContext<S> context) {
-        return collectSuggestions(context, false);
+        return collectSuggestions(context, argument -> true, false);
     }
 
     /**
@@ -105,6 +120,7 @@ public final class TreeSuggester<S extends CommandSource> {
      */
     private @NotNull CompletableFuture<List<String>> collectSuggestions(
             @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included,
             boolean applyPrefixFilter
     ) {
         ArgumentInput fullInput = context.arguments();
@@ -156,11 +172,11 @@ public final class TreeSuggester<S extends CommandSource> {
         }
         flagValues = flagValues.thenApply(TreeSuggester::withoutEmpty);
 
-        CompletableFuture<List<String>> suggestions = suggestAfter(context, best);
+        CompletableFuture<List<String>> suggestions = suggestAfter(context, best, included);
         List<CompletableFuture<List<String>>> others = new ArrayList<>();
         for (Candidate<S> reading : readings.subList(1, readings.size())) {
             if (!isClosedForSuggestions(context, reading)) {
-                others.add(suggestAfter(context, reading));
+                others.add(suggestAfter(context, reading, included));
             }
         }
         others.add(flagValues);
@@ -268,11 +284,15 @@ public final class TreeSuggester<S extends CommandSource> {
                        || !hasSuggestionPermission(context, currentNode(candidate).getDelegate().getOriginalPathway());
     }
 
-    private CompletableFuture<List<String>> suggestAfter(SuggestionContext<S> context, Candidate<S> candidate) {
+    private CompletableFuture<List<String>> suggestAfter(
+            SuggestionContext<S> context,
+            Candidate<S> candidate,
+            Predicate<? super Argument<S>> included
+    ) {
         ParsedNode<S> currentParsed = currentNode(candidate);
         Node<S> currentNode = currentParsed.getDelegate();
         List<CompletableFuture<List<String>>> answers = new ArrayList<>();
-        addArgumentSuggestions(context, currentParsed, currentNode, answers);
+        addArgumentSuggestions(context, currentParsed, currentNode, included, answers);
         List<String> flagNames = new ArrayList<>();
         addFlagNameSuggestions(
                 context, currentNode, commandChainFromParsedPath(candidate.chain()), resolveUsedFlags(candidate.chain()), flagNames
@@ -722,11 +742,12 @@ public final class TreeSuggester<S extends CommandSource> {
             SuggestionContext<S> context,
             ParsedNode<S> currentParsed,
             Node<S> currentNode,
+            Predicate<? super Argument<S>> included,
             List<CompletableFuture<List<String>>> target
     ) {
         Argument<S> currentMain = currentNode.getMainArgument();
         if (isGreedyArgument(currentMain)) {
-            addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), target, true);
+            addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), included, target, true);
             return;
         }
 
@@ -745,28 +766,31 @@ public final class TreeSuggester<S extends CommandSource> {
         if (!unresolvedOptionals.isEmpty()) {
             if (overlapEnabled) {
                 for (Argument<S> optional : unresolvedOptionals) {
-                    addArgumentProviderSuggestions(context, optional, currentNode.getOriginalPathway(), target, false);
+                    addArgumentProviderSuggestions(context, optional, currentNode.getOriginalPathway(), included, target, false);
                 }
             } else {
-                addArgumentProviderSuggestions(context, unresolvedOptionals.getFirst(), currentNode.getOriginalPathway(), target, false);
+                addArgumentProviderSuggestions(
+                        context, unresolvedOptionals.getFirst(), currentNode.getOriginalPathway(), included, target, false
+                );
             }
-            addChildrenSuggestions(context, currentNode, target);
+            addChildrenSuggestions(context, currentNode, included, target);
             return;
         }
 
         if (currentNode.getOptionalArguments().isEmpty()) {
-            addChildrenSuggestions(context, currentNode, target);
+            addChildrenSuggestions(context, currentNode, included, target);
         }
     }
 
     private void addChildrenSuggestions(
             SuggestionContext<S> context,
             Node<S> currentNode,
+            Predicate<? super Argument<S>> included,
             List<CompletableFuture<List<String>>> target
     ) {
         List<CompletableFuture<List<String>>> answers = new ArrayList<>();
         for (Node<S> child : currentNode.getChildren()) {
-            if (isChildSuggestionVisible(context, child)) {
+            if (included.test(child.getMainArgument()) && isChildSuggestionVisible(context, child)) {
                 answers.add(provideSuggestions(context, child.getMainArgument()));
             }
         }
@@ -825,10 +849,11 @@ public final class TreeSuggester<S extends CommandSource> {
             SuggestionContext<S> context,
             Argument<S> argument,
             @Nullable CommandPathway<S> pathway,
+            Predicate<? super Argument<S>> included,
             List<CompletableFuture<List<String>>> target,
             boolean deduplicate
     ) {
-        if (!isSuggestionVisible(context, argument, pathway)) {
+        if (!included.test(argument) || !isSuggestionVisible(context, argument, pathway)) {
             return;
         }
 
