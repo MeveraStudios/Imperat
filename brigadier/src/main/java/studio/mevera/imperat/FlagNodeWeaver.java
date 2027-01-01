@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 
 /**
  * Puts the nodes for flags between the arguments and subcommands of a command.
@@ -16,7 +17,10 @@ import java.util.Set;
  *   <li>{@code <switch>} consumes a flag that is complete on its own (a switch, or the inline {@code -name=value} form)
  *   and leads to whatever the attach point leads to.</li>
  *   <li>{@code <flag>} consumes a flag that still needs a value. Its {@code <flag_value>} child redirects to the
- *   {@code <switch>} beside it, since the same may follow after both.</li>
+ *   {@code <switch>} beside it, since the same may follow after both. If the value of a flag has several tokens, there is
+ *   another {@code <flag>} with one node for each of them, and the last one redirects. A node that redirects cannot have
+ *   children, so every length of a value has a {@code <flag>} of its own: a flag whose value has one or three tokens fits
+ *   two of them, and Brigadier picks the one that the rest of the line fits.</li>
  * </ul>
  *
  * <p>What follows a {@code <switch>} is built anew, for one flag less. A redirect back to the attach point would express the
@@ -50,10 +54,22 @@ final class FlagNodeWeaver<BS> {
         /** How many flags can be typed here, including those that a subcommand accepts before its own name. */
         int mostFlags();
 
+        /**
+         * Whether there is an argument here that takes the rest of the line for everyone who may use these flags. They get
+         * no nodes then, because a client cannot handle both. The attach points that follow still count them.
+         */
+        boolean areTakenByText();
+
         CommandNode<BS> createSwitch(String name);
 
-        /** @param afterValue where the value of the flag leads to */
-        CommandNode<BS> createFlag(String name, CommandNode<BS> afterValue);
+        /** How many tokens the value of a flag can have here. At least one: the value of an unknown flag. */
+        SortedSet<Integer> valueLengths();
+
+        /**
+         * @param valueLength how many tokens the value has
+         * @param afterValue  where the last one of them leads to
+         */
+        CommandNode<BS> createFlag(String name, int valueLength, CommandNode<BS> afterValue);
 
         /** What stands for {@code <flag>} once all flags are used: any flag, and the rest of the line. */
         CommandNode<BS> createSurplusFlag(String name);
@@ -84,7 +100,7 @@ final class FlagNodeWeaver<BS> {
         }
         CommandNode<BS> result = node.createBuilder().build();
         node.getChildren().forEach(child -> result.addChild(weave(child, used)));
-        if (flags != null && flags.mostFlags() > 0) {
+        if (flags != null && flags.mostFlags() > 0 && !flags.areTakenByText()) {
             addFlags(node, flags, used, result);
         }
         wovenByUsedFlags.put(used, result);
@@ -93,16 +109,19 @@ final class FlagNodeWeaver<BS> {
 
     private void addFlags(CommandNode<BS> attachPoint, FlagNodes<BS> flags, UsedFlags used, CommandNode<BS> result) {
         Set<String> taken = NodeLinker.namesOf(result.getChildren());
-        String flagName = NodeLinker.firstFree("flag", taken::contains);
         if (used.count() == flags.mostFlags()) {
-            result.addChild(flags.createSurplusFlag(flagName));
+            result.addChild(flags.createSurplusFlag(NodeLinker.firstFree("flag", taken::contains)));
             return;
         }
         CommandNode<BS> switchNode = flags.createSwitch(NodeLinker.firstFree("switch", taken::contains));
         UsedFlags oneMore = new UsedFlags(flags.names(), used.count() + 1);
         weave(attachPoint, oneMore).getChildren().forEach(switchNode::addChild);
         result.addChild(switchNode);
-        result.addChild(flags.createFlag(flagName, switchNode));
+        for (int valueLength : flags.valueLengths()) {
+            String name = NodeLinker.firstFree("flag", taken::contains);
+            taken.add(name);
+            result.addChild(flags.createFlag(name, valueLength, switchNode));
+        }
     }
 
     /**

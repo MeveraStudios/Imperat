@@ -34,6 +34,8 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("flags-between-arguments", "smoke give apple -amount 5 bob -silent",
                     "give item=apple receiver=bob amount=5 silent=true"),
             new Scenario("multi-token-argument", "smoke offset 1 -2 3.5 home", "offset 1.0 -2.0 3.5 label=home"),
+            new Scenario("multi-token-flag-value", "smoke drop apple -at 1 -2 3.5", "drop item=apple at=1.0 -2.0 3.5"),
+            new Scenario("multi-token-flag-value-before-argument", "smoke drop -at 1 -2 3.5 apple", "drop item=apple at=1.0 -2.0 3.5"),
             new Scenario("mapped-argument", "smoke warp spawn", "warp spawn"),
             new Scenario("mapped-argument-unknown", "smoke warp nowhere", null),
             new Scenario("unknown-player", "smoke player NobodyIsOnline", null),

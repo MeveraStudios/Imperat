@@ -10,7 +10,6 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
-import studio.mevera.imperat.command.tree.projection.ProjectedNode;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
@@ -40,7 +39,7 @@ import java.util.stream.Collectors;
 final class NodeLinker<S extends CommandSource, BS> {
 
     private final ArgumentType<?> anyWord;
-    private final Map<CommandNode<BS>, Set<ProjectedNode<S>>> scopes = new IdentityHashMap<>();
+    private final Map<CommandNode<BS>, Set<ScopePosition<S>>> positions = new IdentityHashMap<>();
     /** Joined nodes by their two origins, so that parents keep sharing the result. */
     private final Map<CommandNode<BS>, Map<CommandNode<BS>, CommandNode<BS>>> joined = new IdentityHashMap<>();
 
@@ -50,13 +49,13 @@ final class NodeLinker<S extends CommandSource, BS> {
     }
 
     /** Every node after which the arguments, subcommands and flags of some scopes may be typed. */
-    Map<CommandNode<BS>, Set<ProjectedNode<S>>> scopes() {
-        return scopes;
+    Map<CommandNode<BS>, Set<ScopePosition<S>>> positions() {
+        return positions;
     }
 
-    void continueAfter(CommandNode<BS> node, Collection<ProjectedNode<S>> continuing) {
+    void continueAfter(CommandNode<BS> node, Collection<ScopePosition<S>> continuing) {
         if (!continuing.isEmpty()) {
-            scopes.computeIfAbsent(node, ignored -> new LinkedHashSet<>()).addAll(continuing);
+            positions.computeIfAbsent(node, ignored -> new LinkedHashSet<>()).addAll(continuing);
         }
     }
 
@@ -92,7 +91,7 @@ final class NodeLinker<S extends CommandSource, BS> {
         ArgumentBuilder<BS, ?> builder = node instanceof ArgumentCommandNode<BS, ?> argument
                                                  ? argumentBuilder(argument, name, argument.getCustomSuggestions())
                                                  : LiteralArgumentBuilder.literal(name);
-        return copy(node, builder, node.getRequirement(), node.getChildren(), scopesAfter(node));
+        return copy(node, builder, node.getRequirement(), node.getChildren(), positionsAfter(node));
     }
 
     /** Whether one node can stand for both types. If in doubt it cannot: a number costs less than rejected input. */
@@ -118,8 +117,8 @@ final class NodeLinker<S extends CommandSource, BS> {
         }
         List<CommandNode<BS>> children = new ArrayList<>(first.getChildren());
         children.addAll(second.getChildren());
-        Set<ProjectedNode<S>> continuing = new LinkedHashSet<>(scopesAfter(first));
-        continuing.addAll(scopesAfter(second));
+        Set<ScopePosition<S>> continuing = new LinkedHashSet<>(positionsAfter(first));
+        continuing.addAll(positionsAfter(second));
 
         ArgumentBuilder<BS, ?> builder = first instanceof ArgumentCommandNode<BS, ?> argument
                                                  ? argumentBuilder(argument, argument.getName(), suggestionsOf(List.of(first, second)))
@@ -160,7 +159,7 @@ final class NodeLinker<S extends CommandSource, BS> {
             ArgumentBuilder<BS, ?> builder,
             Predicate<BS> requirement,
             Collection<CommandNode<BS>> children,
-            Set<ProjectedNode<S>> continuing
+            Set<ScopePosition<S>> continuing
     ) {
         builder.requires(requirement);
         builder.executes(node.getCommand());
@@ -170,8 +169,8 @@ final class NodeLinker<S extends CommandSource, BS> {
         return copy;
     }
 
-    private Set<ProjectedNode<S>> scopesAfter(CommandNode<BS> node) {
-        return scopes.getOrDefault(node, Set.of());
+    private Set<ScopePosition<S>> positionsAfter(CommandNode<BS> node) {
+        return positions.getOrDefault(node, Set.of());
     }
 
     static Set<String> namesOf(Collection<? extends CommandNode<?>> nodes) {
