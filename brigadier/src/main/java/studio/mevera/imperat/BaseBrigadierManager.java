@@ -9,6 +9,7 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -1760,8 +1761,19 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return input.substring(0, end);
     }
 
+    /**
+     * Called before a line of {@code command} is executed, for a platform that publishes its commands before they can run.
+     *
+     * @throws CommandSyntaxException if the command cannot run now. The server shows the message to the sender, and a
+     *         command that runs this one, such as {@code /function}, sees it fail.
+     * @since 4.5.0
+     */
+    protected void checkAvailable(@NotNull Command<S> command) throws CommandSyntaxException {
+    }
+
     private void executor(Command<S> rootCommand, ArgumentBuilder<?, ?> builder) {
         builder.executes((context) -> {
+            checkAvailable(rootCommand);
             S sender = this.wrapCommandSource(context.getSource());
             // Behind a redirect, such as the one of /execute as Steve run, the input is still the whole line.
             String ownPartOfLine = context.getInput().substring(startOfCommand(rootCommand, context), context.getRange().getEnd());

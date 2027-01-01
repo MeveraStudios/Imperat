@@ -15,6 +15,7 @@ import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import studio.mevera.imperat.BukkitConfigBuilder;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.ImperatBootstrap;
 import studio.mevera.imperat.backend.capability.impl.ModernPaperRegistration;
 
 import java.io.File;
@@ -42,7 +43,7 @@ class ModernBackendLinkageTest {
 
     /** What a plugin loads on modern Paper. The other backends are only loaded where they are used. */
     private static final List<Class<?>> ENTRY_POINTS =
-            List.of(BukkitImperat.class, BukkitConfigBuilder.class, ModernPaperRegistration.class);
+            List.of(BukkitImperat.class, BukkitConfigBuilder.class, ImperatBootstrap.class, ModernPaperRegistration.class);
     private static final List<String> SERVER_PACKAGES =
             List.of("org/bukkit/", "io/papermc/", "com/destroystokyo/", "com/mojang/brigadier/");
 

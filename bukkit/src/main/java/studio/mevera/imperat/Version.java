@@ -1,12 +1,13 @@
 package studio.mevera.imperat;
 
+import io.papermc.paper.ServerBuildInfo;
 import org.bukkit.Bukkit;
 import studio.mevera.imperat.util.reflection.Reflections;
 
 public final class Version {
 
     // Since 26.1 Paper appends its build: "26.4.build.12-alpha", or "26.4.local-SNAPSHOT" when self-built.
-    public static final String VERSION_EXACT = Bukkit.getBukkitVersion().split("-")[0].replaceAll("\\.(build\\.\\d+|local)", "");
+    public static final String VERSION_EXACT = findVersion().split("-")[0].replaceAll("\\.(build\\.\\d+|local)", "");
     public static final boolean IS_FOLIA = Reflections.findClass("io.papermc.paper.threadedregions.RegionizedServer");
     public static final boolean IS_PAPER =
             Reflections.findClass("com.destroystokyo.paper.PaperConfig", "io.papermc.paper.configuration.Configuration");
@@ -29,6 +30,11 @@ public final class Version {
     public static final boolean SUPPORTS_PAPER_ASYNC_TAB_COMPLETION =
             Version.isOrOver(1, 13, 0) &&
             Reflections.findClass("com.destroystokyo.paper.event.server.AsyncTabCompleteEvent");
+
+    /** A Paper bootstrapper runs before {@link Bukkit} has a server to ask. */
+    private static String findVersion() {
+        return Bukkit.getServer() != null ? Bukkit.getBukkitVersion() : ServerBuildInfo.buildInfo().minecraftVersionId();
+    }
 
     public static boolean is(final int major, final int minor, final int patch) {
         return MAJOR == major && MINOR == minor && PATCH == patch;

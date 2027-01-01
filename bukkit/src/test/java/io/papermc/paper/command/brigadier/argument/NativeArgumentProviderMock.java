@@ -25,6 +25,9 @@ import java.util.function.Function;
  */
 public final class NativeArgumentProviderMock extends VanillaArgumentProviderMock {
 
+    /** True while a bootstrapper runs: there are no registries yet, so Paper cannot build some of the types. */
+    public static boolean withoutRegistries;
+
     @Override
     public ArgumentType<GameMode> gameMode() {
         List<GameMode> modes = Arrays.asList(GameMode.values());
@@ -41,6 +44,9 @@ public final class NativeArgumentProviderMock extends VanillaArgumentProviderMoc
 
     @Override
     public ArgumentType<ItemStack> itemStack() {
+        if (withoutRegistries) {
+            throw new IllegalStateException("the build context hasn't been set yet");
+        }
         return new NativeType<>(key -> new ItemStack(Material.matchMaterial(key)), List.of("minecraft:stone"));
     }
 

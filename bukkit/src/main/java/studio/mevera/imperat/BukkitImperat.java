@@ -6,6 +6,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.command.UnknownCommandEvent;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -57,6 +58,8 @@ import java.util.logging.Level;
  * <p>No {@code onDisable()} code is needed: Imperat unregisters its commands and
  * cleans up on its own when the plugin is disabled.</p>
  *
+ * <p>The bootstrapper of a Paper plugin uses {@link ImperatBootstrap} instead, and the plugin {@link #bindPlugin}.</p>
+ *
  * @since 1.0
  * @author Imperat Framework
  * @see BukkitConfigBuilder
@@ -64,9 +67,11 @@ import java.util.logging.Level;
  */
 public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImperat<S> {
 
-    private final Plugin plugin;
     private final AdventureProvider<CommandSender> adventureProvider;
     private final RegistrationCapability<S> backend;
+    private final boolean rewriteUnknownCommandMessage;
+    /** {@code null} from the bootstrapper of the plugin until {@link #bindPlugin}. */
+    private volatile @Nullable Plugin plugin;
 
     @SuppressWarnings("unchecked") BukkitImperat(
             Plugin plugin,
@@ -77,6 +82,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         super(config);
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
+        this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
 
         ImperatDebugger.setLogger(plugin.getLogger());
 
@@ -85,7 +91,52 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // Commodore > plain CommandMap). Impl class is loaded reflectively
         // — probed-but-unselected impls never hit the classloader.
         this.backend = startBackend(CapabilityResolver.resolve(plugin));
+        registerListeners(plugin);
+    }
 
+    /**
+     * For the bootstrapper of a Paper plugin.
+     *
+     * @param backend initialized by the caller, {@link ImperatBootstrap}, because it needs the context of the bootstrapper
+     */
+    BukkitImperat(
+            AdventureProvider<CommandSender> adventureProvider,
+            ImperatConfig<S> config,
+            boolean rewriteUnknownCommandMessage,
+            RegistrationCapability<S> backend
+    ) {
+        super(config);
+        this.adventureProvider = adventureProvider;
+        this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
+        this.backend = backend;
+    }
+
+    /**
+     * Hands the commands that a Paper bootstrapper registered over to its plugin. From then on they run, and they are
+     * unregistered when the plugin is disabled. Has to be called in {@code onEnable()}, and only for an instance from
+     * {@link ImperatBootstrap}.
+     *
+     * @throws IllegalPluginAccessException if {@code plugin} is not enabled, for example in a constructor or in {@code onLoad()}
+     * @throws IllegalArgumentException     if {@code plugin} is not the one that was bootstrapped
+     * @throws IllegalStateException        if this instance has a plugin already, or if {@code onEnable()} has returned
+     * @since 4.5.0
+     */
+    public void bindPlugin(@NotNull Plugin plugin) {
+        Plugin current = this.plugin;
+        if (current != null) {
+            throw new IllegalStateException("This BukkitImperat already belongs to the plugin '" + current.getName() + "'.");
+        }
+        if (!plugin.isEnabled()) {
+            throw new IllegalPluginAccessException("Cannot bind Imperat to the plugin '" + plugin.getName() + "', because it is not enabled. "
+                                                           + "Call bindPlugin(this) in onEnable().");
+        }
+        backend.bindPlugin(plugin);
+        this.plugin = plugin;
+        ImperatDebugger.setLogger(plugin.getLogger());
+        registerListeners(plugin);
+    }
+
+    private void registerListeners(Plugin plugin) {
         // Permission-denied rewrite via UnknownCommandEvent is independent
         // of registration backend — wired here so all Bukkit-flavoured
         // backends benefit when the option is enabled. UnknownCommandEvent
@@ -96,7 +147,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // presence so legacy servers boot the plugin instead of crashing.
         if (rewriteUnknownCommandMessage
                     && Reflections.findClass("org.bukkit.event.command.UnknownCommandEvent")) {
-            registerUnknownCommandListener();
+            registerUnknownCommandListener(plugin);
         }
 
         // Only on the plain CommandMap backend. On the Brigadier backends
@@ -111,7 +162,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
             plugin.getServer().getPluginManager().registerEvents(new AsyncTabListener<>(this), plugin);
         }
 
-        registerAutoCleanupListener();
+        registerAutoCleanupListener(plugin);
     }
 
     /**
@@ -153,7 +204,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      * <p>Calls {@link #unregisterAllCommands()} + {@link #shutdownPlatform()}
      * — plugins do not need to repeat either from their {@code onDisable}.</p>
      */
-    private void registerAutoCleanupListener() {
+    private void registerAutoCleanupListener(Plugin plugin) {
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler(priority = EventPriority.HIGHEST)
             public void onPluginDisable(org.bukkit.event.server.PluginDisableEvent event) {
@@ -192,7 +243,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return new BukkitConfigBuilder<>(plugin, sourceClass, mapper);
     }
 
-    private void registerUnknownCommandListener() {
+    private void registerUnknownCommandListener(Plugin plugin) {
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
             public void onUnknown(UnknownCommandEvent event) {
@@ -253,9 +304,17 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend.wrapSender(sender);
     }
 
-    /** @return the platform plugin instance. */
+    /**
+     * @return the platform plugin instance.
+     * @throws IllegalStateException if a bootstrapper created this instance and {@link #bindPlugin} was not called yet
+     */
     @Override
     public Plugin getPlatform() {
+        Plugin plugin = this.plugin;
+        if (plugin == null) {
+            throw new IllegalStateException("There is no plugin yet: a bootstrapper created this BukkitImperat, "
+                                                    + "and the plugin has not called bindPlugin(this) in onEnable().");
+        }
         return plugin;
     }
 
@@ -306,10 +365,13 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend.kind() == BukkitCapability.MODERN_NATIVE_BRIGADIER;
     }
 
-    /** The server's live command map, or {@code null} when it could not be reflected. */
+    /**
+     * The server's live command map, or {@code null} when it could not be reflected, or when there is no plugin yet. The
+     * bootstrapper of a plugin runs before the server exists, and the backend keeps track of its commands until later.
+     */
     @SuppressWarnings("unchecked")
-    private static @Nullable Map<String, org.bukkit.command.Command> knownCommands() {
-        if (BukkitUtil.KNOWN_COMMANDS == null) {
+    private @Nullable Map<String, org.bukkit.command.Command> knownCommands() {
+        if (plugin == null || BukkitUtil.KNOWN_COMMANDS == null) {
             return null;
         }
         try {

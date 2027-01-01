@@ -2,8 +2,11 @@ package studio.mevera.imperat.bukkit.test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.papermc.paper.ServerBuildInfo;
+import org.bukkit.Bukkit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -83,6 +86,20 @@ class VersionTest {
                                    .loadClass("studio.mevera.imperat.Version");
 
         assertEquals(expected, version.getField("SUPPORTS_PAPER_ASYNC_TAB_COMPLETION").getBoolean(null));
+    }
+
+    /** A Paper bootstrapper runs before there is a server to ask. */
+    @Test
+    void knowsTheVersionBeforeTheServerExists() throws Exception {
+        MockBukkit.unmock();
+        assertNull(Bukkit.getServer());
+
+        Class<?> version = SimulatedServer.without(Set.of(), List.of("studio.mevera.imperat."))
+                                   .loadClass("studio.mevera.imperat.Version");
+
+        assertEquals(ServerBuildInfo.buildInfo().minecraftVersionId(), version.getField("VERSION_EXACT").get(null));
+        assertTrue(check(version, "isOrOver", 1, 21, 4));
+        assertTrue(version.getField("SUPPORTS_PAPER_ASYNC_TAB_COMPLETION").getBoolean(null));
     }
 
     private static Class<?> versionOn(String bukkitVersion) throws ClassNotFoundException {

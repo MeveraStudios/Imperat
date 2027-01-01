@@ -52,10 +52,27 @@ import java.util.function.Predicate;
 public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> extends BaseBrigadierManager<S> {
 
     private final BukkitImperat<S> bukkitImperat;
+    private final @Nullable BootstrappedPlugin bootstrapped;
 
     public ModernPaperBrigadierManager(@NotNull BukkitImperat<S> imperat) {
+        this(imperat, null);
+    }
+
+    /**
+     * @param bootstrapped the plugin whose bootstrapper registers the commands, or {@code null} if the plugin is enabled
+     * @since 4.5.0
+     */
+    public ModernPaperBrigadierManager(@NotNull BukkitImperat<S> imperat, @Nullable BootstrappedPlugin bootstrapped) {
         super(imperat);
         this.bukkitImperat = imperat;
+        this.bootstrapped = bootstrapped;
+    }
+
+    @Override
+    protected void checkAvailable(@NotNull Command<S> command) throws CommandSyntaxException {
+        if (bootstrapped != null) {
+            bootstrapped.requireEnabled(command);
+        }
     }
 
     @Override
@@ -163,7 +180,7 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
         String description = command.getDescription().getValueOrElse("");
         String shownDescription = description.isEmpty() ? null : description;
         List<String> aliases = new ArrayList<>(command.aliases());
-        PluginMeta plugin = bukkitImperat.getPlatform().getPluginMeta();
+        PluginMeta plugin = bootstrapped != null ? bootstrapped.meta() : bukkitImperat.getPlatform().getPluginMeta();
         if (Version.isBelow(1, 21, 4)) {
             registrar.registerWithFlags(plugin, node, shownDescription, aliases, Set.of(CommandRegistrationFlag.FLATTEN_ALIASES));
         } else {
