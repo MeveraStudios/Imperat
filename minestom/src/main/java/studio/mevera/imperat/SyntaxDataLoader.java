@@ -13,6 +13,7 @@ import net.minestom.server.command.builder.CommandExecutor;
 import net.minestom.server.command.builder.arguments.Argument;
 import net.minestom.server.command.builder.condition.CommandCondition;
 import net.minestom.server.command.builder.exception.ArgumentSyntaxException;
+import net.minestom.server.command.builder.suggestion.SuggestionCallback;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.entity.Entity;
@@ -23,19 +24,18 @@ import net.minestom.server.utils.entity.EntityFinder;
 import net.minestom.server.utils.location.RelativeVec;
 import net.minestom.server.utils.time.TimeUnit;
 import org.jetbrains.annotations.NotNull;
-import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.permissions.PermissionHolder;
 import studio.mevera.imperat.responses.MinestomResponseKey;
 import studio.mevera.imperat.responses.ResponseKey;
-import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.priority.Priority;
 
 import java.lang.reflect.Type;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 @SuppressWarnings("unchecked")
 final class SyntaxDataLoader {
@@ -226,73 +226,37 @@ final class SyntaxDataLoader {
         };
     }
 
-    static @NotNull CommandCondition loadCondition(MinestomImperat imperat, CommandPathway usage) {
+    static @NotNull CommandCondition loadCondition(MinestomImperat imperat, PermissionHolder usage) {
         return (sender, _) -> imperat.config().getPermissionChecker().hasPermission(imperat.wrapSender(sender), usage);
     }
 
-    static <T> Argument<?>[] loadArguments(
-            MinestomImperat imperat,
-            CommandPathway usage
-    ) {
-        Argument<?>[] args = new Argument[usage.size()];
-        List<studio.mevera.imperat.command.arguments.Argument> parameters = usage.getArguments();
-        for (int i = 0; i < parameters.size(); i++) {
-            studio.mevera.imperat.command.arguments.Argument parameter = parameters.get(i);
-            Argument<T> minestomArg = (Argument<T>) argFromParameter(imperat, parameter);
-            minestomArg.setSuggestionCallback((sender, context, suggestion) -> {
-                String in = context.getInput();
-                if (in.charAt(0) == '/') {
-                    in = in.substring(1);
-                }
-                var source = imperat.wrapSender(sender);
-                @SuppressWarnings("unchecked")
-                List<String> completions = (List<String>) imperat.autoComplete(source, in).join();
-                for (String completion : completions) {
-                    suggestion.addEntry(new SuggestionEntry(completion));
-                }
-            });
-            args[i] = new ArgumentDecorator<>(parameter, minestomArg);
-        }
-        return args;
+    /** Minestom only answers a player like this if it can read the words before, see {@link MinestomImperat}. */
+    static SuggestionCallback loadCompletions(MinestomImperat<?> imperat) {
+        return (sender, context, suggestion) -> {
+            String line = context.getInput();
+            if (line.endsWith("\0")) {
+                // Older versions put this behind a space, where nothing has been typed yet.
+                line = line.substring(0, line.length() - 1);
+                suggestion.setLength(0);
+            }
+            for (String completion : imperat.complete(sender, line).join()) {
+                suggestion.addEntry(new SuggestionEntry(completion));
+            }
+        };
     }
 
-    private static Argument<?> argFromParameter(MinestomImperat imperat,
-            studio.mevera.imperat.command.arguments.Argument parameter) {
-        var type = parameter.valueType();
-        var id = parameter.getName();
-
+    static Argument<?> argFromParameter(studio.mevera.imperat.command.arguments.Argument<?> parameter, String id) {
         if (parameter.isCommand()) {
-            return net.minestom.server.command.builder.arguments.ArgumentType.Literal(id);
+            var names = Stream.concat(Stream.of(parameter.getName()), parameter.asCommand().aliases().stream());
+            return net.minestom.server.command.builder.arguments.ArgumentType.Word(id).from(names.toArray(String[]::new));
         }
 
         if (parameter.isGreedy()) {
-            return  net.minestom.server.command.builder.arguments.ArgumentType.StringArray(id);
+            return net.minestom.server.command.builder.arguments.ArgumentType.StringArray(id);
         }
 
-        if (parameter.isFlag()) {
-            if (parameter.asFlagParameter().isSwitch()) {
-                return  net.minestom.server.command.builder.arguments.ArgumentType.Word(id).filter(Patterns::isInputFlag);
-            }
-
-            var inputType = parameter.asFlagParameter().inputValueType();
-            var inputArgType = imperat.config().getArgumentType(inputType);
-            if(inputArgType == null || !(inputArgType.unmapped() instanceof MinestomArgumentType<?> minestomArgumentType)) {
-                throw new IllegalArgumentException(
-                        String.format(
-                                "Flag parameter '%s' has input type of '%s' which isn't a valid Minestom argument type",
-                                parameter.format(), inputType.getTypeName()
-                        )
-                );
-            }
-
-            return  net.minestom.server.command.builder.arguments.ArgumentType.Group(
-                    id,  net.minestom.server.command.builder.arguments.ArgumentType.Word(id).filter(Patterns::isInputFlag),
-                    minestomArgumentType.getMinestomType("value")
-            );
-        }
-
-        if(parameter.type().unmapped() instanceof MinestomArgumentType<?> minestomArgumentType) {
-            return minestomArgumentType.getMinestomType(parameter.getName());
+        if (parameter.type().unmapped() instanceof MinestomArgumentType<?> minestomArgumentType) {
+            return minestomArgumentType.getMinestomType(id);
         }
 
         return net.minestom.server.command.builder.arguments.ArgumentType.String(id);
