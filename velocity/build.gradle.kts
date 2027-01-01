@@ -11,7 +11,6 @@ repositories {
 
 dependencies {
     compileOnly(project(":core"))
-    compileOnly("com.mojang:brigadier:1.0.18")
     api(project(":brigadier"))
     api(project(":adventure"))
 
