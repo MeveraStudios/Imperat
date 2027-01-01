@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
  * void tag(CommandSource source, @ReadAs(StringMode.SINGLE_QUOTED_ONLY) String name)
  * }</pre>
  *
- * @since 4.6.0
+ * @since 4.5.0
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.PARAMETER)

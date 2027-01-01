@@ -4,7 +4,7 @@ package studio.mevera.imperat.command.arguments;
  * How a {@code String} argument is read from the typed line. One word without quotes is accepted by every mode.
  *
  * @see studio.mevera.imperat.annotations.types.ReadAs
- * @since 4.6.0
+ * @since 4.5.0
  */
 public enum StringMode {
     /** Words can be grouped with {@code "double"} or {@code 'single'} quotes. */

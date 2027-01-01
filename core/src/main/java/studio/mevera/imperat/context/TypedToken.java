@@ -9,7 +9,7 @@ import org.jetbrains.annotations.NotNull;
  * @param value the token as arguments read it, without the quotes around it and with its escapes resolved
  * @param start where the token starts in the line, including an opening quote
  * @param end   where the token ends in the line, after a closing quote
- * @param quoteStyle the quotes that were around the token, since 4.6.0
+ * @param quoteStyle the quotes that were around the token, since 4.5.0
  * @since 4.5.0
  */
 @ApiStatus.Internal

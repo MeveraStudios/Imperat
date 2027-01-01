@@ -365,7 +365,7 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
      * {@link studio.mevera.imperat.annotations.types.ReadAs @ReadAs}, {@link StringMode#ANY_QUOTED} by default.
      *
      * @throws IllegalArgumentException for {@link StringMode#GREEDY}, which only single arguments can have
-     * @since 4.6.0
+     * @since 4.5.0
      */
     public B stringMode(@NotNull StringMode mode) {
         config.setStringMode(mode);

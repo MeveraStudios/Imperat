@@ -150,7 +150,7 @@ public final class FlagValueDrain {
      *
      * @param flagIndex the index of the flag token in the stream; its value is behind that token, or a part of it
      *                  like in {@code --name=value}
-     * @since 4.6.0
+     * @since 4.5.0
      */
     public static <S extends CommandSource> @NotNull Cursor<S> cursor(
             @NotNull RawInputStream<S> stream,

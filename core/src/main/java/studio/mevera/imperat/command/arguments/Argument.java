@@ -237,7 +237,7 @@ public interface Argument<S extends CommandSource> extends PermissionHolder, Des
     /**
      * The mode this argument is read with, {@code null} if it takes the one of the configuration.
      *
-     * @since 4.6.0
+     * @since 4.5.0
      */
     default @Nullable StringMode stringMode() {
         return null;

@@ -46,7 +46,7 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
      * Rejects the next token if it was typed in quotes that the mode of the argument does not allow. A platform with a
      * String type of its own has to call this, too.
      *
-     * @since 4.6.0
+     * @since 4.5.0
      */
     @ApiStatus.Internal
     public static <S extends CommandSource> void checkQuotes(

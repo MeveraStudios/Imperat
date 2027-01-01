@@ -85,7 +85,7 @@ public sealed class ArgumentBuilder<S extends CommandSource, T> permits FlagArgu
     }
 
     /**
-     * @since 4.6.0
+     * @since 4.5.0
      */
     public ArgumentBuilder<S, T> stringMode(@NotNull StringMode stringMode) {
         Preconditions.notNull(stringMode, "stringMode");

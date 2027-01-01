@@ -517,7 +517,7 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
     /**
      * The mode of the {@code String} arguments that choose none of their own.
      *
-     * @since 4.6.0
+     * @since 4.5.0
      */
     default @NotNull StringMode getStringMode() {
         return StringMode.ANY_QUOTED;
@@ -527,7 +527,7 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
      * Sets the mode of the {@code String} arguments that choose none of their own.
      *
      * @throws IllegalArgumentException for {@link StringMode#GREEDY}, which only single arguments can have
-     * @since 4.6.0
+     * @since 4.5.0
      */
     default ImperatConfig<S> setStringMode(@NotNull StringMode mode) {
         throw new UnsupportedOperationException("This configuration has a fixed string mode");
