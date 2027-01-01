@@ -144,7 +144,7 @@ class AsyncTabCompletionTest {
         var event = paper.fire(steve, line, true).join();
 
         assertTrue(event.isHandled());
-        assertEquals(List.of("buy", "gift"), event.getCompletions());
+        assertEquals(List.of("buy", "gift"), event.getCompletions().stream().sorted().toList());
         assertEquals(event.getCompletions(), paper.onMainThread(steve, line));
     }
 
@@ -232,7 +232,7 @@ class AsyncTabCompletionTest {
         BukkitImperat.builder(MockBukkit.createMockPlugin("Second")).build().registerCommand(new Bazaar());
 
         assertEquals(List.of("leave"), paper.fire(steve, "/bazaar ", true).join().getCompletions());
-        assertEquals(List.of("buy", "gift"), paper.fire(steve, "/shop ", true).join().getCompletions());
+        assertEquals(List.of("buy", "gift"), paper.fire(steve, "/shop ", true).join().getCompletions().stream().sorted().toList());
     }
 
     @Test

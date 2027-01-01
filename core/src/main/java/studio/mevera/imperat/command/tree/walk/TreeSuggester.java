@@ -508,7 +508,7 @@ public final class TreeSuggester<S extends CommandSource> {
         }
         if (!fullInput.isEmpty() && completionIndex == 0) {
             String current = fullInput.get(0);
-            return current != null && current.isBlank();
+            return current != null && !current.isEmpty() && current.isBlank();
         }
         return false;
     }

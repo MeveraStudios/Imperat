@@ -302,9 +302,12 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
 
             int beforeProbe = inputStream.getRawIndex();
             Argument<S> head = optionals.get(optionalCursor);
-            ParseResult<S> headResult = this.parseArgument(head, inputStream);
+            // Takes the flags inside greedy text. They only count if the text does.
+            Map<String, ParseResult<S>> withFlags = new HashMap<>(parseResultMap);
+            ParseResult<S> headResult = this.parseArgument(head, inputStream, withFlags);
 
             if (!headResult.isFailureScore() || head.isCommand()) {
+                parseResultMap.putAll(withFlags);
                 parseResultMap.put(head.getName(), headResult);
                 optionalCursor++;
                 continue;

@@ -13,6 +13,7 @@ import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperat;
 import studio.mevera.imperat.tests.TestImperatConfig;
@@ -47,6 +48,9 @@ class SubcommandBesideOptionalTest {
             region say hello you         | say hello you
             region say clear             | clear
             region say clear the sky     | say clear the sky
+            region say hello -loud you   | say hello you loudly
+            region say hello -loud       | say hello loudly
+            region say -loud hello       | say hello loudly
             home                         | home null
             home base                    | home base
             home set base                | home set base
@@ -123,8 +127,8 @@ class SubcommandBesideOptionalTest {
         public static class Say {
 
             @Execute
-            public void say(TestCommandSource source, @Optional @Greedy @Suggest("hi") String text) {
-                ran = "say " + text;
+            public void say(TestCommandSource source, @Optional @Greedy @Suggest("hi") String text, @Switch("loud") boolean loud) {
+                ran = "say " + text + (loud ? " loudly" : "");
             }
 
             @SubCommand("clear")
