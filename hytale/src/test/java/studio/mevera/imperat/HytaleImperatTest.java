@@ -6,21 +6,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.RETURNS_DEFAULTS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.hypixel.hytale.common.plugin.PluginIdentifier;
 import com.hypixel.hytale.protocol.GameMode;
-import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.Message;
 import com.hypixel.hytale.server.core.command.system.AbstractCommand;
 import com.hypixel.hytale.server.core.command.system.CommandContext;
-import com.hypixel.hytale.server.core.command.system.CommandManager;
 import com.hypixel.hytale.server.core.command.system.CommandRegistry;
 import com.hypixel.hytale.server.core.command.system.CommandSender;
 import com.hypixel.hytale.server.core.console.ConsoleSender;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
-import com.hypixel.hytale.server.core.plugin.PluginManager;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.Universe;
 import com.hypixel.hytale.server.core.universe.world.World;
@@ -47,7 +42,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Runs commands through the object that the module registers with Hytale's command registry. */
+/**
+ * Runs commands through the object that the module registers with Hytale's command registry. Unregistering and shutting
+ * down are not covered: they go through {@code HytaleServer}, which does not load outside of a started server.
+ */
 final class HytaleImperatTest {
 
     private final ArenaCommand command = new ArenaCommand();
@@ -57,9 +55,7 @@ final class HytaleImperatTest {
     private final List<String> replies = new ArrayList<>();
     private final JavaPlugin plugin = mock(JavaPlugin.class);
     private final Universe universe = mock(Universe.class);
-    private final HytaleServer server = mock(HytaleServer.class);
     private MockedStatic<Universe> currentUniverse;
-    private MockedStatic<HytaleServer> currentServer;
     private CommandSender ann;
     private HytaleImperat<HytaleCommandSource> imperat;
 
@@ -73,16 +69,11 @@ final class HytaleImperatTest {
             registered.getAliases().forEach(alias -> commands.put(alias, registered));
             return null;
         });
-        CommandManager manager = mock(CommandManager.class);
-        when(manager.getCommandRegistration()).thenReturn(commands);
-        when(server.getCommandManager()).thenReturn(manager);
         when(universe.getPlayers()).thenReturn(players);
         when(universe.getWorlds()).thenReturn(worlds);
         when(universe.getWorld(any(String.class))).thenAnswer(call -> worlds.get(call.<String>getArgument(0)));
         currentUniverse = mockStatic(Universe.class);
         currentUniverse.when(Universe::get).thenReturn(universe);
-        currentServer = mockStatic(HytaleServer.class);
-        currentServer.when(HytaleServer::get).thenReturn(server);
 
         ann = sender(CommandSender.class, "Ann");
         when(ann.hasPermission("arena.use")).thenReturn(true);
@@ -91,8 +82,7 @@ final class HytaleImperatTest {
     }
 
     @AfterEach
-    void closeStatics() {
-        currentServer.close();
+    void closeUniverse() {
         currentUniverse.close();
     }
 
@@ -104,13 +94,6 @@ final class HytaleImperatTest {
         assertThat(registered).isInstanceOf(InternalHytaleCommand.class);
         assertThat(registered.getPermission()).isEqualTo("arena.use");
         assertThat(registered.getSubCommands()).containsKeys("mode", "corner", "pay", "world", "reset", "whoami");
-    }
-
-    @Test
-    void unregisteringRemovesEveryNameOfTheCommand() {
-        imperat.unregisterCommand("a");
-
-        assertThat(commands).isEmpty();
     }
 
     @Test
@@ -205,18 +188,6 @@ final class HytaleImperatTest {
         assertThat(source.origin()).isSameAs(ann);
         assertThat(source.isConsole()).isFalse();
         assertThatThrownBy(() -> imperat.wrapSender("Ann")).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void shuttingDownUnloadsThePlugin() {
-        PluginManager plugins = mock(PluginManager.class);
-        PluginIdentifier identifier = mock(PluginIdentifier.class);
-        when(server.getPluginManager()).thenReturn(plugins);
-        when(plugin.getIdentifier()).thenReturn(identifier);
-
-        imperat.shutdownPlatform();
-
-        verify(plugins).unload(identifier);
     }
 
     private void execute(CommandSender sender, String line) {
