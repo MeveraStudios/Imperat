@@ -18,6 +18,8 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
     private final P plugin;
     private final ProxyServer proxyServer;
     private final Map<String, CommandMeta> published = new ConcurrentHashMap<>();
+    private final VelocityBrigadierManager<S> brigadierManager = new VelocityBrigadierManager<>(this);
+    private final CommandTreeSender treeSender = new CommandTreeSender(this);
 
     VelocityImperat(
             @NotNull P plugin,
@@ -43,8 +45,8 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
     protected void publishToPlatform(@NotNull Command<S> command) {
         retractFromPlatform(command);
         CommandManager manager = proxyServer.getCommandManager();
-        InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager);
-        manager.register(internalCmd.getMeta(), internalCmd);
+        InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager, brigadierManager);
+        manager.register(internalCmd.getMeta(), internalCmd.registration());
         published.put(command.getName(), internalCmd.getMeta());
     }
 
@@ -55,6 +57,11 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
             // Removing by meta releases the aliases too.
             proxyServer.getCommandManager().unregister(meta);
         }
+    }
+
+    /** Velocity asks who may use a command before it sends any, so this is early enough. */
+    void sendTrees() {
+        treeSender.start();
     }
 
     @Override
@@ -69,6 +76,7 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
 
     @Override
     public void shutdownPlatform() {
+        treeSender.stop();
         proxyServer.getPluginManager().fromInstance(plugin)
                 .map(PluginContainer::getExecutorService)
                 .ifPresent(ExecutorService::shutdown);

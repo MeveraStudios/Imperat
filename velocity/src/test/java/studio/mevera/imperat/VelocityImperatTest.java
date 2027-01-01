@@ -60,7 +60,8 @@ final class VelocityImperatTest {
     @Test
     void registersTheCommandWithItsAliasesAndShortcutsForThePlugin() {
         assertThat(proxy.commands).containsOnlyKeys("friend", "f", "friends");
-        assertThat(proxy.commands.get("f")).isSameAs(proxy.commands.get("friend")).isInstanceOf(InternalVelocityCommand.class);
+        assertThat(proxy.commands.get("f")).isSameAs(proxy.commands.get("friend"));
+        assertThat(proxy.commands.get("f").getNode().getName()).isEqualTo("friend");
         assertThat(proxy.metas).allSatisfy(meta -> assertThat(meta.getPlugin()).isSameAs(plugin));
     }
 

@@ -2,14 +2,29 @@ package studio.mevera.imperat;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.LiteralCommandNode;
+import com.mojang.brigadier.tree.RootCommandNode;
+import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
-import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.event.EventHandler;
+import com.velocitypowered.api.event.EventManager;
+import com.velocitypowered.api.event.PostOrder;
+import com.velocitypowered.api.event.command.PlayerAvailableCommandsEvent;
+import com.velocitypowered.api.plugin.PluginContainer;
+import com.velocitypowered.api.plugin.PluginManager;
 import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -19,6 +34,7 @@ import com.velocitypowered.api.proxy.server.ServerInfo;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,18 +44,20 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A proxy whose command manager keeps what is registered with it and calls it like Velocity does: a command without
- * permission is not run, and the text behind the label is split at every single space.
+ * A proxy that does with commands what Velocity does, on a real Brigadier dispatcher: it copies the nodes for every alias,
+ * reads lines with them, and adds them to the commands that the server of a player sends.
  */
 final class FakeProxy {
 
     final ProxyServer server = mock(ProxyServer.class);
     final ConsoleCommandSource console = mock(ConsoleCommandSource.class);
-    final Map<String, SimpleCommand> commands = new LinkedHashMap<>();
+    final Map<String, BrigadierCommand> commands = new LinkedHashMap<>();
     final List<CommandMeta> metas = new ArrayList<>();
 
     private final Map<String, Player> players = new LinkedHashMap<>();
     private final Map<String, RegisteredServer> servers = new LinkedHashMap<>();
+    private final Map<EventHandler<PlayerAvailableCommandsEvent>, Object> listeners = new LinkedHashMap<>();
+    private final Map<Object, PluginContainer> plugins = new IdentityHashMap<>();
 
     FakeProxy() {
         CommandManager manager = mock(CommandManager.class);
@@ -49,7 +67,17 @@ final class FakeProxy {
         doAnswer(call -> commands.keySet().removeAll(call.<CommandMeta>getArgument(0).getAliases()))
                 .when(manager).unregister(any(CommandMeta.class));
 
+        EventManager events = mock(EventManager.class);
+        doAnswer(call -> listeners.put(call.getArgument(3), containerOf(call.getArgument(0))))
+                .when(events).register(any(), eq(PlayerAvailableCommandsEvent.class), eq(PostOrder.FIRST), any());
+        doAnswer(call -> listeners.remove(call.<EventHandler<PlayerAvailableCommandsEvent>>getArgument(1)))
+                .when(events).unregister(any(), any());
+        PluginManager pluginManager = mock(PluginManager.class);
+        when(pluginManager.fromInstance(any())).thenAnswer(call -> Optional.ofNullable(plugins.get(call.getArgument(0))));
+
         when(server.getCommandManager()).thenReturn(manager);
+        when(server.getEventManager()).thenReturn(events);
+        when(server.getPluginManager()).thenReturn(pluginManager);
         when(server.getConsoleCommandSource()).thenReturn(console);
         when(server.getAllPlayers()).thenAnswer(call -> List.copyOf(players.values()));
         when(server.getPlayer(anyString()))
@@ -57,10 +85,19 @@ final class FakeProxy {
         when(server.getServer(anyString())).thenAnswer(call -> Optional.ofNullable(servers.get(call.<String>getArgument(0))));
     }
 
-    private Void register(CommandMeta meta, SimpleCommand command) {
+    private Void register(CommandMeta meta, BrigadierCommand command) {
         metas.add(meta);
         meta.getAliases().forEach(alias -> commands.put(alias, command));
         return null;
+    }
+
+    /** What Velocity does once the constructor of a plugin is done. */
+    void load(Object plugin, PluginContainer container) {
+        plugins.put(plugin, container);
+    }
+
+    private PluginContainer containerOf(Object plugin) {
+        return Optional.ofNullable(plugins.get(plugin)).orElseThrow(() -> new IllegalArgumentException("no plugin"));
     }
 
     Player join(String name, String... permissions) {
@@ -81,36 +118,74 @@ final class FakeProxy {
         return info;
     }
 
-    /** @return whether Velocity knows the command and lets the source use it */
+    /** The root of the proxy's own dispatcher. Velocity copies the nodes of a command twice: for its plugin and its alias. */
+    private RootCommandNode<CommandSource> registered() {
+        RootCommandNode<CommandSource> root = new RootCommandNode<>();
+        commands.forEach((alias, command) -> root.addChild(named(alias, command.getNode().createBuilder()).build()));
+        return root;
+    }
+
+    private LiteralArgumentBuilder<CommandSource> named(String alias, LiteralArgumentBuilder<CommandSource> original) {
+        LiteralArgumentBuilder<CommandSource> builder = LiteralArgumentBuilder.<CommandSource>literal(alias)
+                .requires(original.getRequirement())
+                .executes(original.getCommand());
+        commands.get(alias).getNode().getChildren().forEach(builder::then);
+        return builder;
+    }
+
+    /** @return whether Velocity runs the line itself; it forwards any other to the server of the player */
     boolean execute(CommandSource source, String line) {
-        Call call = Call.of(source, line);
-        SimpleCommand command = commands.get(call.alias());
-        if (command == null || !command.hasPermission(call)) {
-            return false;
+        try {
+            new CommandDispatcher<>(registered()).execute(line.trim(), source);
+            return true;
+        } catch (CommandSyntaxException failure) {
+            if (failure.getType() == CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownCommand()) {
+                return false;
+            }
+            throw new AssertionError("Velocity answers '" + line + "' itself", failure);
         }
-        command.execute(call);
-        return true;
     }
 
     List<String> suggest(CommandSource source, String line) {
-        Call call = Call.of(source, line);
-        SimpleCommand command = commands.get(call.alias());
-        return command.hasPermission(call) ? command.suggestAsync(call).join() : List.of();
+        return suggestions(source, line).getList().stream().map(Suggestion::getText).toList();
     }
 
-    private record Call(CommandSource source, String alias, String[] arguments) implements SimpleCommand.Invocation {
+    Suggestions suggestions(CommandSource source, String line) {
+        CommandDispatcher<CommandSource> dispatcher = new CommandDispatcher<>(registered());
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, source)).join();
+    }
 
-        static Call of(CommandSource source, String line) {
-            int space = line.indexOf(' ');
-            String text = space == -1 ? "" : line.substring(space + 1);
-            return new Call(source, space == -1 ? line : line.substring(0, space), text.isEmpty() ? new String[0] : text.split(" ", -1));
+    /** The commands that {@code player} gets, where {@code ofServer} are those of the server he is on. */
+    @SafeVarargs
+    final FakeClient commandsFor(Player player, LiteralCommandNode<CommandSource>... ofServer) {
+        RootCommandNode<CommandSource> root = new RootCommandNode<>();
+        List.of(ofServer).forEach(root::addChild);
+        for (CommandNode<CommandSource> command : registered().getChildren()) {
+            if (command.canUse(player)) {
+                root.removeChildByName(command.getName());
+                root.addChild(command);
+            }
         }
+        return sendTo(player, root);
+    }
+
+    /** What is left of {@code root} once the plugins are done with it. */
+    FakeClient sendTo(Player player, RootCommandNode<CommandSource> root) {
+        PlayerAvailableCommandsEvent event = new PlayerAvailableCommandsEvent(player, root);
+        for (EventHandler<PlayerAvailableCommandsEvent> listener : List.copyOf(listeners.keySet())) {
+            listener.execute(event);
+        }
+        return new FakeClient(this, player, root);
+    }
+
+    boolean hasListeners() {
+        return !listeners.isEmpty();
     }
 
     private record Meta(Collection<String> getAliases, Object getPlugin) implements CommandMeta {
 
         @Override
-        public Collection<com.mojang.brigadier.tree.CommandNode<CommandSource>> getHints() {
+        public Collection<CommandNode<CommandSource>> getHints() {
             return List.of();
         }
     }
@@ -131,7 +206,7 @@ final class FakeProxy {
         }
 
         @Override
-        public CommandMeta.Builder hint(com.mojang.brigadier.tree.CommandNode<CommandSource> node) {
+        public CommandMeta.Builder hint(CommandNode<CommandSource> node) {
             throw new UnsupportedOperationException();
         }
 
