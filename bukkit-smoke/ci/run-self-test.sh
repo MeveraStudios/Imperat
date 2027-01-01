@@ -21,12 +21,13 @@ view-distance=2
 simulation-distance=2
 PROPERTIES
 
-# A function with a command of ImperatSmokeBootstrap. Minecraft reads it before there are plugins, and drops it if it does
-# not know the command. Up to 1.20.6 the directory is called "functions".
+# Functions with a command of ImperatSmokeBootstrap. Minecraft reads them before there are plugins, and drops one if it
+# does not know its command. Up to 1.20.6 the directory is called "functions".
 pack=world/datapacks/imperatsmoke
 mkdir -p "$pack"/data/imperatsmoke/{function,functions}
 echo '{"pack": {"pack_format": 61, "description": "Uses a command from a bootstrapper"}}' > "$pack/pack.mcmeta"
 echo 'smokeboot ping' | tee "$pack"/data/imperatsmoke/{function,functions}/boot.mcfunction > /dev/null
+echo 'smokeboot guarded' | tee "$pack"/data/imperatsmoke/{function,functions}/guarded.mcfunction > /dev/null
 
 timeout --kill-after=30 "$time_limit" \
   java -Xms1G -Xmx2G \

@@ -9,7 +9,7 @@ import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.ImperatBootstrap;
 
-/** Registers {@link BootCommand} as early as Paper allows it. */
+/** Registers {@link BootCommand} and a part of {@link SplitCommand} as early as Paper allows it. */
 @SuppressWarnings("UnstableApiUsage")
 public final class SmokeBootstrap implements PluginBootstrap {
 
@@ -19,6 +19,7 @@ public final class SmokeBootstrap implements PluginBootstrap {
     public void bootstrap(@NotNull BootstrapContext context) {
         imperat = ImperatBootstrap.builder(context).build();
         imperat.registerCommand(new BootCommand());
+        imperat.registerCommand(new SplitCommand.InBootstrapper());
     }
 
     @Override

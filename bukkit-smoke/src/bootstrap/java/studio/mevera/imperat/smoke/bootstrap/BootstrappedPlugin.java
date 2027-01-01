@@ -4,7 +4,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 
-/** Takes over the command of {@link SmokeBootstrap}. The self test of the ImperatSmoke plugin runs it. */
+/** Takes over the commands of {@link SmokeBootstrap}. The self test of the ImperatSmoke plugin runs them. */
 public final class BootstrappedPlugin extends JavaPlugin {
 
     private final BukkitImperat<BukkitCommandSource> imperat;
@@ -16,5 +16,6 @@ public final class BootstrappedPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         imperat.bindPlugin(this);
+        imperat.registerCommand(new SplitCommand.InPlugin(this));
     }
 }

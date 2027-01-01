@@ -122,7 +122,7 @@ class SelfTestScriptTest {
 
     /** The server loads the data packs before the self test can do anything. */
     @Test
-    void addsTheFunctionThatTheSelfTestRuns() throws Exception {
+    void addsTheFunctionsThatTheSelfTestRuns() throws Exception {
         String afterwards = "find world/datapacks -type f | sort > files.txt\nexit 0";
 
         assertPasses(runServer(STARTUP + CHECKS + RESULT, afterwards, 60));
@@ -130,9 +130,12 @@ class SelfTestScriptTest {
         Path pack = Path.of("world", "datapacks", "imperatsmoke");
         assertEquals(List.of(
                 pack.resolve("data/imperatsmoke/function/boot.mcfunction").toString(),
+                pack.resolve("data/imperatsmoke/function/guarded.mcfunction").toString(),
                 pack.resolve("data/imperatsmoke/functions/boot.mcfunction").toString(),
+                pack.resolve("data/imperatsmoke/functions/guarded.mcfunction").toString(),
                 pack.resolve("pack.mcmeta").toString()), Files.readAllLines(server.resolve("files.txt")));
         assertEquals("smokeboot ping\n", Files.readString(server.resolve(pack).resolve("data/imperatsmoke/function/boot.mcfunction")));
+        assertEquals("smokeboot guarded\n", Files.readString(server.resolve(pack).resolve("data/imperatsmoke/function/guarded.mcfunction")));
     }
 
     private static String stackTrace(String type, int frames) {
