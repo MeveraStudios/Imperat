@@ -1,6 +1,7 @@
 package studio.mevera.imperat.smoke;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -57,6 +58,14 @@ class SmokeCommandTest {
         server.addPlayer("Steve");
 
         assertEquals("player Steve", run("smoke player Steve"));
+    }
+
+    @Test
+    void resetsWhenItIsConfirmed() {
+        assertNull(run("smoke reset one"));
+        assertNull(run("smoke reset one -force"));
+        assertEquals("reset arena=one force=false", run("smoke reset one"));
+        assertNull(run("smoke reset one"));
     }
 
     @Test

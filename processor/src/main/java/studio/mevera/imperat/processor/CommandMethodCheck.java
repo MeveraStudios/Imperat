@@ -1,5 +1,6 @@
 package studio.mevera.imperat.processor;
 
+import static studio.mevera.imperat.processor.ImperatAnnotations.CONFIRM;
 import static studio.mevera.imperat.processor.ImperatAnnotations.COOLDOWN;
 import static studio.mevera.imperat.processor.ImperatAnnotations.EXCEPTION_HANDLER;
 import static studio.mevera.imperat.processor.ImperatAnnotations.EXECUTE;
@@ -127,6 +128,7 @@ final class CommandMethodCheck {
     void checkCommand(TypeElement type, ExecutableElement method) {
         checkAccess(method);
         checkCooldown(method);
+        checkConfirm(method);
         checkShortcuts(method);
         List<CommandParameter> parameters = method.getParameters().stream().map(CommandParameter::new).toList();
         if (parameters.isEmpty()) {
@@ -178,12 +180,34 @@ final class CommandMethodCheck {
         long length = ImperatAnnotations.number(cooldown, "value", Long.class, 1L);
         if (length <= 0) {
             problems.suspicious(method, cooldown, "A cooldown of " + length + " has no effect");
-        } else if (ImperatAnnotations.value(cooldown, "unit").map(AnnotationValue::getValue).orElse(null) instanceof VariableElement unit) {
-            try {
-                Duration.of(length, TimeUnit.valueOf(unit.getSimpleName().toString()).toChronoUnit());
-            } catch (ArithmeticException ex) {
-                problems.broken(method, cooldown, "The cooldown is too long", method);
-            }
+        } else if (isTooLong(length, cooldown)) {
+            problems.broken(method, cooldown, "The cooldown is too long", method);
+        }
+    }
+
+    private void checkConfirm(ExecutableElement method) {
+        AnnotationMirror confirm = find(method, CONFIRM);
+        if (confirm == null) {
+            return;
+        }
+        long length = ImperatAnnotations.number(confirm, "value", Long.class, 1L);
+        if (length <= 0) {
+            problems.broken(method, confirm, "Nobody can confirm a command within a time limit of " + length, method);
+        } else if (isTooLong(length, confirm)) {
+            problems.broken(method, confirm, "The time limit is too long", method);
+        }
+    }
+
+    /** Whether the length is more than a {@link Duration} can be. It never is in seconds, the default unit of {@code @Confirm}. */
+    private static boolean isTooLong(long length, AnnotationMirror annotation) {
+        if (!(ImperatAnnotations.value(annotation, "unit").map(AnnotationValue::getValue).orElse(null) instanceof VariableElement unit)) {
+            return false;
+        }
+        try {
+            Duration.of(length, TimeUnit.valueOf(unit.getSimpleName().toString()).toChronoUnit());
+            return false;
+        } catch (ArithmeticException ex) {
+            return true;
         }
     }
 

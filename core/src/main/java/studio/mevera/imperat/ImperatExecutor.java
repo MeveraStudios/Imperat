@@ -37,6 +37,7 @@ final class ImperatExecutor<S extends CommandSource> {
 
     private final Imperat<S> imperat;
     private final ImperatConfig<S> config;
+    private final CommandPostProcessor<S> confirmationProcessor = DefaultProcessors.confirmationProcessor();
     private final CommandPostProcessor<S> cooldownProcessor = DefaultProcessors.cooldownProcessor();
 
     ImperatExecutor(Imperat<S> imperat, ImperatConfig<S> config) {
@@ -258,7 +259,9 @@ final class ImperatExecutor<S extends CommandSource> {
         imperat.publishEvent(postProcessEvent);
 
         if (!postProcessEvent.isCancelled()) {
-            // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
+            // Last mandatory stages, so a cancelled invocation neither asks for a confirmation nor consumes the cooldown.
+            // Only a confirmed invocation starts the cooldown.
+            confirmationProcessor.process(executionContext);
             cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
             return new Ready<>(detectedPathway, executionContext);

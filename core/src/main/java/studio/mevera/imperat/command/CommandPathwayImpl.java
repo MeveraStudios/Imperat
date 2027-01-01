@@ -46,6 +46,7 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     private PermissionsData permissionsData = PermissionsData.empty();
     private Description description = Description.of("N/A");
     private @NotNull CooldownHandler<S> cooldownHandler;
+    private @Nullable Confirmation confirmation;
     private @Nullable CommandCoordinator<S> commandCoordinator;
     private final @Nullable MethodElement methodElement;
 
@@ -319,6 +320,15 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     @Override
     public void setCooldownHandler(@NotNull CooldownHandler<S> cooldownHandler) {
         this.cooldownHandler = cooldownHandler;
+    }
+
+    @Override
+    public @Nullable Confirmation getConfirmation() {
+        return confirmation;
+    }
+
+    void setConfirmation(@Nullable Confirmation confirmation) {
+        this.confirmation = confirmation;
     }
 
     @Override
