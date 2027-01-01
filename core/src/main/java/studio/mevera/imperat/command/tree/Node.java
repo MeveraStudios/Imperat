@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
@@ -142,6 +143,49 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      */
     @Nullable
     public ParsedNode<S> parseArgument(RawInputStream<S> inputStream) throws CommandException {
+        return parseArgument(inputStream, false);
+    }
+
+    /**
+     * Like {@link #parseArgument(RawInputStream)}, but leaves the name of a subcommand of this node to the subcommand
+     * instead of reading it as an optional argument.
+     */
+    @ApiStatus.Internal
+    public @Nullable ParsedNode<S> parseUpToSubcommand(RawInputStream<S> inputStream) throws CommandException {
+        return parseArgument(inputStream, true);
+    }
+
+    /** Whether {@code parsed}, read from this node, has an optional argument that begins with the name of a subcommand. */
+    @ApiStatus.Internal
+    public boolean readsSubcommandAsOptional(@NotNull ParsedNode<S> parsed) {
+        for (Argument<S> optional : optionals) {
+            ParseResult<S> result = parsed.getParseResults().get(optional.getName());
+            if (result != null && result.getArgument() == optional && isSubcommandName(firstWord(result.getInput()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @Nullable String firstWord(@Nullable String input) {
+        int end = input == null ? -1 : input.indexOf(' ');
+        return end < 0 ? input : input.substring(0, end);
+    }
+
+    /** Whether {@code word} is the name of a subcommand right below this node. */
+    @ApiStatus.Internal
+    public boolean isSubcommandName(@Nullable String word) {
+        if (word != null) {
+            for (Node<S> child : children) {
+                if (child.literal != null && child.literal.hasName(word)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private @Nullable ParsedNode<S> parseArgument(RawInputStream<S> inputStream, boolean upToSubcommand) throws CommandException {
         // A leading flag can change which token the literal consumes. Leave those
         // paths (and custom command types) to the full parser.
         if (literal != null && inputStream.hasNext()) {
@@ -170,7 +214,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
         }
         parseResultMap.put(main.getName(), mainParsedResult);
 
-        parseOptionalsAndFlags(inputStream, parseResultMap);
+        parseOptionalsAndFlags(inputStream, parseResultMap, upToSubcommand);
         return new ParsedNode<>(this, parseResultMap);
     }
 
@@ -206,6 +250,12 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
      * are not supported — pathway construction enforces tail-only optionals.</p>
      */
     public void parseOptionalsAndFlags(RawInputStream<S> inputStream, Map<String, ParseResult<S>> parseResultMap) throws CommandException {
+        parseOptionalsAndFlags(inputStream, parseResultMap, false);
+    }
+
+    private void parseOptionalsAndFlags(
+            RawInputStream<S> inputStream, Map<String, ParseResult<S>> parseResultMap, boolean upToSubcommand
+    ) throws CommandException {
         int optionalCursor = 0;
         while (inputStream.hasNext()) {
             String peek = inputStream.next();
@@ -245,7 +295,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                 inputStream.backward();
             }
 
-            if (optionalCursor >= optionals.size()) {
+            if (optionalCursor >= optionals.size() || upToSubcommand && isSubcommandName(peek)) {
                 // No optional left to bind: hand the token back to children/siblings.
                 break;
             }

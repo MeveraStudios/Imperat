@@ -390,8 +390,14 @@ public final class TreeSuggester<S extends CommandSource> {
     }
 
     private boolean isClosedForSuggestions(SuggestionContext<S> context, Candidate<S> candidate) {
-        return isInsideSecretPath(candidate.chain())
-                       || !hasSuggestionPermission(context, currentNode(candidate).getDelegate().getOriginalPathway());
+        return isInsideSecretPath(candidate.chain()) || !isPathPermitted(context, candidate.chain());
+    }
+
+    /** Whether the source may use the command, and each subcommand and argument typed so far. */
+    private boolean isPathPermitted(SuggestionContext<S> context, List<ParsedNode<S>> chain) {
+        var checker = imperatConfig.getPermissionChecker();
+        return context.command().isIgnoringACPerms()
+                       || chain.stream().allMatch(node -> checker.hasPermission(context.source(), node.getMainArgument()));
     }
 
     private CompletableFuture<List<Suggestion>> suggestAfter(
@@ -522,19 +528,31 @@ public final class TreeSuggester<S extends CommandSource> {
 
         List<String> commandChain = commandChainForNode(path, node);
         List<Argument<S>> optionals = List.copyOf(node.getOptionalArguments());
-        ParsedNode<S> parsed = parseNodeForCompletion(node, optionals, stream, commandChain);
+        ParsedNode<S> parsed = parseNodeForCompletion(node, optionals, stream, commandChain, false);
         if (parsed == null) {
             stream.setRawIndex(saved);
             return;
         }
 
+        int afterOptionals = stream.getRawIndex();
+        if (node.readsSubcommandAsOptional(parsed)) {
+            // The same word runs the subcommand, unless the rest of the line does not fit there.
+            stream.setRawIndex(saved);
+            List<Candidate<S>> ofSubcommand = new ArrayList<>();
+            ParsedNode<S> upToSubcommand = parseNodeForCompletion(node, optionals, stream, commandChain, true);
+            if (upToSubcommand != null) {
+                continueForCompletion(context, upToSubcommand, stream, path, ofSubcommand);
+            }
+            ofSubcommand.stream().filter(candidate -> candidate.consumedIndex() + 1 >= stream.size()).forEach(candidates::add);
+            stream.setRawIndex(afterOptionals);
+        }
+
         Argument<S> closed = findClosedOptional(context, parsed);
         if (closed != null) {
-            // The same words may be a subcommand that the source can use. At the root they run as that, too.
-            int afterOptionals = stream.getRawIndex();
+            // The same words may belong to an argument of another overload that the source can use.
             stream.setRawIndex(saved);
             List<Argument<S>> usable = optionals.subList(0, optionals.indexOf(closed));
-            ParsedNode<S> withoutClosed = parseNodeForCompletion(node, usable, stream, commandChain);
+            ParsedNode<S> withoutClosed = parseNodeForCompletion(node, usable, stream, commandChain, false);
             if (withoutClosed != null) {
                 continueForCompletion(context, withoutClosed, stream, path, candidates);
             }
@@ -580,12 +598,16 @@ public final class TreeSuggester<S extends CommandSource> {
         path.remove(path.size() - 1);
     }
 
-    /** @param optionals the optional arguments of {@code node} that may take a word */
+    /**
+     * @param optionals      the optional arguments of {@code node} that may take a word
+     * @param upToSubcommand whether none of them may take the name of a subcommand
+     */
     private @Nullable ParsedNode<S> parseNodeForCompletion(
             Node<S> node,
             List<Argument<S>> optionals,
             RawInputStream<S> inputStream,
-            List<String> commandChain
+            List<String> commandChain,
+            boolean upToSubcommand
     ) {
         Map<String, ParseResult<S>> parseResultMap = new HashMap<>();
         if (!node.isRoot()) {
@@ -615,7 +637,7 @@ public final class TreeSuggester<S extends CommandSource> {
             }
             inputStream.backward();
 
-            if (!optionalsIterator.hasNext()) {
+            if (!optionalsIterator.hasNext() || upToSubcommand && node.isSubcommandName(peek)) {
                 break;
             }
             Argument<S> optional = optionalsIterator.next();
@@ -898,7 +920,7 @@ public final class TreeSuggester<S extends CommandSource> {
         Argument<S> currentMain = currentNode.getMainArgument();
         if (isGreedyArgument(currentMain)) {
             if (isOpenToSource(context, currentNode)) {
-                addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), included, target, true);
+                addArgumentProviderSuggestions(context, currentMain, included, target, true);
             }
             return;
         }
@@ -940,7 +962,7 @@ public final class TreeSuggester<S extends CommandSource> {
             List<CompletableFuture<List<Suggestion>>> target
     ) {
         if (isOptionalOpenToSource(context, node, optional)) {
-            addArgumentProviderSuggestions(context, optional, node.getOriginalPathway(), included, target, false);
+            addArgumentProviderSuggestions(context, optional, included, target, false);
         }
     }
 
@@ -959,13 +981,14 @@ public final class TreeSuggester<S extends CommandSource> {
         target.add(inOrder(answers).thenApply(TreeSuggester::withoutDuplicates));
     }
 
-    /** Whether a handler at or below {@code node} takes this kind of source, see {@link HandlerAccess}. */
+    /** Whether the source may use a handler at or below {@code node}, which also has to take this kind of source. */
     private boolean isOpenToSource(SuggestionContext<S> context, Node<S> node) {
         return isOpenToSource(context, HandlerAccess.of(imperatConfig, node));
     }
 
     private boolean isOpenToSource(SuggestionContext<S> context, HandlerAccess<S> handlers) {
-        return handlers.isOpenTo(context.source(), pathway -> hasSuggestionPermission(context, pathway));
+        Predicate<CommandPathway<S>> permitted = pathway -> hasSuggestionPermission(context, pathway);
+        return handlers.isOpenTo(context.source(), permitted) && (handlers.isEmpty() || handlers.anyPathway(permitted));
     }
 
     private boolean isOpenToSource(SuggestionContext<S> context, Candidate<S> candidate) {
@@ -990,7 +1013,7 @@ public final class TreeSuggester<S extends CommandSource> {
     private boolean isChildSuggestionPermitted(SuggestionContext<S> context, Node<S> child) {
         Argument<S> main = child.getMainArgument();
         if (!main.isCommand()) {
-            return isSuggestionVisible(context, main, child.getOriginalPathway());
+            return isSuggestionVisible(context, main, null);
         }
 
         if (main.asCommand().isSecret()) {
@@ -1038,12 +1061,11 @@ public final class TreeSuggester<S extends CommandSource> {
     private void addArgumentProviderSuggestions(
             SuggestionContext<S> context,
             Argument<S> argument,
-            @Nullable CommandPathway<S> pathway,
             Predicate<? super Argument<S>> included,
             List<CompletableFuture<List<Suggestion>>> target,
             boolean deduplicate
     ) {
-        if (!included.test(argument) || !isSuggestionVisible(context, argument, pathway)) {
+        if (!included.test(argument) || !isSuggestionVisible(context, argument, null)) {
             return;
         }
 
