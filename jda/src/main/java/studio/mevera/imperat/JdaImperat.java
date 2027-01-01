@@ -9,6 +9,8 @@ import net.dv8tion.jda.api.interactions.commands.build.CommandData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     private final List<EventListener> textListeners = new ArrayList<>();
     private final SlashCommandMapper slashCommandMapper = new SlashCommandMapper();
     private final PublishedMappings<SlashCommandMapper.SlashMapping> slashMappings = new PublishedMappings<>();
+    private final JdaUserLookup<S> userLookup = new JdaUserLookup<>(this);
     private final AtomicBoolean syncRequested = new AtomicBoolean(false);
     private final AtomicBoolean syncRunning = new AtomicBoolean(false);
 
@@ -146,6 +149,9 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
      * Runs the text command in {@code event}, if it is one. The registered listener calls this for
      * every received message; call it yourself to feed messages from elsewhere.
      *
+     * <p>The command has run when this returns, unless it needs a user that has to be fetched from Discord first.
+     * Then it runs on another thread as soon as the user is there.</p>
+     *
      * @return whether the message ran (or tried to run) a command
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -193,8 +199,14 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
         if (text.typing()) {
             event.getChannel().sendTyping().queue(null, ignored -> { });
         }
-        execute(source, root.getName(), new String[]{resolved.input()});
+        executeReceived(config().getContextFactory().createContext(
+                this, source, root, root.getName(), ArgumentInput.parse(resolved.input())));
         return true;
+    }
+
+    /** Runs a command on the thread that received it, or on another one if it needs users from Discord first. */
+    void executeReceived(CommandContext<S> context) {
+        userLookup.beforeRunning(context, () -> execute(context));
     }
 
     SlashCommandMapper.SlashMapping getSlashMapping(String name) {
