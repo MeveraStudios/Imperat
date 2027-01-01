@@ -192,6 +192,7 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             .permission(basePathway.permission)
             .description(basePathway.description)
             .examples(*basePathway.examples.toTypedArray())
+            .confirmation(basePathway.confirmation)
             .apply {
                 basePathway.cooldownHandler?.usageCooldown?.orElse(null)?.let { cd ->
                     cooldown(cd.value(), cd.unit(), cd.permission())
@@ -225,6 +226,7 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             .examples(*basePathway.examples.toTypedArray())
             .withFlags(basePathway.flagArguments)
             .coordinator(CoroutineCommandCoordinator(coroutineScope))
+            .confirmation(basePathway.confirmation)
             .apply {
                 basePathway.cooldownHandler?.usageCooldown?.orElse(null)?.let { cd ->
                     cooldown(cd.value(), cd.unit(), cd.permission())

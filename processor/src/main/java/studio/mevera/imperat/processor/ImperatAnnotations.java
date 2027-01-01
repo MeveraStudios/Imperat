@@ -28,6 +28,7 @@ final class ImperatAnnotations {
     static final String EXPLICIT_RETURN_RESOLVER = "ExplicitReturnResolver";
     static final String DEPENDENCY = "Dependency";
     static final String COOLDOWN = "Cooldown";
+    static final String CONFIRM = "Confirm";
     static final String SHORTCUT = "Shortcut";
     static final String NAMED = "Named";
     static final String FLAG = "Flag";

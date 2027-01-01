@@ -63,7 +63,7 @@ class ImperatProcessorTest {
     @Test
     void leavesTheErrorsOfTheCompilerToTheCompiler() {
         Compilation checked = Compilation.of(root("""
-                @Missing @SubCommand(Missing.NAME) @Cooldown
+                @Missing @SubCommand(Missing.NAME) @Cooldown @Confirm(Missing.TIME)
                 public void give(Missing source, @Default(Missing.AMOUNT) int amount, @Switch("s") Missing silent, @DefaultProvider(Missing.class) int x) {}
                 @ExceptionHandler(Missing.class) public void handle(Missing error, Missing context) {}
                 @Processor public void before(Missing context) {}
