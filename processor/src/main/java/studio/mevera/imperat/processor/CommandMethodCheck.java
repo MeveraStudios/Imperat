@@ -138,7 +138,7 @@ final class CommandMethodCheck {
         List<CommandParameter> arguments = parameters.subList(1, parameters.size());
         arguments.stream().filter(argument -> !argument.isContextResolved()).forEach(parameterCheck::check);
         parameterCheck.checkNames(arguments);
-        if (hasAny(method, EXECUTE, SUB_COMMAND, ROOT_COMMAND) && !isKotlin(type)) {
+        if (takesArgumentsInOrder(type, method) && !isKotlin(type)) {
             // In Kotlin an argument is optional too if it has a default value, which the stubs of kapt do not show.
             List<CommandParameter> positional = arguments.stream().filter(CommandParameter::isPositional).toList();
             checkOptionals(positional);
@@ -147,6 +147,14 @@ final class CommandMethodCheck {
         if (has(method, PATHWAY_COMMAND) && !has(method, ROOT_COMMAND)) {
             checkPathways(method, parameters);
         }
+    }
+
+    /**
+     * Whether the input follows the order of the parameters. It follows the syntax instead if the method only has a
+     * {@code @PathwayCommand}, and core ignores the other annotations in a class that is no command.
+     */
+    private static boolean takesArgumentsInOrder(TypeElement type, ExecutableElement method) {
+        return has(method, ROOT_COMMAND) || CommandClassCheck.isCommand(type) && hasAny(method, EXECUTE, SUB_COMMAND);
     }
 
     private void checkAccess(ExecutableElement method) {
@@ -228,7 +236,7 @@ final class CommandMethodCheck {
                 } else {
                     problems.broken(greedy.element(), annotation, message, greedy.element(), next.element());
                 }
-            } else if (!has(greedy.element(), ImperatAnnotations.ARG_TYPE) && valueTypes.takesEverything(greedy.type())) {
+            } else if (!has(greedy.element(), ImperatAnnotations.ARG_TYPE) && valueTypes.takesEverything(greedy.valueType())) {
                 problems.suspicious(greedy.element(), null, message + ", unless another argument type is registered for it");
             }
         }

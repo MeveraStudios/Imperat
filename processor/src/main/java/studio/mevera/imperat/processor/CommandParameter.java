@@ -72,10 +72,10 @@ record CommandParameter(VariableElement element) {
         return element.getSimpleName().toString();
     }
 
-    /** The name of the flag or switch, followed by its other names. */
+    /** The name of the flag or switch, followed by its other names, which are all of its own if it has {@code @Named}. */
     List<String> flagNames() {
         AnnotationMirror flag = has(element, FLAG) ? find(element, FLAG) : find(element, SWITCH);
-        return Stream.concat(Stream.of(name()), strings(flag).stream().skip(1)).distinct().toList();
+        return Stream.concat(Stream.of(name()), strings(flag).stream()).distinct().toList();
     }
 
     /** What is inside a {@code java.util.Optional}, or the type itself. */

@@ -113,6 +113,21 @@ class BrokenCommandsTest {
                         @PathwayCommand("give item")
                         public void give() {} //!
                         """)),
+                broken("pathway that is a subcommand", "cannot be combined with @SubCommand", root("""
+                        @SubCommand("home")
+                        @PathwayCommand("home <name>") //!
+                        public void home(TestCommandSource source, String name) {}
+                        """)),
+                broken("pathway that is a subcommand of nothing", "cannot be combined with @SubCommand", plain("""
+                        @SubCommand("home")
+                        @PathwayCommand("home <name> [world]") //!
+                        public void home(TestCommandSource source, @Optional String world, String name) {}
+                        """)),
+                broken("pathway in a command that is run by @Execute too", "'name' cannot follow", root("""
+                        @Execute @PathwayCommand("r home <name> [world]")
+                        public void home(TestCommandSource source, @Optional String world,
+                                String name) {} //!
+                        """)),
                 broken("unknown argument in a pathway", "'<itm>' in the syntax 'give <itm>' belongs to no parameter", plain("""
                         @PathwayCommand("give <itm>") //!
                         public void give(TestCommandSource source, String item) {}

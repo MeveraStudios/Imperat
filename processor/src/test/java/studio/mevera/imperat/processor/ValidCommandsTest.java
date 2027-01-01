@@ -108,6 +108,30 @@ class ValidCommandsTest {
                         @PathwayCommand({"set-home|sh to <home> [flag]", "sethome -f <home>"})
                         public void set(TestCommandSource source, @Named("home") String name, @Optional String flag, @Flag("f") Integer f) {}
                         """)),
+                Arguments.of("pathway whose syntax has another order than the method, where @Execute is ignored", plain("""
+                        @Execute @PathwayCommand("home <name> [world]")
+                        public void home(TestCommandSource source, @Optional String world, String name) {}
+                        @Execute @PathwayCommand("say <times> <text>")
+                        public void say(TestCommandSource source, @Greedy String text, int times) {}
+                        """)),
+                Arguments.of("pathway in a command whose syntax has another order than the method", root("""
+                        @PathwayCommand("home <name> [world]")
+                        public void home(TestCommandSource source, @Optional String world, String name) {}
+                        """)),
+                Arguments.of("helper classes that are no part of the command", root("""
+                        public static class Helper {
+                            @Dependency private final Runnable task = null;
+                            @ExplicitReturnResolver(Resolver.class) void nothing() {}
+                            void help(@Flag({}) String flag) {}
+                            public static class Inner { @Dependency private final Runnable task = null; }
+                            public abstract static class Resolver
+                                    implements studio.mevera.imperat.command.returns.ReturnResolver<TestCommandSource, String> {}
+                        }
+                        """)),
+                Arguments.of("named flags", root("""
+                        @Execute public void run(TestCommandSource source, @Named("amount") @Flag({"a", "amount"}) Integer amount,
+                                @Named("silent") @Switch({}) boolean silent, @Named("x") @Flag("x") String x) {}
+                        """)),
                 Arguments.of("default provider with a private constructor", file("""
                         @RootCommand("r") public class Commands {
                             @Execute public void run(TestCommandSource source, @DefaultProvider(Provider.class) String value) {}

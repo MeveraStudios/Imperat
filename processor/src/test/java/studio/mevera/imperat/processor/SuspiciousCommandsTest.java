@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import studio.mevera.imperat.exception.AmbiguousCommandException;
 import studio.mevera.imperat.exception.InvalidCommandClassException;
 import studio.mevera.imperat.exception.UnknownCommandException;
@@ -66,6 +67,14 @@ class SuspiciousCommandsTest {
                         @Execute public void run(TestCommandSource source,
                                 @Default("seconds") TimeUnit unit) { source.reply("ran"); } //!
                         """), "r", "'seconds'"),
+                suspicious("default that is no single character", "'ab' is no valid 'char'", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Default("ab") char letter) { source.reply("ran"); } //!
+                        """), "r", "'ab'"),
+                suspicious("default that is no character at all", "'' is no valid 'char'", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Default("") char letter) { source.reply("ran"); } //!
+                        """), "r", "internal error"),
                 suspicious("range of a text", "@Range has no effect on 'java.lang.String'", root("""
                         @Execute public void run(TestCommandSource source,
                                 @Range(min = 1, max = 2) String text) { source.reply("ran"); } //!
@@ -92,6 +101,10 @@ class SuspiciousCommandsTest {
                         """), "r a b", "bb"),
                 suspicious("two flags with one alias", "'a' already belongs to parameter 'first'", root("""
                         @Execute public void run(TestCommandSource source, @Flag({"one", "a"}) String first,
+                                @Flag({"two", "a"}) String second) { source.reply(first + second); } //!
+                        """), "r -a x", "nullx"),
+                suspicious("first name of a named flag", "'a' already belongs to parameter 'first'", root("""
+                        @Execute public void run(TestCommandSource source, @Named("one") @Flag("a") String first,
                                 @Flag({"two", "a"}) String second) { source.reply(first + second); } //!
                         """), "r -a x", "nullx"),
                 suspicious("alias that is the name of another flag", "'a' already belongs to parameter 'first'", root("""
@@ -169,13 +182,14 @@ class SuspiciousCommandsTest {
         assertThat(imperat.getCommand("r")).isNotNull();
     }
 
-    @Test
-    void aCollectionTakesEverythingThatFollows() {
+    @ParameterizedTest
+    @ValueSource(strings = {"List<String>", "java.util.Optional<List<String>>"})
+    void aCollectionTakesEverythingThatFollows(String type) {
         String source = root("""
                 @Execute public void run(TestCommandSource source,
-                        List<String> names, //!
+                        %s names, //!
                         int amount) {}
-                """);
+                """.formatted(type));
         assertWarning(source, "'names' takes the rest of the input");
 
         assertThatThrownBy(() -> TestImperatConfig.builder().build()

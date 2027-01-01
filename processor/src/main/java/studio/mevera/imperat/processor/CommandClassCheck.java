@@ -1,6 +1,7 @@
 package studio.mevera.imperat.processor;
 
 import static studio.mevera.imperat.processor.ImperatAnnotations.DEPENDENCY;
+import static studio.mevera.imperat.processor.ImperatAnnotations.EXCEPTION_HANDLER;
 import static studio.mevera.imperat.processor.ImperatAnnotations.EXECUTE;
 import static studio.mevera.imperat.processor.ImperatAnnotations.EXTERNAL_SUB_COMMAND;
 import static studio.mevera.imperat.processor.ImperatAnnotations.PATHWAY_COMMAND;
@@ -52,6 +53,10 @@ final class CommandClassCheck {
             // Cannot be registered, and is skipped inside a class that is.
             return;
         }
+        if (type.getNestingKind().isNested() && !belongsToCommand(type)) {
+            // A helper of the plugin, which core skips too.
+            return;
+        }
         checkDependencies(type);
 
         List<ExecutableElement> methods = methodsOf(type);
@@ -80,6 +85,10 @@ final class CommandClassCheck {
             checkNames(method, SUB_COMMAND, isCommand(type));
         } else if (has(method, ROOT_COMMAND)) {
             checkNames(method, ROOT_COMMAND, true);
+        }
+        if (subCommand && has(method, PATHWAY_COMMAND) && !has(method, ROOT_COMMAND)) {
+            problems.broken(method, find(method, PATHWAY_COMMAND),
+                    "@PathwayCommand cannot be combined with @SubCommand, its syntax starts with a root command", method);
         }
 
         if (isCommand(type)) {
@@ -202,6 +211,14 @@ final class CommandClassCheck {
                 return;
             }
         }
+    }
+
+    /** Whether a nested class declares anything of a command, like {@code AnnotationReaderImpl#belongsToCommand}. */
+    private static boolean belongsToCommand(TypeElement type) {
+        return hasAny(type, ROOT_COMMAND, SUB_COMMAND, EXTERNAL_SUB_COMMAND)
+                       || methodsOf(type).stream().anyMatch(method -> hasAny(method,
+                               ROOT_COMMAND, SUB_COMMAND, PATHWAY_COMMAND, EXECUTE, PROCESSOR, EXCEPTION_HANDLER))
+                       || nestedClassesOf(type).anyMatch(CommandClassCheck::belongsToCommand);
     }
 
     static boolean isCommand(TypeElement type) {

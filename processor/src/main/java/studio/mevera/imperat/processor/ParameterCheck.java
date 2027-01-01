@@ -107,7 +107,7 @@ final class ParameterCheck {
                 problems.suspicious(element, range, "No number is between " + min + " and " + max);
             }
         } else if (!has(element, ARG_TYPE)
-                           && (valueTypes.isPlainValue(parameter.valueType()) || valueTypes.takesEverything(parameter.type()))) {
+                           && (valueTypes.isPlainValue(parameter.valueType()) || valueTypes.takesEverything(parameter.valueType()))) {
             problems.suspicious(element, range, "@Range has no effect on '" + parameter.type()
                                                         + "', only on byte, short, int, long, float and double");
         }

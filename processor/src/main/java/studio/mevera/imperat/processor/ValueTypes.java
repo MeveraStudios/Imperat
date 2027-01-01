@@ -33,7 +33,8 @@ final class ValueTypes {
             "java.math.BigDecimal", BigDecimal::new
     );
     private static final String BOOLEAN = "java.lang.Boolean";
-    private static final Set<String> TEXTS = Set.of("java.lang.String", "java.lang.Character");
+    private static final String CHARACTER = "java.lang.Character";
+    private static final String TEXT = "java.lang.String";
 
     /** Also those that {@code BooleanArgument} only accepts if it is told to. */
     private static final Set<String> BOOLEANS = Set.of(
@@ -55,8 +56,8 @@ final class ValueTypes {
     /** Whether the type is a single value that somebody types, and never who runs a command. */
     boolean isPlainValue(TypeMirror type) {
         String name = boxedName(type);
-        return LIMITED_NUMBERS.containsKey(name) || OTHER_NUMBERS.containsKey(name) || TEXTS.contains(name) || name.equals(BOOLEAN)
-                       || isEnum(type);
+        return LIMITED_NUMBERS.containsKey(name) || OTHER_NUMBERS.containsKey(name) || name.equals(BOOLEAN)
+                       || name.equals(CHARACTER) || name.equals(TEXT) || isEnum(type);
     }
 
     /** Whether the type takes the rest of the input unless the plugin registers another one for it. */
@@ -89,6 +90,9 @@ final class ValueTypes {
         }
         if (name.equals(BOOLEAN)) {
             return BOOLEANS.contains(text.toLowerCase(Locale.ROOT));
+        }
+        if (name.equals(CHARACTER)) {
+            return text.length() == 1;
         }
         return !isEnum(type) || constantsOf(type).contains(text);
     }

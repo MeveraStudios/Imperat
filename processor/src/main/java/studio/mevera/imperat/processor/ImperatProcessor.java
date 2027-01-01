@@ -15,8 +15,13 @@ import javax.lang.model.element.TypeElement;
  *
  * <p>An error means that registering the class always fails. A warning means that the command does not do what its
  * annotations say, or that registering fails unless something that only exists at runtime prevents it, such as an
- * annotation replacer or an argument type of the plugin. Commands without a message may still be broken: whether a
- * type is registered, for example, is only known at runtime.</p>
+ * annotation replacer or an argument type of the plugin. Each class is judged on its own, also if it is nested in one
+ * that does not use it, as it may be registered itself or be listed in an {@code @ExternalSubCommand} elsewhere. Only
+ * nested classes that declare nothing of a command are left alone.</p>
+ *
+ * <p>Commands without a message may still be broken. Not reported are, for example, types that are not registered,
+ * arguments of several methods that are ambiguous together, and a wrong order in the syntax of a
+ * {@code @PathwayCommand}.</p>
  *
  * <p>The option {@value #WARNINGS_OPTION} ({@code -Aimperat.warnings=true}) turns the errors into warnings.</p>
  *
