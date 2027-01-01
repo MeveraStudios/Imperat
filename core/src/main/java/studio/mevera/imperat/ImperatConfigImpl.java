@@ -232,6 +232,7 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
 
     @Override
     public ImperatConfig<S> setStringMode(@NotNull StringMode mode) {
+        Preconditions.notNull(mode, "mode");
         if (mode == StringMode.GREEDY) {
             throw new IllegalArgumentException("GREEDY cannot be the mode of all String arguments, use @ReadAs or @Greedy");
         }

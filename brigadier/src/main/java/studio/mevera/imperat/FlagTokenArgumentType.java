@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import studio.mevera.imperat.util.Patterns;
+import studio.mevera.imperat.util.StringUtils;
 
 import java.util.function.Predicate;
 
@@ -49,8 +50,9 @@ public final class FlagTokenArgumentType implements ArgumentType<String> {
     @Override
     public String parse(StringReader reader) throws CommandSyntaxException {
         int start = reader.getCursor();
-        while (reader.canRead() && reader.peek() != ' ') {
-            reader.skip();
+        // Ends where Imperat ends the token, so that --name="a b" stays in one piece.
+        if (reader.canRead() && reader.peek() != ' ') {
+            reader.setCursor(StringUtils.endOfToken(reader.getString(), start));
         }
         String token = reader.getString().substring(start, reader.getCursor());
         if (token.isEmpty() || !Patterns.isInputFlag(token) || !accepted.test(token)) {

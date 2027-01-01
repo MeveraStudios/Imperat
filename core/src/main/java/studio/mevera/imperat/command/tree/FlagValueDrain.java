@@ -145,18 +145,18 @@ public final class FlagValueDrain {
     }
 
     /**
-     * Like {@link #cursor(CommandContext, List)}, but for a value that was taken out of {@code stream}: the cursor
-     * knows how it was typed, which the quoting rules of a value need.
+     * Like {@link #cursor(CommandContext, List)}, but for the value of the flag at {@code flagIndex} of
+     * {@code stream}: the cursor knows how it was typed, which the quoting rules of a value need.
      *
-     * @param start the index of the first value token in the stream, or {@code -1} if the value is not a token of
-     *              its own, like in {@code --name=value}
+     * @param flagIndex the index of the flag token in the stream; its value is behind that token, or a part of it
+     *                  like in {@code --name=value}
      * @since 4.6.0
      */
     public static <S extends CommandSource> @NotNull Cursor<S> cursor(
             @NotNull RawInputStream<S> stream,
-            int start,
+            int flagIndex,
             @NotNull List<String> tokens
     ) {
-        return start < 0 ? cursor(stream.getContext(), tokens) : stream.flagValueCursor(start, start + tokens.size());
+        return stream.flagValueCursor(flagIndex, tokens.size());
     }
 }

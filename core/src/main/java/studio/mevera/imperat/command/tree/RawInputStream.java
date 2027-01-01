@@ -1,5 +1,8 @@
 package studio.mevera.imperat.command.tree;
 
+import java.util.List;
+import studio.mevera.imperat.util.Patterns;
+import studio.mevera.imperat.context.TypedToken;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -93,9 +96,15 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
         return Cursor.of(context, immutableInput, from, to);
     }
 
-    /** Like {@link #cursor}, for the value of a flag. */
-    @NotNull Cursor<S> flagValueCursor(int from, int to) {
-        return Cursor.flagValue(context, immutableInput, from, to);
+    /** Like {@link #cursor}, for the value of the flag at {@code flagIndex}, which takes {@code count} tokens. */
+    @NotNull Cursor<S> flagValueCursor(int flagIndex, int count) {
+        String inline = Patterns.inlineFlagValue(immutableInput.get(flagIndex));
+        if (inline == null) {
+            return Cursor.flagValue(context, immutableInput, flagIndex + 1, flagIndex + 1 + count);
+        }
+        // The quotes of --name="value" are recorded on the token of the flag.
+        TypedToken value = new TypedToken(inline, 0, inline.length(), immutableInput.quoteStyleAt(flagIndex));
+        return Cursor.flagValue(context, ArgumentInput.of(inline, List.of(value)), 0, 1);
     }
 
     /**

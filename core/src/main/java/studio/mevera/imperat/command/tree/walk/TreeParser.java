@@ -523,15 +523,19 @@ public final class TreeParser<S extends CommandSource> {
             }
 
             // An empty result for a value flag means "value missing"; parseFlagArgument reports it.
-            int valueStart = remaining.getRawIndex() + 1;
-            List<String> valueTokens = studio.mevera.imperat.command.tree.FlagValueDrain.drain(
-                    remaining, extracted, node, token -> isRegisteredFlag(pathway, token));
+            int flagIndex = remaining.getRawIndex();
+            String inline = Patterns.inlineFlagValue(raw);
+            // The value of --name=value is in the flag token, nothing behind it belongs to the flag.
+            List<String> valueTokens = inline != null
+                    ? List.of(inline)
+                    : studio.mevera.imperat.command.tree.FlagValueDrain.drain(
+                            remaining, extracted, node, token -> isRegisteredFlag(pathway, token));
 
             if (results == null) {
                 results = new LinkedHashMap<>();
             }
             for (FlagArgument<S> flag : extracted) {
-                results.put(flag.getName(), parseFlagArgument(flag, raw, valueTokens, valueStart, remaining));
+                results.put(flag.getName(), parseFlagArgument(flag, raw, valueTokens, flagIndex, remaining));
             }
             lastConsumed = remaining.getRawIndex();
         }
@@ -546,7 +550,7 @@ public final class TreeParser<S extends CommandSource> {
             FlagArgument<S> flag,
             String rawFlagInput,
             @NotNull List<String> valueTokens,
-            int valueStart,
+            int flagIndex,
             RawInputStream<S> inputStream
     ) {
         if (flag.isSwitch()) {
@@ -566,7 +570,7 @@ public final class TreeParser<S extends CommandSource> {
             var parsed = inputStream.flagValueSpans().parse(
                     inputType,
                     flag,
-                    studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream, valueStart, valueTokens)
+                    studio.mevera.imperat.command.tree.FlagValueDrain.cursor(inputStream, flagIndex, valueTokens)
             );
             return ParseResult.parsed(flag, joined, parsed.value(), parsed.attempt());
         } catch (Throwable error) {

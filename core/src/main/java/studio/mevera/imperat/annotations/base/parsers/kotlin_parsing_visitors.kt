@@ -1,6 +1,6 @@
 package studio.mevera.imperat.annotations.base.parsers
 
-import studio.mevera.imperat.command.arguments.InputArgument;
+import studio.mevera.imperat.command.arguments.InputArgument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import studio.mevera.imperat.Imperat

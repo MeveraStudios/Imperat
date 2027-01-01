@@ -235,6 +235,14 @@ class BrokenCommandsTest {
                         @Execute public void run(TestCommandSource source,
                                 @Flag("r") @ReadAs(StringMode.GREEDY) String reason) {} //!
                         """)),
+                broken("greedy number with a quoted mode", "cannot be read as DOUBLE_QUOTED_ONLY", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Greedy @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) int amount) {} //!
+                        """)),
+                broken("greedy number flag value", "The value of a flag cannot be greedy", root("""
+                        @Execute public void run(TestCommandSource source,
+                                @Flag("r") @ReadAs(StringMode.GREEDY) int amount) {} //!
+                        """)),
                 broken("text read as greedy in the middle", "'text' takes the rest of the input", root("""
                         @Execute public void run(TestCommandSource source,
                                 @ReadAs(StringMode.GREEDY) String text, //!

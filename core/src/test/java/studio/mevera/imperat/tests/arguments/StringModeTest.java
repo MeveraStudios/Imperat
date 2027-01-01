@@ -130,6 +130,44 @@ class StringModeTest {
         assertWrongQuote(DOUBLE_QUOTED_ONLY, "between \"a\" -r \"b\" 'c'");
     }
 
+    @Test
+    void inlineFlagValuesFollowTheMode() {
+        assertReads(DOUBLE_QUOTED_ONLY, "reason -r=\"a b\"", "a b");
+        assertReads(DOUBLE_QUOTED_ONLY, "reason -r=hello", "hello");
+        assertWrongQuote(DOUBLE_QUOTED_ONLY, "reason -r='hello'");
+        assertWrongQuote(DOUBLE_QUOTED_ONLY, "reason -r='a b'");
+        assertReads(SINGLE_QUOTED_ONLY, "reason -r='a b'", "a b");
+        assertWrongQuote(SINGLE_QUOTED_ONLY, "reason -r=\"hello\"");
+        assertReads(ANY_QUOTED, "reason -r='a b'", "a b");
+    }
+
+    @Test
+    void inlineFlagValuesAroundOtherArguments() {
+        assertReads(DOUBLE_QUOTED_ONLY, "between -r=\"b b\" a c", "a|b b|c");
+        assertReads(DOUBLE_QUOTED_ONLY, "between a -r=\"b b\" c", "a|b b|c");
+        assertReads(DOUBLE_QUOTED_ONLY, "between a c -r=\"b b\"", "a|b b|c");
+        assertWrongQuote(DOUBLE_QUOTED_ONLY, "between a -r='b' c");
+        assertWrongQuote(DOUBLE_QUOTED_ONLY, "between a c -r='b'");
+    }
+
+    /** The word behind --name=value does not belong to the flag. */
+    @Test
+    void theWordBehindAnInlineValueIsNotItsValue() {
+        ExecutionResult<TestCommandSource> result = run(ANY_QUOTED, "reason -r=a b");
+        assertTrue(result.hasFailed() || "a".equals(seen), () -> "read as " + seen);
+    }
+
+    /** A quote that does not surround the whole value is a part of it, like in any other word. */
+    @Test
+    void quotesInsideAnInlineValueStay() {
+        assertReads(ANY_QUOTED, "reason -r='it's'", "'it's'");
+        assertReads(ANY_QUOTED, "reason -r='it\\'s'", "it's");
+        assertReads(ANY_QUOTED, "reason -r='a'b", "'a'b");
+        assertReads(ANY_QUOTED, "reason -r=a'b'", "a'b'");
+        assertReads(ANY_QUOTED, "reason -r='open", "'open");
+        assertReads(DOUBLE_QUOTED_ONLY, "tag key='v'", "key='v'");
+    }
+
     /** A type that reads the typed text gets the value of a flag without its quotes, as it did before. */
     @Test
     void aFlagValueReadAsTypedHasNoQuotes() {
@@ -139,6 +177,8 @@ class StringModeTest {
 
         assertFalse(imperat.execute(new TestCommandSource(System.out), "raw -m \"a b\"").hasFailed());
         assertEquals("a b", seen);
+        assertFalse(imperat.execute(new TestCommandSource(System.out), "raw -m=\"c d\"").hasFailed());
+        assertEquals("c d", seen);
     }
 
     /** What was found for the same words in other quotes does not count for these. */
@@ -159,6 +199,11 @@ class StringModeTest {
     @Test
     void greedyCannotBeTheGlobalMode() {
         assertThrows(IllegalArgumentException.class, () -> TestImperatConfig.builder().stringMode(GREEDY));
+    }
+
+    @Test
+    void globalModeCannotBeNull() {
+        assertThrows(NullPointerException.class, () -> TestImperatConfig.builder().stringMode(null));
     }
 
     public record Raw(String text) {
