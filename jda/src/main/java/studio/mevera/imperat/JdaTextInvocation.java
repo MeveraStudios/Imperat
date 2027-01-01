@@ -189,7 +189,8 @@ final class JdaTextInvocation {
         return input.length();
     }
 
-    private static String slashStyle(List<String> names) {
+    /** The names of a command and its subcommands, written like a slash command's full name. */
+    static String slashStyle(List<String> names) {
         if (names.size() <= 3) return String.join(" ", names).toLowerCase(Locale.ROOT);
         return (names.get(0) + " " + names.get(1) + " " + String.join("-", names.subList(2, names.size())))
                        .toLowerCase(Locale.ROOT);

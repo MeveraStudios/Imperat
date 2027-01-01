@@ -3,7 +3,9 @@ package studio.mevera.imperat;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.Message.MessageFlag;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.interactions.InteractionHook;
+import net.dv8tion.jda.api.requests.ErrorResponse;
 import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageCreateAction;
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageDeleteAction;
@@ -43,6 +45,7 @@ final class FakeInteraction {
     private final List<Request> unanswered = new ArrayList<>();
     private final Set<String> refused = new HashSet<>();
     private boolean holding;
+    private boolean hookIsEphemeral;
 
     private final List<Shown> channel = new ArrayList<>();
     private Shown original;
@@ -61,6 +64,10 @@ final class FakeInteraction {
         when(hook.editOriginal(anyString())).thenAnswer(call -> action(WebhookMessageEditAction.class,
                 "edit original " + call.getArgument(0), () -> requireOriginal().fill(call.getArgument(0))));
         when(hook.retrieveOriginal()).thenAnswer(call -> action(RestAction.class, "get original", () -> requireOriginal().message()));
+        when(hook.setEphemeral(anyBoolean())).thenAnswer(call -> {
+            hookIsEphemeral = call.getArgument(0);
+            return hook;
+        });
         when(hook.deleteOriginal()).thenAnswer(call -> action(WebhookMessageDeleteAction.class, "delete original", () -> {
             channel.remove(requireOriginal());
             original = null;
@@ -131,7 +138,7 @@ final class FakeInteraction {
 
     @SuppressWarnings("unchecked")
     private WebhookMessageCreateAction<Message> followUp(String text) {
-        var ephemeral = new AtomicBoolean();
+        var ephemeral = new AtomicBoolean(hookIsEphemeral);
         WebhookMessageCreateAction<Message> action = action(WebhookMessageCreateAction.class, "send " + text, () -> {
             if (original != null && original.thinking) {
                 return original.fill(text);
@@ -176,7 +183,7 @@ final class FakeInteraction {
                     throw new Refused(name);
                 }
                 result = effect.get();
-            } catch (Refused failure) {
+            } catch (Refused | ErrorResponseException failure) {
                 response.completeExceptionally(failure);
                 return;
             }
@@ -197,7 +204,9 @@ final class FakeInteraction {
 
     private Shown requireOriginal() {
         if (original == null) {
-            throw new Refused("Unknown Message");
+            ErrorResponseException unknown = Mockito.mock(ErrorResponseException.class);
+            when(unknown.getErrorResponse()).thenReturn(ErrorResponse.UNKNOWN_MESSAGE);
+            throw unknown;
         }
         return original;
     }

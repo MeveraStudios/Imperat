@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -48,6 +49,16 @@ final class SlashCommandMapper {
 
     /** What the names, descriptions and values of one command may add up to. */
     private static final int MAX_COMMAND_LENGTH = 8000;
+
+    private final JdaCommandSettings settings;
+
+    SlashCommandMapper() {
+        this(JdaCommandSettings.NONE);
+    }
+
+    SlashCommandMapper(JdaCommandSettings settings) {
+        this.settings = settings;
+    }
 
     CommandData toSlashData(Command<JdaCommandSource> command) {
         return mapCommand(command).commandData();
@@ -109,7 +120,12 @@ final class SlashCommandMapper {
         String commandName = command.getName().toLowerCase();
 
         SlashCommandData data = Commands.slash(commandName, command.getDescription().getValueOrElse("N/A"));
+        data.setDefaultPermissions(settings.defaultPermissionsOf(command));
         List<UsagePath> usagePaths = collectUsagePaths(command, List.of(), List.of());
+        Set<List<String>> privatePaths = usagePaths.stream()
+                                                 .filter(UsagePath::repliesPrivately)
+                                                 .map(UsagePath::path)
+                                                 .collect(Collectors.toSet());
         Map<InvocationKey, Invocation> invocations = new LinkedHashMap<>();
 
         boolean onlyRootLevel = usagePaths.stream().allMatch(usage -> usage.path().isEmpty());
@@ -119,7 +135,7 @@ final class SlashCommandMapper {
                 data.addOptions(options.options());
             }
             invocations.put(new InvocationKey(null, null), options.invocation(List.of()));
-            return new SlashMapping(commandName, data, invocations);
+            return new SlashMapping(commandName, data, invocations, privatePaths);
         }
 
         Map<List<String>, UsageBucket> buckets = bucketize(usagePaths);
@@ -155,7 +171,7 @@ final class SlashCommandMapper {
             invocations.put(new InvocationKey(groupName, subName), options.invocation(path));
         });
 
-        return new SlashMapping(commandName, data, invocations);
+        return new SlashMapping(commandName, data, invocations, privatePaths);
     }
 
     private static boolean hasSubcommands(List<String> path, Collection<List<String>> paths) {
@@ -213,7 +229,8 @@ final class SlashCommandMapper {
                     List.copyOf(parameters),
                     List.copyOf(usage.getFlagExtractor().getRegisteredFlags()),
                     usage.getDescription().getValueOrElse("N/A"),
-                    hasLiterals
+                    hasLiterals,
+                    settings.repliesPrivately(usage)
             ));
         }
 
@@ -292,6 +309,21 @@ final class SlashCommandMapper {
         return isOnAPathwayOf(command, attachedTo) ? arguments : List.of();
     }
 
+    /** The full name of the slash command that runs the pathway, such as {@code "ticket staff add"}. */
+    static String fullNameOf(CommandPathway<JdaCommandSource> pathway) {
+        List<String> names = new ArrayList<>();
+        splitLiterals(pathway.getArguments(), names, new ArrayList<>());
+        Command<JdaCommandSource> command = pathway.getOwningCommand();
+        for (; command.hasParent(); command = command.getParent()) {
+            List<String> path = new ArrayList<>();
+            splitLiterals(argumentsBefore(command, command.getParent()), path, new ArrayList<>());
+            path.add(command.getName());
+            names.addAll(0, path);
+        }
+        names.add(0, command.getName());
+        return JdaTextInvocation.slashStyle(names);
+    }
+
     private static boolean isOnAPathwayOf(Command<JdaCommandSource> command, Node<JdaCommandSource> node) {
         return node.getTerminalPathways().stream()
                        .anyMatch(pathway -> command.getDedicatedPathways().stream().anyMatch(own -> own == pathway))
@@ -341,15 +373,17 @@ final class SlashCommandMapper {
     }
 
     /**
-     * @param path        the names of the subcommands that lead to the usage
-     * @param hasLiterals whether the pathway itself holds some of these names
+     * @param path             the names of the subcommands that lead to the usage
+     * @param hasLiterals      whether the pathway itself holds some of these names
+     * @param repliesPrivately whether its answers are only for the member
      */
     private record UsagePath(
             List<String> path,
             List<Argument<JdaCommandSource>> parameters,
             List<FlagArgument<JdaCommandSource>> flags,
             String description,
-            boolean hasLiterals
+            boolean hasLiterals,
+            boolean repliesPrivately
     ) {
     }
 
@@ -491,10 +525,20 @@ final class SlashCommandMapper {
         }
     }
 
-    record SlashMapping(String commandName, SlashCommandData commandData, Map<InvocationKey, Invocation> invocations) {
+    /** @param privatePaths the paths that reply privately, which are those with at least one usage that does */
+    record SlashMapping(
+            String commandName,
+            SlashCommandData commandData,
+            Map<InvocationKey, Invocation> invocations,
+            Set<List<String>> privatePaths
+    ) {
 
         Invocation invocationFor(String group, String subcommand) {
             return invocations.get(new InvocationKey(group, subcommand));
+        }
+
+        boolean repliesPrivately(Invocation invocation) {
+            return privatePaths.contains(invocation.path());
         }
     }
 

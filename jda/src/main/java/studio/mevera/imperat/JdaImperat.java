@@ -9,8 +9,11 @@ import net.dv8tion.jda.api.interactions.commands.build.CommandData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
+import studio.mevera.imperat.events.Event;
+import studio.mevera.imperat.events.types.CommandPostProcessEvent;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
 import java.util.ArrayList;
@@ -27,15 +30,23 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     private final JdaSlashCommandListener listener;
     private final @Nullable JdaTextCommands textCommands;
     private final List<EventListener> textListeners = new ArrayList<>();
-    private final SlashCommandMapper slashCommandMapper = new SlashCommandMapper();
+    private final JdaCommandSettings settings;
+    private final SlashCommandMapper slashCommandMapper;
     private final PublishedMappings<SlashCommandMapper.SlashMapping> slashMappings = new PublishedMappings<>();
     private final JdaUserLookup<S> userLookup = new JdaUserLookup<>(this);
     private final AtomicBoolean syncRequested = new AtomicBoolean(false);
     private final AtomicBoolean syncRunning = new AtomicBoolean(false);
 
-    JdaImperat(@NotNull JDA jda, @NotNull ImperatConfig<S> config, @Nullable JdaTextCommands textCommands) {
+    JdaImperat(
+            @NotNull JDA jda,
+            @NotNull ImperatConfig<S> config,
+            @Nullable JdaTextCommands textCommands,
+            @NotNull JdaCommandSettings settings
+    ) {
         super(config);
         this.jda = jda;
+        this.settings = settings;
+        this.slashCommandMapper = new SlashCommandMapper(settings);
         this.textCommands = textCommands;
         this.listener = new JdaSlashCommandListener(this);
         this.jda.addEventListener(listener);
@@ -100,6 +111,30 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     public void unregisterAllCommands() {
         super.unregisterAllCommands();
         scheduleSync();
+    }
+
+    /** Fails for default permissions Discord cannot apply. The commands themselves are sent to Discord later. */
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    protected void publishToPlatform(@NotNull Command<S> command) {
+        settings.defaultPermissionsOf((Command<JdaCommandSource>) (Command) command);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Lets a text command reply privately if the overload its input matches does. This event is the first to know it.
+     * A listener would be too weak for that, as the event bus may run it later or not at all.</p>
+     */
+    @Override
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public <E extends Event> void publishEvent(E event) {
+        if (event instanceof CommandPostProcessEvent<?> matched
+                    && matched.getContext().source() instanceof JdaCommandSource source && source.isMessage()
+                    && settings.repliesPrivately((CommandPathway) matched.getContext().getDetectedPathway())) {
+            source.replyPrivately();
+        }
+        super.publishEvent(event);
     }
 
     @Override
