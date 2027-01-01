@@ -12,6 +12,7 @@ import studio.mevera.imperat.annotations.types.DefaultProvider;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Format;
 import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.Range;
 import studio.mevera.imperat.annotations.types.Suggest;
@@ -29,7 +30,6 @@ import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.providers.SuggestionProvider;
-import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.TypeUtility;
 import studio.mevera.imperat.util.TypeWrap;
 
@@ -54,6 +54,10 @@ final class ParameterParser<S extends CommandSource> {
     }
 
     @Nullable Argument<S> parseParameter(ParameterElement param) {
+        return CommandClassParser.parsePart(param, () -> parse(param));
+    }
+
+    private @Nullable Argument<S> parse(ParameterElement param) {
         if (param.isContextResolved()) {
             return null;
         }
@@ -87,7 +91,7 @@ final class ParameterParser<S extends CommandSource> {
 
             argument = Argument.flag(name, type)
                            .suggestForInputValue(suggestionProviderFunction)
-                           .aliases(getAllExceptFirst(flagAliases))
+                           .aliases(aliasesOf(param, flagAliases))
                            .flagDefaultInputValue(defaultValueProvider)
                            .description(desc)
                            .permission(perms)
@@ -97,7 +101,7 @@ final class ParameterParser<S extends CommandSource> {
         } else if (switchAnn != null) {
             String[] switchAliases = switchAnn.value();
             argument = Argument.<S>flagSwitch(name)
-                               .aliases(getAllExceptFirst(switchAliases))
+                               .aliases(aliasesOf(param, switchAliases))
                                .description(desc)
                                .permission(perms)
                                .validate(validators)
@@ -249,8 +253,8 @@ final class ParameterParser<S extends CommandSource> {
             return AnnotationHelper.deduceOptionalValueSupplier(
                     param, defaultAnn, providerAnn, DefaultValueProvider.empty());
         } catch (CommandException e) {
-            ImperatDebugger.error(AnnotationHelper.class, "deduceOptionalValueSupplier", e);
-            return DefaultValueProvider.empty();
+            throw new IllegalStateException(
+                    "Failed to create default value provider for parameter: " + param.getName(), e);
         }
     }
 
@@ -283,10 +287,10 @@ final class ParameterParser<S extends CommandSource> {
                        .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
-    private List<String> getAllExceptFirst(String[] flagAliases) {
-        if (flagAliases.length <= 1) {
-            return List.of();
-        }
-        return Arrays.asList(Arrays.copyOfRange(flagAliases, 1, flagAliases.length));
+    /** The first of the {@code names} is the name of the argument, unless {@code @Named} gives it another one. */
+    private static List<String> aliasesOf(ParameterElement param, String[] names) {
+        return param.isAnnotationPresent(Named.class)
+                       ? Arrays.stream(names).filter(name -> !name.equals(param.getName())).distinct().toList()
+                       : Arrays.asList(names).subList(1, names.length);
     }
 }

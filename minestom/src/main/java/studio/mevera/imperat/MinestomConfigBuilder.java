@@ -10,6 +10,7 @@ import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.exception.UnknownPlayerException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.MinestomResponseKey;
 import studio.mevera.imperat.util.TypeWrap;
 
@@ -29,6 +30,7 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
         this.permissionChecker((src, perm) -> perm == null || src.isConsole());
         registerDefaultSourceProviders();
         addThrowableHandlers();
+        registerMinestomResponses();
         registerContextResolvers();
     }
 
@@ -49,25 +51,46 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
 
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, MinestomCommandSource::origin);
-        config.registerSourceProvider(ConsoleSender.class, source -> {
+        config.registerSourceProvider(ConsoleSender.class, SourceProvider.onlyFor(MinestomCommandSource::isConsole, source -> {
             if (!source.isConsole()) {
                 throw ResponseException.of(MinestomResponseKey.ONLY_CONSOLE);
             }
             return (ConsoleSender) source.origin();
-        });
-        config.registerSourceProvider(Player.class, source -> {
+        }));
+        config.registerSourceProvider(Player.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(MinestomResponseKey.ONLY_PLAYER);
             }
             return source.asPlayer();
-        });
+        }));
     }
 
     private void addThrowableHandlers() {
         config.setErrorHandler(
                 UnknownPlayerException.class,
-                (exception, context) -> context.source().error("A player with the name '" + exception.getName() + "' is not online.")
+                (exception, context) -> context.imperatConfig().getResponseRegistry().sendResponse(
+                        exception.getResponseKey(), context, exception.getPlaceholderDataProvider())
         );
+    }
+
+    private void registerMinestomResponses() {
+        this.visit(ImperatConfig::getResponseRegistry, responseRegistry -> {
+            SyntaxDataLoader.registerDefaultResponses(responseRegistry);
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.ONLY_PLAYER,
+                    () -> "Only players can do this!"
+            );
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.ONLY_CONSOLE,
+                    () -> "Only console can do this!"
+            );
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.UNKNOWN_PLAYER,
+                    () -> "A player with the name '%input%' is not online.",
+                    "input"
+            );
+            responseRegistry.getResponse(MinestomResponseKey.UNKNOWN_PLAYER).markAsError();
+        });
     }
 
     @Override

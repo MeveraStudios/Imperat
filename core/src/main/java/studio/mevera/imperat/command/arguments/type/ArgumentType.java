@@ -5,6 +5,7 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
+import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
@@ -18,9 +19,11 @@ import studio.mevera.imperat.util.priority.Priority;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Function;
 
 /**
  * Base class for defining parameter types in a command processing framework.
@@ -209,6 +212,65 @@ public abstract class ArgumentType<S extends CommandSource, T>
     }
 
     /**
+     * Whether only parsing tells how many tokens a value of this type spans, so that
+     * {@link #getTokenCounts} does not name every count. A flag value of such a type is then
+     * parsed with different numbers of tokens to find the one that fits the command line. Tab
+     * completion also parses the typed tokens followed by copies of the last one, to see whether
+     * the value can go on.
+     *
+     * <p>By default this holds for greedy types, and for types that leave
+     * {@link #getNumberOfParametersToConsume} at 1 and may read more from the {@link Cursor}
+     * nevertheless. Override it to return {@code false} if parsing is expensive or has side
+     * effects.</p>
+     *
+     * @param argument the argument using this type
+     * @param config the configuration that resolves any type this one delegates to
+     * @return whether the type may span a number of tokens it does not declare
+     * @since 4.5.0
+     */
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return isGreedy(argument) || getNumberOfParametersToConsume(argument) == 1;
+    }
+
+    /**
+     * Whether this type reads its value with {@link Cursor#collectRemainingAsTyped()}. The raw input of the
+     * argument, which validators and error messages show, is then the text as it was typed too, instead of
+     * the tokens joined with spaces.
+     *
+     * @param argument the argument using this type
+     * @return whether the value is made of the typed text
+     * @since 4.5.0
+     */
+    public boolean readsTextAsTyped(@NotNull Argument<S> argument) {
+        return false;
+    }
+
+    /**
+     * Cuts the complete text of one value into the tokens {@link #parse} reads, for platforms that hand over
+     * each argument's value on its own, such as the options of a Discord slash command.
+     *
+     * <p>By default the text is split like a typed line; text that is only one token keeps its quotes and
+     * loses the spaces around it. If several tokens are not accepted and the type has read one of them at most,
+     * it is asked once more with the whole text as that token. A type that always wants the whole text, or
+     * that reads "the rest of the line", should return the text unchanged as the only token.</p>
+     *
+     * @param argument the argument the value was supplied for
+     * @param value the unchanged text of the value, possibly empty
+     * @return the tokens to parse
+     * @since 4.5.0
+     */
+    @ApiStatus.Experimental
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        List<String> tokens = ArgumentInput.parse(value);
+        return tokens.size() > 1 ? tokens : List.of(withoutSpaceAround(value));
+    }
+
+    /** A typed token never has spaces around it. A value of nothing but spaces is kept, it can be a character. */
+    static String withoutSpaceAround(String value) {
+        return value.isBlank() ? value : value.strip();
+    }
+
+    /**
      * Adds the provided suggestions to the current list of suggestions for this parameter type.
      *
      * @param suggestions The array of suggestions to be added.
@@ -222,5 +284,83 @@ public abstract class ArgumentType<S extends CommandSource, T>
     @Override
     public @NotNull Priority getPriority() {
         return Priority.NORMAL;
+    }
+
+    /**
+     * Derives a type that reads its input exactly like this one and turns the parsed value into another one.
+     * Everything but the value stays the same: suggestions, number of tokens, greediness, default value and priority.
+     *
+     * <pre>{@code
+     * ArgumentType<BukkitCommandSource, Arena> arenaType = ArgumentTypes.<BukkitCommandSource>string()
+     *         .map(Arena.class, (context, name) -> arenas.find(name))
+     *         .withSuggestions((context, argument) -> arenas.names());
+     *
+     * BukkitImperat.builder(plugin).argType(Arena.class, arenaType).build();
+     * }</pre>
+     *
+     * <p>A {@code null} from the mapper means that there is no such value: the input is refused with
+     * {@link studio.mevera.imperat.responses.ResponseKey#UNKNOWN_VALUE}. To refuse it with another message, the mapper throws a
+     * {@link CommandException}, for example an {@link studio.mevera.imperat.exception.ArgumentParseException}.</p>
+     *
+     * <p>A {@code @Range} on the argument checks the resulting value, not the parsed one.</p>
+     *
+     * @param type   the class of the resulting value
+     * @param mapper turns the value this type has parsed into the resulting one
+     * @param <R>    the type of the resulting value
+     * @return the derived type, which can be mapped again
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull Class<R> type, @NotNull ArgumentMapper<S, ? super T, ? extends R> mapper) {
+        return new MappedArgument<>(type, this, mapper);
+    }
+
+    /**
+     * Same as {@link #map(Class, ArgumentMapper)}, for a resulting value with type parameters.
+     *
+     * <pre>{@code
+     * type.map(new TypeWrap<Set<Arena>>() {}, (context, world) -> arenas.in(world))
+     * }</pre>
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull TypeWrap<R> type, @NotNull ArgumentMapper<S, ? super T, ? extends R> mapper) {
+        return new MappedArgument<>(type.getType(), this, mapper);
+    }
+
+    /**
+     * Same as {@link #map(Class, ArgumentMapper)}, for a mapper that does not need the context.
+     *
+     * <pre>{@code
+     * type.map(Arena.class, arenas::find)
+     * }</pre>
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull Class<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
+        return map(type, (context, value) -> mapper.apply(value));
+    }
+
+    /**
+     * Same as {@link #map(TypeWrap, ArgumentMapper)}, for a mapper that does not need the context.
+     *
+     * @since 4.5.0
+     */
+    public <R> @NotNull MappedArgument<S, T, R> map(@NotNull TypeWrap<R> type, @NotNull Function<? super T, ? extends R> mapper) {
+        Objects.requireNonNull(mapper, "mapper");
+        return map(type, (context, value) -> mapper.apply(value));
+    }
+
+    /**
+     * The type that reads the input: this one, unless it was derived with {@code map}. Then it is the type that the
+     * first {@code map} was called on.
+     *
+     * <p>Whoever has to know what an argument's input looks like, such as a platform that picks a client-side
+     * parser for it, has to look at this type. {@link #type()} only tells what the input is turned into.</p>
+     *
+     * @since 4.5.0
+     */
+    public @NotNull ArgumentType<S, ?> unmapped() {
+        return this;
     }
 }

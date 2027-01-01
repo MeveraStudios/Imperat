@@ -32,4 +32,12 @@ public final class EitherCoordCmd {
             @Optional @Named("label") String label
     ) {
     }
+
+    @SubCommand("wrap")
+    public void wrapped(
+            BukkitCommandSource source,
+            @Named("where") java.util.Optional<Either<QuadCoord, String>> where,
+            @Named("label") String label
+    ) {
+    }
 }

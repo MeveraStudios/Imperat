@@ -7,11 +7,14 @@ import studio.mevera.imperat.annotations.base.element.MethodElement;
 import studio.mevera.imperat.annotations.base.element.ParameterElement;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.command.CommandSnapshot;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +41,11 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     private final Map<String, Command<S>> mappedCommands = new HashMap<>();
     /** The roots the class being parsed has added pathways to. */
     private final Set<String> loadedRoots = new LinkedHashSet<>();
+    /**
+     * What the roots of earlier classes held before the class being parsed added pathways to them.
+     * By identity, as a root may be mapped under several of its names but has only one earlier state.
+     */
+    private final Map<Command<S>, CommandSnapshot> extendedRoots = new IdentityHashMap<>();
 
     private PathwaySyntaxParser(
             Imperat<S> imperat,
@@ -116,7 +124,11 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
         String rootName = resolveLiteralName(tokens[0]);
 
         mappedCommands.compute(rootName, (name, existing) -> {
-            Command<S> root = isStillCurrent(name, existing) ? existing
+            boolean current = isStillCurrent(name, existing);
+            if (current && !loadedRoots.contains(name)) {
+                extendedRoots.computeIfAbsent(existing, CommandSnapshot::of);
+            }
+            Command<S> root = current ? existing
                                       : (providedRoot != null) ? providedRoot
                                                 : createLiteralCommand(null, tokens[0]);
             parseTokens(root, tokens, method);
@@ -128,6 +140,18 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     /** Forgets which roots the previous class loaded. */
     void beginClass() {
         loadedRoots.clear();
+        extendedRoots.clear();
+    }
+
+    /** Takes back every pathway the class being parsed has added, also to the roots of earlier classes. */
+    void discardClass() {
+        extendedRoots.values().forEach(CommandSnapshot::restore);
+        for (String name : loadedRoots) {
+            if (!extendedRoots.containsKey(mappedCommands.get(name))) {
+                mappedCommands.remove(name);
+            }
+        }
+        beginClass();
     }
 
     /** The roots that have to be registered for the class being parsed. */
@@ -138,6 +162,19 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
     /** The first token of the syntax: the root's name followed by its aliases. */
     static List<String> rootNames(String pathwaySyntax) {
         return List.of(tokenize(pathwaySyntax)[0].split(LITERAL_SPLIT));
+    }
+
+    /** Whether one of the syntaxes has an argument or a flag of that name. */
+    static boolean namesArgument(String[] syntaxes, String parameterName) {
+        return Arrays.stream(syntaxes)
+                       .flatMap(syntax -> Arrays.stream(tokenize(syntax)))
+                       .anyMatch(token -> !isLiteral(token) && extractArgName(token).equals(parameterName));
+    }
+
+    /** The root the class being parsed has added the pathway of this syntax to. */
+    @Nullable Command<S> loadedRoot(String pathwaySyntax) {
+        String name = rootNames(pathwaySyntax).getFirst();
+        return loadedRoots.contains(name) ? mappedCommands.get(name) : null;
     }
 
     public Set<Command<S>> getParsedPathwayCommands() {
@@ -265,8 +302,9 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
         builder = elementParser.processedPathway(method, builder);
 
         if (withExecutor && executorMethod != null) {
-            builder = elementParser.finalizedPathway(executorMethod, owningCommand, builder);
+            // Before the shortcuts are made, which run the same as the pathway.
             builder.execute(MethodCommandExecutor.of(imperat, executorMethod));
+            builder = elementParser.finalizedPathway(executorMethod, owningCommand, builder);
         }
 
         // Build with owningCommand (e.g. "set") for execution context,

@@ -18,6 +18,9 @@ public interface MethodRules {
 
     Rule<MethodElement> IS_PUBLIC = Rule.buildForMethod()
                                             .condition((imperat, registry, method) -> Modifier.isPublic(method.getModifiers()))
+                                            .failure((registry, method) -> {
+                                                throw methodError(method, "must be public!");
+                                            })
                                             .build();
 
     Rule<MethodElement> IS_PROCESSOR = Rule.buildForMethod()

@@ -10,15 +10,18 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.adventure.BungeeAdventure;
 import studio.mevera.imperat.adventure.EmptyAdventure;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.BungeePermissionChecker;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.BungeeResponseKey;
 import studio.mevera.imperat.type.ProxiedPlayerArgument;
 import studio.mevera.imperat.type.ServerInfoArgument;
 import studio.mevera.imperat.util.TypeWrap;
+import studio.mevera.imperat.util.priority.Priority;
 import studio.mevera.imperat.util.reflection.Reflections;
 
 /**
@@ -112,12 +115,12 @@ public class BungeeConfigBuilder<S extends BungeeCommandSource>
 
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, BungeeCommandSource::origin);
-        config.registerSourceProvider(ProxiedPlayer.class, source -> {
+        config.registerSourceProvider(ProxiedPlayer.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(BungeeResponseKey.ONLY_PLAYER);
             }
             return source.asPlayer();
-        });
+        }));
     }
 
     private void registerBungeeResponses() {
@@ -146,10 +149,15 @@ public class BungeeConfigBuilder<S extends BungeeCommandSource>
 
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private void registerValueResolvers() {
-        config.registerArgType(ProxiedPlayer.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new ProxiedPlayerArgument());
-        config.registerArgType(ServerInfo.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new ServerInfoArgument());
+        registerDefaultArgType(ProxiedPlayer.class, new ProxiedPlayerArgument());
+        registerDefaultArgType(ServerInfo.class, new ServerInfoArgument());
+    }
+
+    /** Below the priority of {@code argType}, so an argument type of the user always replaces it. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void registerDefaultArgType(Class<?> type, ArgumentType<?, ?> argumentType) {
+        config.getArgumentTypeRegistry().registerResolver(type, () -> (ArgumentType) argumentType, Priority.LOW.plus(1));
     }
 
     @Override

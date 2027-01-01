@@ -1,6 +1,7 @@
 package studio.mevera.imperat.bukkit.test;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,7 @@ import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.backend.modern.BukkitBrigadierManager;
 import studio.mevera.imperat.bukkit.test.commands.OptionalDuplicationCmd;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -86,6 +88,19 @@ class BukkitBrigadierSubtreeSharingTest {
         assertNotNull(aliasUnderFirst);
 
         assertSame(aliasDirect, aliasUnderFirst, "alias clone duplicated under optional");
+    }
+
+    @Test
+    @DisplayName("Should have each subcommand only once in the tree of the legacy backends")
+    void testLegacyTreeHasNothingBehindTheOptionals() {
+        LiteralCommandNode<PlayerMock> root = new BukkitBrigadierManager<>(imperat)
+                                                      .parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand("dup")));
+
+        for (String subcommand : List.of("sub", "sb")) {
+            assertNotNull(root.getChild(subcommand));
+        }
+        assertTrue(root.getChild("first").getChildren().isEmpty());
+        assertNull(root.getChild("second"));
     }
 
     @Test

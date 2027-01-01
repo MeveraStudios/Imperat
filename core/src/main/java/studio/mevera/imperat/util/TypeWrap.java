@@ -105,6 +105,14 @@ public abstract class TypeWrap<T> {
             return Array.newInstance(extractRawType(genericArrayType.getGenericComponentType()), 0).getClass();
         }
 
+        // As the compiler erases them, for example to Object for the T in <T> and ?
+        if (type instanceof TypeVariable<?> variable) {
+            return extractRawType(variable.getBounds()[0]);
+        }
+        if (type instanceof WildcardType wildcard) {
+            return extractRawType(wildcard.getUpperBounds()[0]);
+        }
+
         return null;
     }
 

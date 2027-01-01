@@ -1,12 +1,14 @@
 package studio.mevera.imperat.command.arguments.type;
 
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.exception.CommandException;
 
 import java.lang.reflect.Type;
+import java.util.List;
 
 /**
  * Convenience base class for argument types that consume a <b>fixed number</b>
@@ -135,5 +137,17 @@ public abstract class SimpleArgumentType<S extends CommandSource, T> extends Arg
     @Override
     public final boolean isGreedy(Argument<S> parameter) {
         return false;
+    }
+
+    /** Always {@code false}: the number of tokens is fixed. */
+    @Override
+    public boolean hasVariableTokenCount(@NotNull Argument<S> argument, @NotNull ImperatConfig<S> config) {
+        return false;
+    }
+
+    /** A type of one token gets the text without the spaces around it; any other splits it like a typed line. */
+    @Override
+    public @NotNull List<String> tokenizeValue(@NotNull Argument<S> argument, @NotNull String value) {
+        return numberOfParameters == 1 ? List.of(withoutSpaceAround(value)) : super.tokenizeValue(argument, value);
     }
 }

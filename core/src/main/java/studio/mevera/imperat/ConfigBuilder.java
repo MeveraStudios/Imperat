@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.base.AnnotationReplacer;
 import studio.mevera.imperat.annotations.base.InstanceFactory;
 import studio.mevera.imperat.command.CommandCoordinator;
@@ -9,7 +10,10 @@ import studio.mevera.imperat.command.ContextArgumentProviderFactory;
 import studio.mevera.imperat.command.suggestions.AutoCompleterFactory;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
+import studio.mevera.imperat.command.cooldown.CooldownHandler;
+import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.returns.ReturnResolver;
+import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.internal.ContextFactory;
 import studio.mevera.imperat.events.EventBus;
@@ -21,12 +25,15 @@ import studio.mevera.imperat.providers.DependencySupplier;
 import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.responses.Response;
+import studio.mevera.imperat.responses.ResponseContentResolver;
 import studio.mevera.imperat.responses.ResponseKey;
+import studio.mevera.imperat.responses.ResponseRegistry;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -118,7 +125,8 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     /**
      * Sets the generic message sent to the command source when no
-     * exception handler claims a thrown throwable.
+     * exception handler claims a thrown throwable. A response that is registered for
+     * {@link ResponseKey#UNHANDLED_EXCEPTION} replaces it.
      *
      * @param message the generic error message
      * @return the current builder instance for chaining
@@ -138,6 +146,53 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
         return (B) this;
     }
 
+    /**
+     * Registers a text that depends on who receives it:
+     * <pre>{@code
+     * builder.contextualResponse(ResponseKey.INVALID_NUMBER_FORMAT,
+     *         context -> translations.get(context.source(), "invalid.number"));
+     * }</pre>
+     *
+     * <p>Without this setting for a key, its text is the same for everyone. To translate all responses in one place, use
+     * {@link #responseContentResolver} instead. If a key has both, the resolver gets the text of this function and has
+     * the last word.</p>
+     *
+     * @param key          the key of the response
+     * @param content      computes the text from the context of the command. If it returns {@code null} or fails, the
+     *                     source gets the last text that was registered for the key with a {@link Supplier}.
+     * @param placeholders the placeholders that the text may use. Those of the response that is replaced are always
+     *                     possible.
+     * @return the current builder instance for chaining
+     * @see ResponseRegistry#registerContextualResponse(ResponseKey, Function, String...)
+     * @since 4.5.0
+     */
+    public B contextualResponse(
+            @NotNull ResponseKey key,
+            @NotNull Function<? super CommandContext<S>, @Nullable String> content,
+            String... placeholders
+    ) {
+        config.getResponseRegistry().registerContextualResponse(key, content, placeholders);
+        return (B) this;
+    }
+
+    /**
+     * Sets what decides the text of every response, those of Imperat and your own:
+     * <pre>{@code
+     * builder.responseContentResolver((key, context, defaultText) ->
+     *         translations.find(context.source(), key.getKey())); // null if there is no translation
+     * }</pre>
+     *
+     * <p>It gets what is registered for the key as the default text, and has the last word.</p>
+     *
+     * @param resolver returns the text to use, or {@code null} for the default text
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B responseContentResolver(@NotNull ResponseContentResolver<S> resolver) {
+        config.setResponseContentResolver(resolver);
+        return (B) this;
+    }
+
     public B responses(Consumer<ResponsesConfig<S>> consumer) {
         consumer.accept(new ResponsesConfig<>(config));
         return (B) this;
@@ -145,6 +200,58 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     public B globalCoordinator(CommandCoordinator<S> commandCoordinator) {
         config.setGlobalCommandCoordinator(commandCoordinator);
+        return (B) this;
+    }
+
+    /**
+     * Sets the executor on which Imperat computes suggestions: where it looks up what can follow the typed text, and
+     * asks the providers that do not override {@link SuggestionProvider#provideAsynchronously}. Without this setting,
+     * that is the common pool of Java. Imperat never shuts the executor down.
+     *
+     * <p>With {@code Runnable::run}, suggestions are computed on the thread that asks for them. That saves the change
+     * of threads, which takes longer than the completion of a small command. <strong>But a slow provider then holds up
+     * that thread.</strong> On a game server it can be the main thread, and the whole server freezes until the provider
+     * has answered. For a Discord bot it is the thread that receives all events. Only use it if every provider answers
+     * from memory, or overrides {@link SuggestionProvider#provideAsynchronously} to do its work elsewhere:</p>
+     * <pre>{@code
+     * builder.suggestionExecutor(Runnable::run);
+     * }</pre>
+     *
+     * <p>The executor has to run or reject each task without the help of the thread that asks. That thread may wait for
+     * the suggestions, so one that queues tasks for the main thread of a server makes the server wait for itself. If
+     * the executor rejects a task, for example because it was shut down together with a plugin, there is nothing to
+     * suggest, and the exception is handled like one of a provider.</p>
+     *
+     * <p>Where Imperat uses Paper's own Brigadier API, which is on 1.20.6 and newer, some completions always run on the
+     * thread that asks, whatever this setting says. Among them are those for flags, for the values of flags, and for a
+     * required greedy argument. A slow provider for one of these has to override
+     * {@link SuggestionProvider#provideAsynchronously}. Older Paper versions and all other platforms use the executor
+     * for them as well.</p>
+     *
+     * @param suggestionExecutor the executor to use for every command, also for those that already exist
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B suggestionExecutor(@NotNull Executor suggestionExecutor) {
+        config.setSuggestionExecutor(suggestionExecutor);
+        return (B) this;
+    }
+
+    /**
+     * Sets where the cooldowns of {@code @Cooldown} and
+     * {@link CommandPathway.Builder#cooldown(long, java.util.concurrent.TimeUnit)} are kept, for example a
+     * database, so that they survive a restart or count for several servers. Without this setting every
+     * pathway keeps its own in memory.
+     *
+     * <p>A {@link CooldownHandler} that is set on a pathway keeps its cooldowns itself and does not use
+     * the storage.</p>
+     *
+     * @param cooldownStorage the storage to use for every command, also for those that already exist
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B cooldownStorage(@NotNull CooldownStorage cooldownStorage) {
+        config.setCooldownStorage(cooldownStorage);
         return (B) this;
     }
 
@@ -364,6 +471,10 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
      * {@link ContextArgumentProvider} registry. Returning {@code null} from
      * the provider falls through to the origin default — useful for
      * conditional overrides.</p>
+     *
+     * <p>If only some sources have the view, such as players, wrap the
+     * provider with {@link SourceProvider#onlyFor}: the others are then not
+     * offered commands that need it.</p>
      *
      * @param type     the derived view type
      * @param provider the provider that materialises the view from the

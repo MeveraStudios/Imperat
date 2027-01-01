@@ -20,6 +20,7 @@ import studio.mevera.imperat.permissions.PermissionHolder;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.Preconditions;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -314,21 +315,30 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      */
     void setCooldownHandler(CooldownHandler<S> cooldownHandler);
 
+    /**
+     * @return what a source has to do before this usage runs, {@code null} if it runs at once
+     * @since 4.5.0
+     */
+    default @Nullable Confirmation getConfirmation() {
+        return null;
+    }
+
     default boolean isDefault() {
         return getArguments().isEmpty();
     }
 
     /**
-     * @return the coordinator for execution of the command
+     * @return the coordinator for execution of the command, {@code null} if it has none of its own. Then the
+     *         {@linkplain studio.mevera.imperat.ImperatConfig#getGlobalCommandCoordinator() global one} runs it.
      */
-    CommandCoordinator<S> getCoordinator();
+    @Nullable CommandCoordinator<S> getCoordinator();
 
     /**
      * Sets the command coordinator
      *
-     * @param commandCoordinator the coordinator to set
+     * @param commandCoordinator the coordinator to set, or {@code null} for the global one
      */
-    void setCoordinator(CommandCoordinator<S> commandCoordinator);
+    void setCoordinator(@Nullable CommandCoordinator<S> commandCoordinator);
 
     /**
      * Executes the usage's actions
@@ -346,7 +356,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      * @param imperat the api
      * @param source  the command source/sender
      * @param context the context of the command
-     * @return a stage that completes when the actions have finished
+     * @return a stage that completes when the actions have finished, including a stage that they returned
      */
     CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context);
 
@@ -403,14 +413,25 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         private CommandExecution<S> execution = CommandExecution.empty();
         private Description description = Description.EMPTY;
         private PermissionsData permission = PermissionsData.empty();
-        private CommandCoordinator<S> commandCoordinator = CommandCoordinator.sync();
+        private @Nullable CommandCoordinator<S> commandCoordinator;
         private @Nullable MethodElement methodElement;
         private @Nullable CooldownHandler<S> cooldownHandler;
+        /** The handler made by {@link #cooldown}, also if a handler of the plugin has replaced or wrapped it since. */
+        private @Nullable PathwayCooldownHandler<S> ownCooldown;
+        private @Nullable Confirmation confirmation;
 
         Builder(@Nullable MethodElement methodElement) {
             this.methodElement = methodElement;
         }
 
+        /**
+         * Sets a handler that keeps the cooldowns of the pathway itself. The
+         * {@linkplain studio.mevera.imperat.ConfigBuilder#cooldownStorage storage} of the config is only
+         * for the cooldown of {@link #cooldown(long, TimeUnit)}.
+         *
+         * @param cooldownHandler the handler, or {@code null} for no cooldown
+         * @return this builder
+         */
         public Builder<S> cooldownHandler(@Nullable CooldownHandler<S> cooldownHandler) {
             this.cooldownHandler = cooldownHandler;
             return this;
@@ -426,7 +447,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         }
 
 
-        public Builder<S> coordinator(CommandCoordinator<S> commandCoordinator) {
+        public Builder<S> coordinator(@Nullable CommandCoordinator<S> commandCoordinator) {
             this.commandCoordinator = commandCoordinator;
             return this;
         }
@@ -451,12 +472,68 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             return this;
         }
 
+        /**
+         * Sets how long a source has to wait before it may execute the pathway again. The cooldown is kept in
+         * the {@linkplain studio.mevera.imperat.ConfigBuilder#cooldownStorage storage} of the config, or in
+         * memory if there is none.
+         *
+         * @param value the length of the cooldown
+         * @param unit  the unit of the length
+         * @return this builder
+         */
         public Builder<S> cooldown(long value, TimeUnit unit) {
             return cooldown(value, unit, null);
         }
 
+        /**
+         * Like {@link #cooldown(long, TimeUnit)}, for every source without a permission.
+         *
+         * @param value      the length of the cooldown
+         * @param unit       the unit of the length
+         * @param permission the permission to execute the pathway during the cooldown, {@code null} for none
+         * @return this builder
+         */
         public Builder<S> cooldown(long value, TimeUnit unit, @Nullable String permission) {
-            this.cooldownHandler = CooldownHandler.createShared(new CooldownRecord(value, unit, permission));
+            this.ownCooldown = new PathwayCooldownHandler<>(new CooldownRecord(value, unit, permission));
+            this.cooldownHandler = ownCooldown;
+            return this;
+        }
+
+        /**
+         * Asks a source before the pathway runs: it has to enter the same command again within the time limit, as
+         * described at {@link studio.mevera.imperat.annotations.types.Confirm}.
+         *
+         * @param value the length of the time limit, more than zero
+         * @param unit  the unit of the length
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirm(long value, TimeUnit unit) {
+            return confirm(value, unit, null);
+        }
+
+        /**
+         * Like {@link #confirm(long, TimeUnit)}, for every source without a permission.
+         *
+         * @param value      the length of the time limit, more than zero
+         * @param unit       the unit of the length
+         * @param permission the permission to run the pathway without being asked, {@code null} for none
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirm(long value, TimeUnit unit, @Nullable String permission) {
+            return confirmation(new Confirmation(Duration.of(value, unit.toChronoUnit()), permission));
+        }
+
+        /**
+         * Like {@link #confirm(long, TimeUnit, String)}.
+         *
+         * @param confirmation what the source has to do, {@code null} to run the pathway at once
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirmation(@Nullable Confirmation confirmation) {
+            this.confirmation = confirmation;
             return this;
         }
 
@@ -525,21 +602,28 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             impl.setOwningCommand(command);
 
             // Then set personal parameters (these are used for tree building)
-            impl.addArguments(
-                    parameters.stream()
-                            .peek((p) -> p.setParent(command))
-                            .toList()
-            );
+            for (Argument<S> parameter : parameters) {
+                // A literal that is a subcommand already stays below its parent. This pathway may belong to a command
+                // further down, and taking that one as the parent would close the chain of parents to a circle.
+                if (!parameter.isCommand() || parameter.getParent() == null) {
+                    parameter.setParent(command);
+                }
+            }
+            impl.addArguments(parameters);
 
             flagArguments.forEach(impl::addFlag);
             impl.addExamples(this.examples);
             if (cooldownHandler != null) {
                 impl.setCooldownHandler(cooldownHandler);
             }
+            if (ownCooldown != null) {
+                ownCooldown.belongsTo(impl);
+            }
+            impl.setConfirmation(confirmation);
             return impl;
         }
 
-        public CommandCoordinator<S> getCommandCoordinator() {
+        public @Nullable CommandCoordinator<S> getCommandCoordinator() {
             return commandCoordinator;
         }
 
@@ -550,6 +634,14 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         @Nullable
         public CooldownHandler<S> getCooldownHandler() {
             return cooldownHandler;
+        }
+
+        /**
+         * @return what {@link #confirmation(Confirmation)} was given, or {@code null}
+         * @since 4.5.0
+         */
+        public @Nullable Confirmation getConfirmation() {
+            return confirmation;
         }
 
         public Description getDescription() {

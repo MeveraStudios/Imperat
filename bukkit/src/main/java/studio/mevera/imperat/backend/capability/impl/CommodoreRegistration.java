@@ -17,7 +17,6 @@ import studio.mevera.imperat.InternalBukkitCommand;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
-import studio.mevera.imperat.backend.modern.BukkitBrigadierManager;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.commodore.Commodore;
@@ -30,6 +29,9 @@ import studio.mevera.imperat.type.PlayerArgument;
 import studio.mevera.imperat.type.TargetSelectorArgument;
 import studio.mevera.imperat.type.WorldArgument;
 import studio.mevera.imperat.util.priority.Priority;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * {@link BukkitCapability#COMMODORE_BRIGADIER} registration impl —
@@ -53,11 +55,12 @@ import studio.mevera.imperat.util.priority.Priority;
  */
 public final class CommodoreRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
+    private final List<InternalBukkitCommand<S>> registeredCommands = new ArrayList<>();
     private BukkitImperat<S> owner;
     private Plugin plugin;
     private AdventureProvider<CommandSender> adventureProvider;
     private @Nullable Commodore<org.bukkit.command.Command> commodore;
-    private BukkitBrigadierManager<S> brigadierManager;
+    private CommodoreBrigadierManager<S> brigadierManager;
     @SuppressWarnings("rawtypes")
     private CommandSourceMapper mapper;
 
@@ -72,7 +75,7 @@ public final class CommodoreRegistration<S extends BukkitCommandSource> implemen
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
         this.commodore = CommodoreProvider.getCommodore(imperat);
-        this.brigadierManager = new BukkitBrigadierManager<>(imperat);
+        this.brigadierManager = new CommodoreBrigadierManager<>(imperat);
         this.mapper = imperat.config().sourceMapper();
     }
 
@@ -85,7 +88,21 @@ public final class CommodoreRegistration<S extends BukkitCommandSource> implemen
             return; // Commodore unavailable — plain registration is sufficient.
         }
         LiteralCommandNode<Object> node = brigadierManager.parseCommandIntoNode(command);
+        registeredCommands.add(internalCmd);
         commodore.register(internalCmd, node);
+    }
+
+    @Override
+    public void unregisterCommand(@NotNull Command<S> command) {
+        if (commodore == null) {
+            return;
+        }
+        for (InternalBukkitCommand<S> registered : List.copyOf(registeredCommands)) {
+            if (registered.imperatCommand.getName().equalsIgnoreCase(command.getName())) {
+                registeredCommands.remove(registered);
+                commodore.unregister(registered);
+            }
+        }
     }
 
     @Override

@@ -1,0 +1,13 @@
+name: ImperatSmokeBootstrap
+main: studio.mevera.imperat.smoke.bootstrap.BootstrappedPlugin
+bootstrapper: studio.mevera.imperat.smoke.bootstrap.SmokeBootstrap
+version: '${version}'
+api-version: '1.20.6'
+description: Registers an Imperat command before the server exists
+dependencies:
+  server:
+    # Runs the command, the first time while this plugin is not enabled yet.
+    ImperatSmoke:
+      load: BEFORE
+      required: false
+      join-classpath: false

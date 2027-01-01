@@ -67,5 +67,16 @@ public interface Commodore<C extends Command> {
         register(argumentBuilder.build());
     }
 
+    /**
+     * Undoes {@link #register(Command, LiteralCommandNode, Predicate)}: the nodes of {@code command} leave the
+     * server's command tree, and do not return to it when the server builds a new one. Does nothing for a command
+     * that is not registered here.
+     *
+     * @param command the command to remove
+     * @since 4.5.0
+     */
+    default void unregister(C command) {
+    }
+
     CommandSender wrapNMSCommandSource(Object nmsCmdSource);
 }

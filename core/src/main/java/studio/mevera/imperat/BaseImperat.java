@@ -8,6 +8,7 @@ import studio.mevera.imperat.annotations.base.AnnotationReplacer;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandRegistry;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.exception.DuplicateCommandException;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -225,12 +226,6 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
     protected void retractFromPlatform(@NotNull Command<S> command) {
     }
 
-    /**
-     * Registers a command class built by the
-     * annotations using a parser
-     *
-     * @param commandClass the annotated command instance to parse
-     */
     @Override
     public void registerCommand(Class<?> commandClass) {
         Preconditions.notNull(commandClass, "commandClass");
@@ -387,6 +382,11 @@ public abstract class BaseImperat<S extends CommandSource> implements Imperat<S>
     @Override
     public CompletableFuture<List<String>> autoComplete(@NotNull S source, @NotNull String fullCommandLine) {
         return autoCompleter.autoComplete(source, fullCommandLine);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(@NotNull S source, @NotNull String fullCommandLine) {
+        return autoCompleter.autoCompleteWithTooltips(source, fullCommandLine);
     }
 
     @Override

@@ -31,7 +31,7 @@ public enum BukkitCapability {
     BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
+            return Version.isOrOver(1, 13, 0)
                     && probe.exists("com.mojang.brigadier.tree.CommandNode");
         }
     },
@@ -39,17 +39,18 @@ public enum BukkitCapability {
     /**
      * Modern Paper's stable Brigadier API + lifecycle event registrar.
      * Backed by {@code io.papermc.paper.command.brigadier.Commands} and
-     * {@code LifecycleEvents.COMMANDS}. No NMS, no reflection.
+     * {@code LifecycleEvents.COMMANDS}. No NMS, and reflection only to
+     * register commands after that event.
      *
      * <ul>
-     *   <li><b>Range:</b> Paper 1.21.4+</li>
+     *   <li><b>Range:</b> Paper 1.20.6+</li>
      *   <li><b>Platform:</b> Paper only</li>
      * </ul>
      */
     MODERN_NATIVE_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 21, 4)
+            return Version.isOrOver(1, 20, 6)
                     && probe.exists("io.papermc.paper.command.brigadier.Commands")
                     && probe.exists("io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents");
         }
@@ -59,19 +60,20 @@ public enum BukkitCapability {
      * Legacy Paper Brigadier hook — the
      * {@code com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent}
      * path Paper exposed before the modern Brigadier API stabilised.
-     * Mutually exclusive with {@link #MODERN_NATIVE_BRIGADIER}: the
-     * resolver picks Modern when both are capable.
+     * Mutually exclusive with {@link #MODERN_NATIVE_BRIGADIER}: servers
+     * with that API still ship the event class, but never fire the event.
      *
      * <ul>
-     *   <li><b>Range:</b> Paper 1.13 – 1.21.3</li>
+     *   <li><b>Range:</b> Paper 1.13 – 1.20.5, and 1.20.6 builds without the
+     *       modern API</li>
      *   <li><b>Platform:</b> Paper only</li>
      * </ul>
      */
     PAPER_LEGACY_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
-                    && Version.isBelow(1, 21, 4)
+            return Version.isOrOver(1, 13, 0)
+                    && Version.isOrBelow(1, 20, 6)
                     && probe.exists("com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent")
                     && !MODERN_NATIVE_BRIGADIER.capable(probe);
         }
@@ -91,7 +93,7 @@ public enum BukkitCapability {
     COMMODORE_BRIGADIER {
         @Override
         public boolean capable(@NotNull BukkitClassProbe probe) {
-            return Version.isOver(1, 13, 0)
+            return Version.isOrOver(1, 13, 0)
                     && BRIGADIER.capable(probe)
                     && !MODERN_NATIVE_BRIGADIER.capable(probe)
                     && !PAPER_LEGACY_BRIGADIER.capable(probe)
@@ -102,8 +104,9 @@ public enum BukkitCapability {
     /**
      * The universal fallback — register commands on Bukkit's
      * {@code SimpleCommandMap} via reflection. No Brigadier integration:
-     * tab completion goes through {@code TabCompleter} on the registered
-     * Bukkit command, calling Imperat's auto-completer synchronously.
+     * the registered Bukkit command completes itself on the main thread,
+     * which waits for Imperat's auto-completer. For players on Paper 1.13+
+     * the asynchronous {@code AsyncTabCompleteEvent} does that instead.
      *
      * <ul>
      *   <li><b>Range:</b> 1.8+</li>

@@ -31,7 +31,8 @@ import studio.mevera.imperat.util.priority.Priority;
  * fallback. Registers commands on Bukkit's
  * {@link org.bukkit.command.CommandMap} via reflection. No Brigadier
  * integration: tab completion routes through
- * {@link InternalBukkitCommand#tabComplete} into Imperat's auto-completer.
+ * {@link InternalBukkitCommand#tabComplete} into Imperat's auto-completer,
+ * or on Paper 1.13+ through {@link studio.mevera.imperat.AsyncTabListener}.
  *
  * <ul>
  *   <li><b>Range:</b> 1.8+</li>

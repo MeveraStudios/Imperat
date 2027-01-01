@@ -8,6 +8,7 @@ import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEve
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.interactions.InteractionHook;
+import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageCreateAction;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,12 +21,14 @@ import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -43,6 +46,8 @@ final class JdaTextCommandsTest {
     void setup() {
         jda = mock(JDA.class, RETURNS_DEEP_STUBS);
         when(jda.getSelfUser().getId()).thenReturn("42");
+        // Slash commands are synchronized on another thread, and a deep stub creates its answer on the first call.
+        when(jda.updateCommands().addCommands(anyCollection()).submit()).thenReturn(CompletableFuture.completedFuture(List.of()));
     }
 
     private JdaImperat<JdaCommandSource> imperat(JdaTextCommands.Builder text) {
@@ -92,6 +97,15 @@ final class JdaTextCommandsTest {
         assertThat(ranAs.get().isMessage()).isTrue();
         assertThat(ranAs.get().label()).isEqualTo("b");
         assertThat(ranAs.get().commandPath()).isEqualTo("ban");
+    }
+
+    @Test
+    void greedyTextArrivesAsTheMemberTypedIt() {
+        var imperat = imperat(JdaTextCommands.builder().prefixes("!"));
+
+        imperat.dispatchText(message("!ban <@1>  it's  \"so  bad\"\n- \\*really\\* ", false));
+
+        assertThat(ranWith).containsExactly("<@1>", "it's  \"so  bad\"\n- \\*really\\*");
     }
 
     @Test
@@ -148,6 +162,26 @@ final class JdaTextCommandsTest {
     }
 
     @Test
+    void aTextCommandsErrorsAndWarningsReplyToTheMessage() {
+        MessageReceivedEvent event = message("!ban x", false);
+        List<String> replies = new ArrayList<>();
+        MessageCreateAction reply = mock(MessageCreateAction.class, RETURNS_DEEP_STUBS);
+        when(event.getMessage().reply(any(MessageCreateData.class))).thenAnswer(call -> {
+            replies.add(call.<MessageCreateData>getArgument(0).getContent());
+            return reply;
+        });
+        JdaCommandSource source = JdaCommandSource.ofMessage(event, "ban", "ban", (e, data) -> {
+            throw new AssertionError("answered through the private replier");
+        });
+
+        source.error("no");
+        source.warn("careful");
+        source.reply("done");
+
+        assertThat(replies).containsExactly("❌ no", "⚠️ careful", "done");
+    }
+
+    @Test
     void aTextCommandAnswersPrivatelyThroughItsReplier() {
         MessageReceivedEvent event = message("!ban x", false);
         List<MessageCreateData> privately = new ArrayList<>();
@@ -166,8 +200,11 @@ final class JdaTextCommandsTest {
         SlashCommandInteractionEvent event = mock(SlashCommandInteractionEvent.class, RETURNS_DEEP_STUBS);
         InteractionHook hook = mock(InteractionHook.class, RETURNS_DEEP_STUBS);
         WebhookMessageCreateAction<Message> action = mock(WebhookMessageCreateAction.class, RETURNS_DEEP_STUBS);
+        Message thinking = mock(Message.class);
+        when(thinking.getFlags()).thenReturn(EnumSet.of(Message.MessageFlag.LOADING));
         when(event.isAcknowledged()).thenReturn(true);
         when(event.getHook()).thenReturn(hook);
+        when(hook.retrieveOriginal().submit()).thenReturn(CompletableFuture.completedFuture(thinking));
         when(hook.deleteOriginal().submit()).thenReturn(CompletableFuture.completedFuture(null));
         when(hook.sendMessage(any(MessageCreateData.class))).thenReturn(action);
         when(action.setEphemeral(true)).thenReturn(action);

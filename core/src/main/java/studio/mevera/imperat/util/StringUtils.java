@@ -3,7 +3,10 @@ package studio.mevera.imperat.util;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.TypedToken;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,7 +59,7 @@ public final class StringUtils {
             return !autoCompletion ? ArgumentInput.of(argumentsInOneLine) : ArgumentInput.parse(" ");
         }
 
-        ArgumentInput toCollect = ArgumentInput.of(argumentsInOneLine);
+        List<TypedToken> toCollect = new ArrayList<>();
         char[] chars = argumentsInOneLine.toCharArray();
         StringBuilder builder = new StringBuilder();
 
@@ -69,7 +72,7 @@ public final class StringUtils {
                 // treats this as a quote opener when the builder is empty —
                 // mid-token quotes (e.g. foo"bar") are kept as literal chars
                 // so identifier-like inputs are not split unexpectedly.
-                int endQuoteIndex = findClosingQuote(chars, i + 1, c);
+                int endQuoteIndex = findClosingQuote(argumentsInOneLine, i + 1, c);
 
                 if (endQuoteIndex != -1) {
                     int j = i + 1;
@@ -86,8 +89,8 @@ public final class StringUtils {
                         builder.append(ch);
                         j++;
                     }
+                    toCollect.add(new TypedToken(builder.toString(), i, endQuoteIndex + 1));
                     i = endQuoteIndex;
-                    toCollect.add(builder.toString());
                     builder = new StringBuilder();
                     continue;
                 }
@@ -97,9 +100,9 @@ public final class StringUtils {
             if (Character.isWhitespace(c)) {
 
                 if (!builder.isEmpty()) {
-                    toCollect.add(builder.toString());
+                    toCollect.add(new TypedToken(builder.toString(), i - builder.length(), i));
                     if (autoCompletion && i == chars.length - 1) {
-                        toCollect.add(String.valueOf(c));
+                        toCollect.add(new TypedToken(String.valueOf(c), i, i + 1));
                     }
                     builder = new StringBuilder();
                 }
@@ -112,14 +115,14 @@ public final class StringUtils {
 
         // Don't forget to add any remaining content
         if (!builder.isEmpty()) {
-            toCollect.add(builder.toString());
+            toCollect.add(new TypedToken(builder.toString(), chars.length - builder.length(), chars.length));
         }
 
         if (autoCompletion && extraSpace) {
-            toCollect.add(" ");
+            toCollect.add(new TypedToken(" ", chars.length, chars.length));
         }
 
-        return toCollect;
+        return ArgumentInput.of(argumentsInOneLine, toCollect);
     }
 
     /**
@@ -128,11 +131,11 @@ public final class StringUtils {
      * {@code \"} and {@code \\} as escaped literals so the closing scan
      * does not stop on an escaped quote.
      */
-    private static int findClosingQuote(char[] chars, int searchFrom, char opener) {
-        for (int j = searchFrom; j < chars.length; j++) {
-            char ch = chars[j];
-            if (ch == '\\' && j + 1 < chars.length) {
-                char next = chars[j + 1];
+    private static int findClosingQuote(String line, int searchFrom, char opener) {
+        for (int j = searchFrom; j < line.length(); j++) {
+            char ch = line.charAt(j);
+            if (ch == '\\' && j + 1 < line.length()) {
+                char next = line.charAt(j + 1);
                 if (next == opener || next == '\\') {
                     j++; // skip escaped char
                     continue;
@@ -147,6 +150,28 @@ public final class StringUtils {
 
     public static ArgumentInput parseToQueue(String argumentsInOneLine, boolean autoCompletion) {
         return parseToQueue(argumentsInOneLine, autoCompletion, false);
+    }
+
+    /**
+     * Where a token ends when {@code line} is split like {@link #parseToQueue(String, boolean)} splits it. A quoted
+     * span ends with its closing quote, even without whitespace behind that.
+     *
+     * @param line the line the token is in
+     * @param start the index of its first character, which is not whitespace
+     * @return the index behind its last character
+     * @since 4.5.0
+     */
+    public static int endOfToken(@NotNull String line, int start) {
+        char first = line.charAt(start);
+        int closingQuote = isQuoteChar(first) ? findClosingQuote(line, start + 1, first) : -1;
+        if (closingQuote != -1) {
+            return closingQuote + 1;
+        }
+        int end = start + 1;
+        while (end < line.length() && !Character.isWhitespace(line.charAt(end))) {
+            end++;
+        }
+        return end;
     }
 
 

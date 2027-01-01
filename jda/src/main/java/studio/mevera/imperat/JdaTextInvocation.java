@@ -169,7 +169,7 @@ final class JdaTextInvocation {
             int position = 0;
             for (Argument<JdaCommandSource> argument : pathway.getArguments()) {
                 if (argument.isCommand() || argument.isFlag()) continue;
-                Class<?> raw = argument.wrappedType().getRawType();
+                Class<?> raw = SlashCommandMapper.inputClass(argument.type());
                 if (raw != null && (User.class.isAssignableFrom(raw) || Member.class.isAssignableFrom(raw))) {
                     return position;
                 }
@@ -189,7 +189,8 @@ final class JdaTextInvocation {
         return input.length();
     }
 
-    private static String slashStyle(List<String> names) {
+    /** The names of a command and its subcommands, written like a slash command's full name. */
+    static String slashStyle(List<String> names) {
         if (names.size() <= 3) return String.join(" ", names).toLowerCase(Locale.ROOT);
         return (names.get(0) + " " + names.get(1) + " " + String.join("-", names.subList(2, names.size())))
                        .toLowerCase(Locale.ROOT);

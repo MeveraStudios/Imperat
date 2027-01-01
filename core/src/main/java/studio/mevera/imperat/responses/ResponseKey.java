@@ -23,20 +23,87 @@ public interface ResponseKey extends Keyed<String> {
     ResponseKey INVALID_REGEX = () -> "args.parsing.invalid-regex";
     ResponseKey INVALID_URI = () -> "args.parsing.invalid-uri";
     ResponseKey INVALID_INPUT_NATIVE = () -> "args.parsing.invalid-input-native";
+    /**
+     * A type derived with {@code ArgumentType.map} has no value for the input. Placeholders: {@code %input%} and
+     * {@code %value_type%}, the simple name of the class the input should have been turned into.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey UNKNOWN_VALUE = () -> "args.parsing.unknown-value";
 
     // Flag-related exceptions
     ResponseKey UNKNOWN_FLAG = () -> "flag.unknown";
     ResponseKey MISSING_FLAG_INPUT = () -> "flag.missing-input";
     ResponseKey FLAG_OUTSIDE_SCOPE = () -> "flag.outside-scope";
+    /**
+     * The same flag was entered twice. Placeholder: {@code %flag%}, its name.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey DUPLICATE_FLAG = () -> "flag.duplicate";
 
     // Validation exceptions
     ResponseKey NUMBER_OUT_OF_RANGE = () -> "args.validation.number-out-of-range";
 
     // Command exceptions
     ResponseKey COOLDOWN = () -> "command.cooldown";
+    /**
+     * A command with {@link studio.mevera.imperat.annotations.types.Confirm @Confirm} has to be entered again before it
+     * runs. Placeholders: {@code %command_line%}, the line to enter, and {@code %seconds%}, how long that is possible.
+     * Sent with {@link studio.mevera.imperat.context.CommandSource#warn}.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey CONFIRMATION_REQUIRED = () -> "command.confirmation-required";
+    /**
+     * The input matches no usage of the command. Placeholder: {@code %invalid_usage%}, the line that was entered.
+     * {@link #CLOSEST_USAGE} follows if there is a similar usage.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey INVALID_SYNTAX = () -> "command.invalid-syntax";
+    /**
+     * Comes after {@link #INVALID_SYNTAX}. Placeholder: {@code %closest_usage%}, the usage that is most similar to the
+     * input.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey CLOSEST_USAGE = () -> "command.closest-usage";
+    /**
+     * The source lacks the permission for what it entered. Placeholders: {@code %usage%}, {@code %denied_by%} for the
+     * command, usage or argument that needs the permission (can be empty), and {@code %extra_msg%}, which says the
+     * latter in English and is empty together with it.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey PERMISSION_DENIED = () -> "command.permission-denied";
+    /**
+     * A command failed with an exception that no handler takes. The default text is
+     * {@link studio.mevera.imperat.ImperatConfig#getUnhandledExceptionMessage()}.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey UNHANDLED_EXCEPTION = () -> "command.unhandled-exception";
 
     // Help exceptions
     ResponseKey NO_HELP = () -> "help.not-available";
     ResponseKey NO_HELP_PAGE = () -> "help.page-not-found";
+
+    // Help lines
+    /**
+     * The line above the entries of the help that Imperat renders itself. Placeholder: {@code %label%}, the command with
+     * its prefix. This text is always computed on the thread of the command, see {@link Response#getText}.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey HELP_HEADER = () -> "help.header";
+    /**
+     * The line below the entries of the help that Imperat renders itself. Placeholders: {@code %count%}, the number of
+     * entries, and {@code %entries%}, which is the English word {@code entry} or {@code entries}. This text is always
+     * computed on the thread of the command, see {@link Response#getText}.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey HELP_FOOTER = () -> "help.footer";
 
 }

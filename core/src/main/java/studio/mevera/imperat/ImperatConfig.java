@@ -12,6 +12,7 @@ import studio.mevera.imperat.command.ContextArgumentProviderFactory;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.suggestions.AutoCompleterFactory;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
@@ -24,10 +25,13 @@ import studio.mevera.imperat.placeholders.PlaceholderResolver;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.providers.ContextArgumentProvider;
 import studio.mevera.imperat.providers.DependencySupplier;
+import studio.mevera.imperat.responses.ResponseContentResolver;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * The {@code ImperatConfig} interface defines the core configuration and interaction points
@@ -104,7 +108,8 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
      * Sets the generic message sent to the command source when no
      * exception handler claims a thrown throwable. The throwable's
      * stack trace is still printed to the console by the configured
-     * {@link ThrowablePrinter}.
+     * {@link ThrowablePrinter}. A response that is registered for
+     * {@link studio.mevera.imperat.responses.ResponseKey#UNHANDLED_EXCEPTION} replaces this message.
      *
      * @param message the generic error message
      */
@@ -441,6 +446,66 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
     CommandCoordinator<S> getGlobalCommandCoordinator();
 
     void setGlobalCommandCoordinator(CommandCoordinator<S> commandCoordinator);
+
+    /**
+     * @return where Imperat computes suggestions. By default, this is the executor that {@link CompletableFuture}
+     *         uses itself, which normally is the common pool.
+     * @see ConfigBuilder#suggestionExecutor(Executor)
+     * @since 4.5.0
+     */
+    default @NotNull Executor getSuggestionExecutor() {
+        return new CompletableFuture<>().defaultExecutor();
+    }
+
+    /**
+     * Sets where Imperat computes suggestions, also for the commands that already exist.
+     *
+     * @param suggestionExecutor the executor to use
+     * @see ConfigBuilder#suggestionExecutor(Executor)
+     * @since 4.5.0
+     */
+    default void setSuggestionExecutor(@NotNull Executor suggestionExecutor) {
+        throw new UnsupportedOperationException("This config has no suggestion executor");
+    }
+
+    /**
+     * @return what decides the text of every response, {@code null} while each has the text that is registered for it
+     * @since 4.5.0
+     */
+    default @Nullable ResponseContentResolver<S> getResponseContentResolver() {
+        return null;
+    }
+
+    /**
+     * Sets what decides the text of every response.
+     *
+     * @param resolver the resolver to use
+     * @see ConfigBuilder#responseContentResolver(ResponseContentResolver)
+     * @since 4.5.0
+     */
+    default void setResponseContentResolver(@NotNull ResponseContentResolver<S> resolver) {
+        throw new UnsupportedOperationException("This config has no response content resolver");
+    }
+
+    /**
+     * @return where cooldowns are kept, {@code null} while each pathway keeps its own in memory
+     * @since 4.5.0
+     */
+    default @Nullable CooldownStorage getCooldownStorage() {
+        return null;
+    }
+
+    /**
+     * Sets where cooldowns are kept, also for the commands that already exist. Cooldowns that are
+     * running are not copied to it.
+     *
+     * @param cooldownStorage the storage to use
+     * @see ConfigBuilder#cooldownStorage(CooldownStorage)
+     * @since 4.5.0
+     */
+    default void setCooldownStorage(@NotNull CooldownStorage cooldownStorage) {
+        throw new UnsupportedOperationException("This config has no cooldown storage");
+    }
 
     void setCoroutineScope(@NotNull Object scope);
 

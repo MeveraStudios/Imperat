@@ -2,7 +2,6 @@ package studio.mevera.imperat.backend.capability.impl;
 
 import com.destroystokyo.paper.brigadier.BukkitBrigadierCommandSource;
 import com.destroystokyo.paper.event.brigadier.CommandRegisteredEvent;
-import com.mojang.brigadier.tree.LiteralCommandNode;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
@@ -13,6 +12,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.BukkitUtil;
@@ -33,19 +33,24 @@ import studio.mevera.imperat.type.TargetSelectorArgument;
 import studio.mevera.imperat.type.WorldArgument;
 import studio.mevera.imperat.util.priority.Priority;
 
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
-
 /**
  * {@link BukkitCapability#PAPER_LEGACY_BRIGADIER} registration impl —
- * Paper 1.13 to 1.21.3 (pre-modern-Brigadier-API). Registers commands
+ * Paper 1.13 to 1.20.5 (pre-modern-Brigadier-API). Registers commands
  * via {@code CommandMap} like the plain backend, then listens to
  * {@link CommandRegisteredEvent} to swap the literal node with the
  * Brigadier-built tree so the client gets native tab completion.
  *
+ * <p>Paper fires that event for every label in the command map: the name,
+ * the aliases, and each of them again with the plugin's namespace. It does
+ * so whenever it builds its dispatcher, at startup and on every data
+ * reload. The tree of a label is therefore built during the event, from
+ * the command the label stands for at that moment.</p>
+ *
+ * <p>Newer versions still have the event class but never fire the event.
+ * They have the modern Brigadier API instead, see {@link ModernPaperRegistration}.</p>
+ *
  * <ul>
- *   <li><b>Range:</b> Paper 1.13 – 1.21.3</li>
+ *   <li><b>Range:</b> Paper 1.13 – 1.20.5</li>
  *   <li><b>Platform:</b> Paper only (event class is Paper-specific)</li>
  * </ul>
  *
@@ -54,14 +59,6 @@ import java.util.Map;
 @SuppressWarnings("all")
 public final class PaperLegacyBrigadierRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
-    /**
-     * Pending Brigadier nodes keyed by lowercase command name. Filled by
-     * {@link #registerCommand} and consumed by the
-     * {@link CommandRegisteredEvent} listener as Paper announces each
-     * command's Brigadier registration.
-     */
-    private final Map<String, LiteralCommandNode<BukkitBrigadierCommandSource>> pendingNodes =
-            new HashMap<>();
     private BukkitImperat<S> owner;
     private Plugin plugin;
     private AdventureProvider<CommandSender> adventureProvider;
@@ -84,34 +81,30 @@ public final class PaperLegacyBrigadierRegistration<S extends BukkitCommandSourc
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler(priority = EventPriority.MONITOR)
             public void onCommandRegistered(CommandRegisteredEvent<BukkitBrigadierCommandSource> event) {
-                String label = event.getCommandLabel().toLowerCase(Locale.ROOT);
-                LiteralCommandNode<BukkitBrigadierCommandSource> imperatNode = pendingNodes.remove(label);
-                if (imperatNode != null) {
-                    event.setLiteral(imperatNode);
+                Command<S> command = registeredCommand(event.getCommand());
+                if (command != null) {
+                    event.setLiteral(brigadierManager.parseCommandIntoNode(command, event.getCommandLabel()));
                 }
             }
         }, plugin);
     }
 
-    @Override
-    public void registerCommand(@NotNull Command<S> command) {
-        InternalBukkitCommand<S> internalCmd = new InternalBukkitCommand<>(owner, command);
-        BukkitUtil.COMMAND_MAP.register(plugin.getName(), internalCmd);
-
-        LiteralCommandNode<BukkitBrigadierCommandSource> node =
-                brigadierManager.parseCommandIntoNode(command);
-        pendingNodes.put(command.getName().toLowerCase(Locale.ROOT), node);
-        for (String alias : command.aliases()) {
-            pendingNodes.put(alias.toLowerCase(Locale.ROOT), node);
+    /**
+     * The Imperat command behind an entry of the server's command map, or {@code null} when the entry belongs
+     * to someone else or Imperat has unregistered it. By identity: another command of the same name may have
+     * taken its place.
+     */
+    private @Nullable Command<S> registeredCommand(org.bukkit.command.Command entry) {
+        if (!(entry instanceof InternalBukkitCommand<?> internal) || !internal.isOwnedBy(owner)) {
+            return null;
         }
+        Command<S> registered = owner.getCommand(internal.imperatCommand.getName());
+        return registered == internal.imperatCommand ? registered : null;
     }
 
     @Override
-    public void unregisterCommand(@NotNull Command<S> command) {
-        pendingNodes.remove(command.getName().toLowerCase(Locale.ROOT));
-        for (String alias : command.aliases()) {
-            pendingNodes.remove(alias.toLowerCase(Locale.ROOT));
-        }
+    public void registerCommand(@NotNull Command<S> command) {
+        BukkitUtil.COMMAND_MAP.register(plugin.getName(), new InternalBukkitCommand<>(owner, command));
     }
 
     @Override

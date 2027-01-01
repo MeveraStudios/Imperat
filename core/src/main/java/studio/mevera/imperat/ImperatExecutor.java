@@ -1,17 +1,20 @@
 package studio.mevera.imperat;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.processors.CommandPostProcessor;
 import studio.mevera.imperat.command.processors.impl.DefaultProcessors;
+import studio.mevera.imperat.command.returns.ResolverHandledFailure;
 import studio.mevera.imperat.command.tree.ParsedNode;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.ExecutionResult;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.events.types.CommandPostProcessEvent;
 import studio.mevera.imperat.events.types.CommandPreProcessEvent;
 import studio.mevera.imperat.exception.InvalidSyntaxException;
@@ -34,6 +37,7 @@ final class ImperatExecutor<S extends CommandSource> {
 
     private final Imperat<S> imperat;
     private final ImperatConfig<S> config;
+    private final CommandPostProcessor<S> confirmationProcessor = DefaultProcessors.confirmationProcessor();
     private final CommandPostProcessor<S> cooldownProcessor = DefaultProcessors.cooldownProcessor();
 
     ImperatExecutor(Imperat<S> imperat, ImperatConfig<S> config) {
@@ -46,34 +50,66 @@ final class ImperatExecutor<S extends CommandSource> {
     }
 
     @NotNull ExecutionResult<S> execute(@NotNull CommandContext<S> context) {
+        Preparation<S> preparation;
         try {
             context.command().visualizeTree();
-            return switch (prepare(context)) {
-                case Aborted<S> aborted -> aborted.result();
-                case Ready<S> ready -> {
-                    ready.pathway().execute(imperat, context.source(), ready.executionContext());
-                    yield ExecutionResult.of(ready.executionContext(), context);
-                }
-            };
+            preparation = prepare(context);
         } catch (Throwable ex) {
             return failed(ex, context);
         }
+        return switch (preparation) {
+            case Aborted<S> aborted -> aborted.result();
+            case Ready<S> ready -> runHandler(ready, context);
+        };
+    }
+
+    private ExecutionResult<S> runHandler(Ready<S> ready, CommandContext<S> context) {
+        try {
+            ready.pathway().execute(imperat, context.source(), ready.executionContext());
+        } catch (Throwable ex) {
+            return handlerFailed(ex, ready, context);
+        }
+        return ExecutionResult.of(ready.executionContext(), context);
     }
 
     @NotNull CompletionStage<ExecutionResult<S>> executeAsync(@NotNull CommandContext<S> context) {
+        Preparation<S> preparation;
         try {
             context.command().visualizeTree();
-            return switch (prepare(context)) {
-                case Aborted<S> aborted -> CompletableFuture.completedFuture(aborted.result());
-                case Ready<S> ready -> ready.pathway()
-                                               .executeAsync(imperat, context.source(), ready.executionContext())
-                                               .handle((ignored, error) -> error == null
-                                                                                   ? ExecutionResult.of(ready.executionContext(), context)
-                                                                                   : failed(unwrap(error), context));
-            };
+            preparation = prepare(context);
         } catch (Throwable ex) {
             return CompletableFuture.completedFuture(failed(ex, context));
         }
+        return switch (preparation) {
+            case Aborted<S> aborted -> CompletableFuture.completedFuture(aborted.result());
+            case Ready<S> ready -> runHandlerAsync(ready, context);
+        };
+    }
+
+    private CompletionStage<ExecutionResult<S>> runHandlerAsync(Ready<S> ready, CommandContext<S> context) {
+        try {
+            return ready.pathway()
+                           .executeAsync(imperat, context.source(), ready.executionContext())
+                           .handle((ignored, error) -> resultOf(error, ready, context));
+        } catch (Throwable ex) {
+            return CompletableFuture.completedFuture(handlerFailed(ex, ready, context));
+        }
+    }
+
+    private ExecutionResult<S> resultOf(@Nullable Throwable error, Ready<S> ready, CommandContext<S> context) {
+        if (error == null) {
+            return ExecutionResult.of(ready.executionContext(), context);
+        }
+        ResolverHandledFailure handledByResolver = ResolverHandledFailure.in(error);
+        if (handledByResolver != null) {
+            return ExecutionResult.failure(handledByResolver.getCause(), context);
+        }
+        return handlerFailed(unwrap(error), ready, context);
+    }
+
+    /** The handler may have let a failure escape that the source has already been told about. */
+    private ExecutionResult<S> handlerFailed(Throwable error, Ready<S> ready, CommandContext<S> context) {
+        return FutureFailures.handlingErrorOf(ready.executionContext(), () -> failed(error, context));
     }
 
     private ExecutionResult<S> failed(Throwable error, CommandContext<S> context) {
@@ -223,7 +259,9 @@ final class ImperatExecutor<S extends CommandSource> {
         imperat.publishEvent(postProcessEvent);
 
         if (!postProcessEvent.isCancelled()) {
-            // Last mandatory stage, so a cancelled invocation never consumes the cooldown.
+            // Last mandatory stages, so a cancelled invocation neither asks for a confirmation nor consumes the cooldown.
+            // Only a confirmed invocation starts the cooldown.
+            confirmationProcessor.process(executionContext);
             cooldownProcessor.process(executionContext);
             ImperatDebugger.debug("Executing command '%s' for source '%s'", command.getName(), source.name());
             return new Ready<>(detectedPathway, executionContext);

@@ -4,14 +4,10 @@ import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.plugin.PluginContainer;
-import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
-import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
-import studio.mevera.imperat.responses.VelocityResponseKey;
-import studio.mevera.imperat.type.PlayerArgument;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,16 +18,19 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
     private final P plugin;
     private final ProxyServer proxyServer;
     private final Map<String, CommandMeta> published = new ConcurrentHashMap<>();
+    private final VelocityBrigadierManager<S> brigadierManager;
+    private final CommandTreeSender treeSender = new CommandTreeSender(this);
 
     VelocityImperat(
             @NotNull P plugin,
             @NotNull ProxyServer proxyServer,
-            @NotNull ImperatConfig<S> config
+            @NotNull ImperatConfig<S> config,
+            @NotNull BrigadierTypeRegistry<S> brigadierTypes
     ) {
         super(config);
         this.plugin = plugin;
         this.proxyServer = proxyServer;
-        registerDefaultResolvers();
+        this.brigadierManager = new VelocityBrigadierManager<>(this, brigadierTypes);
     }
 
     public static <P> VelocityConfigBuilder<P, VelocityCommandSource> builder(@NotNull P plugin, @NotNull ProxyServer proxyServer) {
@@ -44,27 +43,12 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
         return new VelocityConfigBuilder<>(plugin, proxyServer, sourceClass, mapper);
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private void registerDefaultResolvers() {
-        config.registerArgType(Player.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new PlayerArgument(proxyServer));
-
-        // Player as method param resolved via ContextArgumentProvider
-        // (gating-aware) — replaces the deleted SourceProvider chain.
-        config.registerContextArgumentProvider(Player.class, (ctx, p) -> {
-            VelocityCommandSource source = ctx.source();
-            if (source.isConsole()) {
-                throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER);
-            }
-            return source.asPlayer();
-        });
-    }
-
     @Override
     protected void publishToPlatform(@NotNull Command<S> command) {
         retractFromPlatform(command);
         CommandManager manager = proxyServer.getCommandManager();
-        InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager);
-        manager.register(internalCmd.getMeta(), internalCmd);
+        InternalVelocityCommand<P, S> internalCmd = new InternalVelocityCommand<>(this, command, manager, brigadierManager);
+        manager.register(internalCmd.getMeta(), internalCmd.registration());
         published.put(command.getName(), internalCmd.getMeta());
     }
 
@@ -75,6 +59,11 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
             // Removing by meta releases the aliases too.
             proxyServer.getCommandManager().unregister(meta);
         }
+    }
+
+    /** Velocity asks who may use a command before it sends any, so this is early enough. */
+    void sendTrees() {
+        treeSender.start();
     }
 
     @Override
@@ -89,6 +78,7 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
 
     @Override
     public void shutdownPlatform() {
+        treeSender.stop();
         proxyServer.getPluginManager().fromInstance(plugin)
                 .map(PluginContainer::getExecutorService)
                 .ifPresent(ExecutorService::shutdown);

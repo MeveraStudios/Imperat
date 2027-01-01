@@ -11,6 +11,8 @@ import studio.mevera.imperat.context.SuggestionContext;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Represents a class that's responsible for
@@ -28,6 +30,18 @@ public abstract class AutoCompleter<S extends CommandSource> {
 
     public static <S extends CommandSource> AutoCompleter<S> createNative(Command<S> command) {
         return new NativeAutoCompleter<>(command);
+    }
+
+    /**
+     * Starts a completion of Imperat's own completers on the suggestion executor, normally on another thread. That
+     * thread walks the command tree and asks the providers, and is free again before those that answer asynchronously
+     * have done so.
+     */
+    static CompletableFuture<List<Suggestion>> startAsync(
+            SuggestionContext<?> context,
+            Supplier<CompletableFuture<List<Suggestion>>> completion
+    ) {
+        return SuggestionTasks.start(context.imperatConfig(), completion).thenCompose(Function.identity());
     }
 
     public static @NotNull CompletionArg getLastArg(ArgumentInput argumentInput) {
@@ -80,10 +94,30 @@ public abstract class AutoCompleter<S extends CommandSource> {
      * Autocompletes an argument from the whole position of the
      * argument-raw input
      *
+     * <p>An implementation that moves to another thread should use
+     * {@link studio.mevera.imperat.ImperatConfig#getSuggestionExecutor()}, as Imperat's own ones do.</p>
+     *
      * @param context the context for suggestions
      * @return the auto-completed results
      */
     public abstract CompletableFuture<List<String>> autoComplete(
             SuggestionContext<S> context
     );
+
+    /**
+     * Like {@link #autoComplete(SuggestionContext)}, but with the tooltips of the suggestions. Platforms that show
+     * tooltips ask this method.
+     *
+     * <p>By default, these are the results of {@link #autoComplete(SuggestionContext)} without tooltips. An implementation
+     * that overrides this method should suggest the same values in both, for example by leaving the other one with
+     * {@code autoCompleteWithTooltips(context).thenApply(Suggestion::toValues)}.</p>
+     *
+     * @param context the context for suggestions
+     * @return the auto-completed results
+     * @see studio.mevera.imperat.command.tree.CommandTree#tabCompleteWithTooltips
+     * @since 4.5.0
+     */
+    public CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(SuggestionContext<S> context) {
+        return autoComplete(context).thenApply(Suggestion::fromValues);
+    }
 }

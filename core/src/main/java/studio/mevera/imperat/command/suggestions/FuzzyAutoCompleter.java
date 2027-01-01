@@ -21,16 +21,20 @@ public final class FuzzyAutoCompleter<S extends CommandSource> extends AutoCompl
 
     @Override
     public CompletableFuture<List<String>> autoComplete(SuggestionContext<S> context) {
-        return CompletableFuture.supplyAsync(() -> {
-            List<String> all = command.tree().tabCompleteRaw(context);
+        return autoCompleteWithTooltips(context).thenApply(Suggestion::toValues);
+    }
+
+    @Override
+    public CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(SuggestionContext<S> context) {
+        return startAsync(context, () -> command.tree().tabCompleteRawWithTooltips(context).thenApply(all -> {
             String prefix = context.getArgToComplete().value();
             if (prefix.isBlank()) {
                 return all;
             }
             String lower = prefix.toLowerCase();
             return all.stream()
-                           .filter(s -> s.toLowerCase().contains(lower))
+                           .filter(suggestion -> suggestion.value().toLowerCase().contains(lower))
                            .toList();
-        });
+        }));
     }
 }

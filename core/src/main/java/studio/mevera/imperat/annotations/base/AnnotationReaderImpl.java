@@ -10,20 +10,36 @@ import studio.mevera.imperat.annotations.base.element.RootCommandClass;
 import studio.mevera.imperat.annotations.base.element.selector.ElementSelector;
 import studio.mevera.imperat.annotations.base.parsers.CommandClassParser;
 import studio.mevera.imperat.annotations.base.parsers.MethodCommandExceptionHandler;
+import studio.mevera.imperat.annotations.types.ExceptionHandler;
+import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.ExternalSubCommand;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
+import studio.mevera.imperat.annotations.types.Processor;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.exception.AmbiguousCommandException;
+import studio.mevera.imperat.exception.DuplicateCommandException;
 import studio.mevera.imperat.util.ImperatDebugger;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 @ApiStatus.Internal
 final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationReader<S> {
+
+    private static final Set<Class<? extends Annotation>> CLASS_ANNOTATIONS = Set.of(
+            RootCommand.class, SubCommand.class, ExternalSubCommand.class
+    );
+    private static final Set<Class<? extends Annotation>> METHOD_ANNOTATIONS = Set.of(
+            RootCommand.class, SubCommand.class, PathwayCommand.class, Execute.class, Processor.class, ExceptionHandler.class
+    );
 
     //private final Comparator<Method> METHOD_COMPARATOR;
 
@@ -62,10 +78,10 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
     ) {
         if (clazz.isAnnotationPresent(RootCommand.class)) {
             String[] names = clazz.getDeclaredAnnotation(RootCommand.class).value();
-            validateCmdNames(names);
+            validateCmdNames(names, clazz, null);
         } else if (clazz.isAnnotationPresent(SubCommand.class)) {
             String[] names = clazz.getDeclaredAnnotation(SubCommand.class).value();
-            validateCmdNames(names);
+            validateCmdNames(names, clazz, null);
         }
 
         ClassElement root = parent == null ?
@@ -86,10 +102,10 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
             MethodElement methodElement = new MethodElement(parser, root, method);
             if (method.isAnnotationPresent(SubCommand.class)) {
                 String[] names = method.getDeclaredAnnotation(SubCommand.class).value();
-                validateCmdNames(names);
+                validateCmdNames(names, clazz, method);
             } else if (method.isAnnotationPresent(RootCommand.class)) {
                 String[] names = method.getDeclaredAnnotation(RootCommand.class).value();
-                validateCmdNames(names);
+                validateCmdNames(names, clazz, method);
             }
 
             if (methodSelector.canBeSelected(imperat, parser, methodElement, false)) {
@@ -124,6 +140,10 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
                 ImperatDebugger.debug("Ignoring abnormal sub class '%s'", child.getTypeName());
                 continue;
             }
+            if (!belongsToCommand(child)) {
+                ImperatDebugger.debug("Ignoring helper class '%s'", child.getTypeName());
+                continue;
+            }
             root.addChild(
                     readClass(imperat, parser, root, child)
             );
@@ -132,7 +152,25 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
         return root;
     }
 
-    private void validateCmdNames(String[] arr) {
+    /**
+     * Whether a nested class declares anything of a command, itself or in a class inside it. Any other one is a helper of the
+     * plugin, such as a record or an anonymous {@code Runnable}, that Imperat may not even be able to create.
+     */
+    private boolean belongsToCommand(Class<?> nested) {
+        return isAnnotated(nested, CLASS_ANNOTATIONS)
+                       || Stream.of(nested.getDeclaredMethods()).anyMatch(method -> isAnnotated(method, METHOD_ANNOTATIONS))
+                       || SourceOrderHelper.getInnerClassesInSourceOrder(nested).stream()
+                                  .anyMatch(child -> !AnnotationHelper.isAbnormalClass(child) && belongsToCommand(child));
+    }
+
+    /** An annotation with a replacer counts too, as it may stand for one of the {@code types}. */
+    private boolean isAnnotated(AnnotatedElement element, Set<Class<? extends Annotation>> types) {
+        return Stream.of(element.getDeclaredAnnotations())
+                       .map(Annotation::annotationType)
+                       .anyMatch(type -> types.contains(type) || parser.hasAnnotationReplacerFor(type));
+    }
+
+    private void validateCmdNames(String[] arr, Class<?> clazz, @Nullable Method method) {
 
         List<String> invalidNames = new ArrayList<>();
         for (String n : arr) {
@@ -143,7 +181,8 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
 
         if (!invalidNames.isEmpty()) {
             throw new IllegalArgumentException("Invalid command name(s): '" + String.join(",", invalidNames) + "' \n "
-                                                       + "Command names shouldn't contain any spaces!");
+                                                       + "Command names shouldn't contain any spaces! Declared by class '" + clazz.getName() + "'"
+                                                       + (method == null ? "" : ", method '" + method.getName() + "'"));
         }
     }
 
@@ -163,13 +202,55 @@ final class AnnotationReaderImpl<S extends CommandSource> implements AnnotationR
 
     @Override
     public void acceptCommandsParsing(CommandClassParser<S, Set<Command<S>>> visitor) {
-        var collectedCommands = classElement.accept(visitor);
-        if (collectedCommands == null) {
-            return;
-        }
+        List<Command<S>> added = new ArrayList<>();
+        // The @PathwayCommand roots of earlier classes that this class adds pathways to.
+        List<Command<S>> extended = new ArrayList<>();
+        try {
+            var collectedCommands = classElement.accept(visitor);
+            if (collectedCommands == null) {
+                return;
+            }
 
-        for (Command<S> loaded : collectedCommands) {
-            imperat.registerSimpleCommand(loaded);
+            for (Command<S> loaded : collectedCommands) {
+                List<Command<S>> registered = isRegistered(loaded) ? extended : added;
+                registered.add(loaded);
+                try {
+                    imperat.registerSimpleCommand(loaded);
+                } catch (AmbiguousCommandException | DuplicateCommandException rejected) {
+                    // Thrown before anything is registered. Its labels may belong to other commands.
+                    registered.removeLast();
+                    throw rejected;
+                }
+            }
+        } catch (Throwable failure) {
+            takeBack(visitor, added, extended, failure);
+            throw failure;
+        }
+    }
+
+    private boolean isRegistered(Command<S> command) {
+        return imperat.getCommand(command.getName()) == command;
+    }
+
+    /**
+     * Leaves nothing behind of a class that failed. An extended root is unregistered while it still has
+     * the shortcuts of the class, so that they are removed too, and registered again as it was before.
+     */
+    private void takeBack(CommandClassParser<S, ?> visitor, List<Command<S>> added, List<Command<S>> extended, Throwable failure) {
+        for (Command<S> command : Stream.concat(added.stream(), extended.stream()).filter(this::isRegistered).toList()) {
+            attempt(() -> imperat.unregisterCommand(command.getName()), failure);
+        }
+        attempt(visitor::discardLastClass, failure);
+        for (Command<S> command : extended) {
+            attempt(() -> imperat.registerSimpleCommand(command), failure);
+        }
+    }
+
+    private static void attempt(Runnable step, Throwable failure) {
+        try {
+            step.run();
+        } catch (Throwable ex) {
+            failure.addSuppressed(ex);
         }
     }
 

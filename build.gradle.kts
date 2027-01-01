@@ -4,10 +4,19 @@ plugins {
     kotlin("jvm") version "2.3.0" apply false
 }
 
-val baseVersion = "4.1.1"
+val baseVersion = "4.5.0"
+
+// The release that checkApiCompatibility compares the public API with. Raise it to the latest release, and empty
+// gradle/accepted-api-breaks.txt, once that release is on Maven Central: not earlier, or the check cannot download it
+// and the release build fails.
+extra["apiBaselineVersion"] = "4.1.1"
+
 val releaseSnapshots = true
 val isSnapshot = System.getenv("SNAPSHOT_BUILD") == "true"
 val rootJavaVersion = 21
+
+// Modules that only test the others: never published and without an API to keep compatible.
+val unpublishedModules = setOf("benchmarks", "bukkit-smoke")
 val localPublicationTaskNames = setOf(
     "publishToMavenLocal",
     "publishCoreAndJdaToMavenLocal"
@@ -88,7 +97,12 @@ subprojects {
         options.encoding = "UTF-8"
     }
 
+    if (name in unpublishedModules) {
+        return@subprojects
+    }
+
     apply(plugin = "com.vanniktech.maven.publish")
+    apply(from = rootProject.file("gradle/api-compatibility.gradle.kts"))
 
     configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
         coordinates(group as String, "imperat-${name}", version as String)

@@ -18,6 +18,7 @@ final class DefaultCooldownHandler<S extends CommandSource> implements CooldownH
 
     /** Lower bound between two sweeps of expired entries, so that short cooldowns don't sweep constantly. */
     private static final Duration MINIMUM_SWEEP_INTERVAL = Duration.ofMinutes(1);
+    private static final Duration MAXIMUM_SWEEP_INTERVAL = Duration.ofDays(1);
 
     private final Map<UUID, Instant> lastTimeExecuted = new ConcurrentHashMap<>();
     private final AtomicReference<Instant> nextSweep = new AtomicReference<>(Instant.MIN);
@@ -86,7 +87,8 @@ final class DefaultCooldownHandler<S extends CommandSource> implements CooldownH
     }
 
     private boolean isActive(Instant last, Instant now) {
-        return now.isBefore(last.plus(cooldown.toDuration()));
+        // Not last.plus(...), which fails for a cooldown that never ends.
+        return Duration.between(last, now).compareTo(cooldown.toDuration()) < 0;
     }
 
     private void sweepExpired(Instant now) {
@@ -94,9 +96,12 @@ final class DefaultCooldownHandler<S extends CommandSource> implements CooldownH
         if (now.isBefore(due)) {
             return;
         }
-        Duration interval = cooldown.toDuration().compareTo(MINIMUM_SWEEP_INTERVAL) > 0
-                                    ? cooldown.toDuration()
-                                    : MINIMUM_SWEEP_INTERVAL;
+        Duration interval = cooldown.toDuration();
+        if (interval.compareTo(MINIMUM_SWEEP_INTERVAL) < 0) {
+            interval = MINIMUM_SWEEP_INTERVAL;
+        } else if (interval.compareTo(MAXIMUM_SWEEP_INTERVAL) > 0) {
+            interval = MAXIMUM_SWEEP_INTERVAL;
+        }
         if (nextSweep.compareAndSet(due, now.plus(interval))) {
             lastTimeExecuted.values().removeIf(last -> !isActive(last, now));
         }

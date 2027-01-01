@@ -6,21 +6,27 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.command.UnknownCommandEvent;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.backend.BukkitBackend;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.capability.CapabilityResolver;
+import studio.mevera.imperat.backend.capability.CapabilityUnavailableException;
 import studio.mevera.imperat.backend.capability.RegistrationCapability;
+import studio.mevera.imperat.backend.capability.impl.PlainCommandMapRegistration;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.reflection.Reflections;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.logging.Level;
 
 /**
  * Main Imperat implementation for Bukkit/Spigot/Paper servers.
@@ -53,6 +59,8 @@ import java.util.Map;
  * <p>No {@code onDisable()} code is needed: Imperat unregisters its commands and
  * cleans up on its own when the plugin is disabled.</p>
  *
+ * <p>The bootstrapper of a Paper plugin uses {@link ImperatBootstrap} instead, and the plugin {@link #bindPlugin}.</p>
+ *
  * @since 1.0
  * @author Imperat Framework
  * @see BukkitConfigBuilder
@@ -60,19 +68,25 @@ import java.util.Map;
  */
 public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImperat<S> {
 
-    private final Plugin plugin;
     private final AdventureProvider<CommandSender> adventureProvider;
+    private final BrigadierTypeRegistry<S> brigadierTypes;
     private final RegistrationCapability<S> backend;
+    private final boolean rewriteUnknownCommandMessage;
+    /** {@code null} from the bootstrapper of the plugin until {@link #bindPlugin}. */
+    private volatile @Nullable Plugin plugin;
 
     @SuppressWarnings("unchecked") BukkitImperat(
             Plugin plugin,
             AdventureProvider<CommandSender> adventureProvider,
             ImperatConfig<S> config,
+            BrigadierTypeRegistry<S> brigadierTypes,
             boolean rewriteUnknownCommandMessage
     ) {
         super(config);
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
+        this.brigadierTypes = brigadierTypes;
+        this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
 
         ImperatDebugger.setLogger(plugin.getLogger());
 
@@ -80,12 +94,55 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // runtime class probes (modern Paper > legacy Paper Brigadier event >
         // Commodore > plain CommandMap). Impl class is loaded reflectively
         // — probed-but-unselected impls never hit the classloader.
-        this.backend = CapabilityResolver.resolve(plugin);
-        this.backend.initialize(plugin, this, adventureProvider);
+        this.backend = startBackend(CapabilityResolver.resolve(plugin));
+        registerListeners(plugin);
+    }
 
-        // Argument-type defaults are registered LATE — backend-specific.
-        backend.applyArgumentTypeDefaults(config);
+    /**
+     * For the bootstrapper of a Paper plugin.
+     *
+     * @param backend initialized by the caller, {@link ImperatBootstrap}, because it needs the context of the bootstrapper
+     */
+    BukkitImperat(
+            AdventureProvider<CommandSender> adventureProvider,
+            ImperatConfig<S> config,
+            BrigadierTypeRegistry<S> brigadierTypes,
+            boolean rewriteUnknownCommandMessage,
+            RegistrationCapability<S> backend
+    ) {
+        super(config);
+        this.adventureProvider = adventureProvider;
+        this.brigadierTypes = brigadierTypes;
+        this.rewriteUnknownCommandMessage = rewriteUnknownCommandMessage;
+        this.backend = backend;
+    }
 
+    /**
+     * Hands the commands that a Paper bootstrapper registered over to its plugin. From then on they run, and they are
+     * unregistered when the plugin is disabled. Has to be called in {@code onEnable()}, and only for an instance from
+     * {@link ImperatBootstrap}.
+     *
+     * @throws IllegalPluginAccessException if {@code plugin} is not enabled, for example in a constructor or in {@code onLoad()}
+     * @throws IllegalArgumentException     if {@code plugin} is not the one that was bootstrapped
+     * @throws IllegalStateException        if this instance has a plugin already, or if {@code onEnable()} has returned
+     * @since 4.5.0
+     */
+    public void bindPlugin(@NotNull Plugin plugin) {
+        Plugin current = this.plugin;
+        if (current != null) {
+            throw new IllegalStateException("This BukkitImperat already belongs to the plugin '" + current.getName() + "'.");
+        }
+        if (!plugin.isEnabled()) {
+            throw new IllegalPluginAccessException("Cannot bind Imperat to the plugin '" + plugin.getName() + "', because it is not enabled. "
+                                                           + "Call bindPlugin(this) in onEnable().");
+        }
+        backend.bindPlugin(plugin);
+        this.plugin = plugin;
+        ImperatDebugger.setLogger(plugin.getLogger());
+        registerListeners(plugin);
+    }
+
+    private void registerListeners(Plugin plugin) {
         // Permission-denied rewrite via UnknownCommandEvent is independent
         // of registration backend — wired here so all Bukkit-flavoured
         // backends benefit when the option is enabled. UnknownCommandEvent
@@ -96,25 +153,48 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         // presence so legacy servers boot the plugin instead of crashing.
         if (rewriteUnknownCommandMessage
                     && Reflections.findClass("org.bukkit.event.command.UnknownCommandEvent")) {
-            registerUnknownCommandListener();
+            registerUnknownCommandListener(plugin);
         }
 
-        // AsyncTabCompleteEvent listener — registered ONLY on the plain
-        // CommandMap backend, where Brigadier ISN'T producing native
-        // suggestions and the listener's flat Imperat-tree output is the
-        // only path to tab completion. On Brigadier-capable backends
-        // (modern Paper, legacy Paper, Commodore) this event also fires
-        // AFTER Brigadier populates completions; the listener's
-        // {@code event.setCompletions(...)} + {@code setHandled(true)}
-        // would overwrite native selector menus, filter keys, and other
-        // rich client-side autocomplete with our flat list. Gating on
-        // capability keeps the two paths mutually exclusive.
+        // Only on the plain CommandMap backend. On the Brigadier backends
+        // (modern Paper, legacy Paper, Commodore) Paper fires the event
+        // before it asks the Brigadier tree, so an answer would replace
+        // native selector menus, tooltips and other rich completions with
+        // our flat list. InternalBukkitCommand#tabComplete needs to know
+        // nothing about this choice: Paper does not call it for a handled
+        // event, and everywhere else it is asked as usual.
         if (Version.SUPPORTS_PAPER_ASYNC_TAB_COMPLETION
                     && backend.kind() == BukkitCapability.PLAIN_COMMAND_MAP) {
-            plugin.getServer().getPluginManager().registerEvents(new AsyncTabListener(this), plugin);
+            plugin.getServer().getPluginManager().registerEvents(new AsyncTabListener<>(this), plugin);
         }
 
-        registerAutoCleanupListener();
+        registerAutoCleanupListener(plugin);
+    }
+
+    /**
+     * Initializes {@code preferred} and applies its argument-type defaults, which are backend-specific
+     * and therefore registered LATE.
+     *
+     * @return {@code preferred}, or the command map when the server does not let the plugin use it. The
+     *         command map takes commands at any time, and Paper keeps them on a data reload.
+     */
+    private RegistrationCapability<S> startBackend(RegistrationCapability<S> preferred) {
+        try {
+            preferred.initialize(plugin, this, adventureProvider);
+        } catch (CapabilityUnavailableException e) {
+            plugin.getLogger().log(Level.WARNING, e.getMessage()
+                                                          + " The commands are registered in the server's command map instead. "
+                                                          + "There, a command whose name is already taken only runs as '/"
+                                                          + plugin.getName().toLowerCase(Locale.ROOT) + ":<command>', "
+                                                          + "and the client cannot highlight or complete arguments on its own.", e.getCause());
+            RegistrationCapability<S> commandMap = new PlainCommandMapRegistration<>();
+            commandMap.initialize(plugin, this, adventureProvider);
+            commandMap.applyArgumentTypeDefaults(config);
+            preferred.applyCommandMapArgumentTypes(config);
+            return commandMap;
+        }
+        preferred.applyArgumentTypeDefaults(config);
+        return preferred;
     }
 
     /**
@@ -130,7 +210,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      * <p>Calls {@link #unregisterAllCommands()} + {@link #shutdownPlatform()}
      * — plugins do not need to repeat either from their {@code onDisable}.</p>
      */
-    private void registerAutoCleanupListener() {
+    private void registerAutoCleanupListener(Plugin plugin) {
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler(priority = EventPriority.HIGHEST)
             public void onPluginDisable(org.bukkit.event.server.PluginDisableEvent event) {
@@ -169,7 +249,7 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return new BukkitConfigBuilder<>(plugin, sourceClass, mapper);
     }
 
-    private void registerUnknownCommandListener() {
+    private void registerUnknownCommandListener(Plugin plugin) {
         plugin.getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
             public void onUnknown(UnknownCommandEvent event) {
@@ -196,14 +276,32 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend;
     }
 
-    /** @return the capability that satisfied the runtime probe — for diagnostics. */
+    /**
+     * @return the capability of the active backend — for diagnostics. {@link BukkitCapability#PLAIN_COMMAND_MAP} also
+     *         when the server did not let the plugin use the one that satisfied the runtime probe.
+     */
     public BukkitCapability capability() {
         return backend.kind();
     }
 
+    /**
+     * What {@link BukkitConfigBuilder#brigadierType} has registered, for the backend.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public @NotNull BrigadierTypeRegistry<S> brigadierTypes() {
+        return brigadierTypes;
+    }
+
+    /** @throws IllegalStateException in the bootstrapper of a plugin, where there is no console yet */
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public S createDummySender() {
+        if (Bukkit.getServer() == null) {
+            throw new IllegalStateException("There is no server yet whose console could be the sender: "
+                                                    + "the bootstrapper of a plugin runs before it exists.");
+        }
         BukkitCommandSource platform = new BukkitCommandSource(Bukkit.getConsoleSender(), adventureProvider);
         // Lift via the user's mapper so a dummy sender produced for
         // tree-only phases (parse-without-source, suggestion previews,
@@ -227,9 +325,17 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend.wrapSender(sender);
     }
 
-    /** @return the platform plugin instance. */
+    /**
+     * @return the platform plugin instance.
+     * @throws IllegalStateException if a bootstrapper created this instance and {@link #bindPlugin} was not called yet
+     */
     @Override
     public Plugin getPlatform() {
+        Plugin plugin = this.plugin;
+        if (plugin == null) {
+            throw new IllegalStateException("There is no plugin yet: a bootstrapper created this BukkitImperat, "
+                                                    + "and the plugin has not called bindPlugin(this) in onEnable().");
+        }
         return plugin;
     }
 
@@ -280,10 +386,13 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend.kind() == BukkitCapability.MODERN_NATIVE_BRIGADIER;
     }
 
-    /** The server's live command map, or {@code null} when it could not be reflected. */
+    /**
+     * The server's live command map, or {@code null} when it could not be reflected, or when there is no plugin yet. The
+     * bootstrapper of a plugin runs before the server exists, and the backend keeps track of its commands until later.
+     */
     @SuppressWarnings("unchecked")
-    private static @Nullable Map<String, org.bukkit.command.Command> knownCommands() {
-        if (BukkitUtil.KNOWN_COMMANDS == null) {
+    private @Nullable Map<String, org.bukkit.command.Command> knownCommands() {
+        if (plugin == null || BukkitUtil.KNOWN_COMMANDS == null) {
             return null;
         }
         try {

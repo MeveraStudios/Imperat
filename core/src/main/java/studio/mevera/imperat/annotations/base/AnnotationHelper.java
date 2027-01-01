@@ -92,15 +92,15 @@ public final class AnnotationHelper {
                     Switch switchAnnotation = actualParameter.getAnnotation(Switch.class);
 
                     if (flag != null) {
-                        paramsInstances[i] = context.getFlagValue(flag.value()[0]);
+                        paramsInstances[i] = context.getFlagValue(actualParameter.getName());
                     } else if (switchAnnotation != null) {
-                        var switchParsedValue = context.getFlagValue(switchAnnotation.value()[0]);
+                        var switchParsedValue = context.getFlagValue(actualParameter.getName());
                         if (switchParsedValue == null) {
                             throw new IllegalStateException(
                                     ("In class '%s', In method '%s', The parameter '%s' is annotated with @Switch but the switch '%s' is not "
                                              + "present in the command context")
                                             .formatted(method.getParent().getName(), method.getName(), actualParameter.getName(),
-                                                    switchAnnotation.value()[0])
+                                                    actualParameter.getName())
                             );
                         }
                         paramsInstances[i] = switchParsedValue;
@@ -196,8 +196,10 @@ public final class AnnotationHelper {
                 return getOptionalValueSupplier(supplierClass);
             } catch (NoSuchMethodException | InvocationTargetException | InstantiationException |
                      IllegalAccessException e) {
-                throw new IllegalAccessError("Optional value suppler class '" +
-                                                     supplierClass.getName() + "' doesn't have an empty accessible constructor !");
+                var error = new IllegalAccessError("Optional value suppler class '" +
+                                                           supplierClass.getName() + "' doesn't have an empty accessible constructor !");
+                error.initCause(e);
+                throw error;
             }
         }
         return fallback;

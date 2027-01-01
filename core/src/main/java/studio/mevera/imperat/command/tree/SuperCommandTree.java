@@ -1,14 +1,17 @@
 package studio.mevera.imperat.command.tree;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.command.tree.help.HelpQuery;
 import studio.mevera.imperat.command.tree.help.HelpResult;
 import studio.mevera.imperat.command.tree.walk.ClosestPathwayFinder;
+import studio.mevera.imperat.command.tree.walk.NamedTreeParser;
 import studio.mevera.imperat.command.tree.walk.TreeHelpQuery;
 import studio.mevera.imperat.command.tree.walk.TreeParser;
 import studio.mevera.imperat.command.tree.walk.TreeSuggester;
@@ -16,17 +19,22 @@ import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
+import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.util.TypeUtility;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * N-ary tree representation of a {@link Command}. Acts as a façade over the
  * walk strategies in {@code command.tree.walk}:
  * <ul>
  *   <li>{@link TreeParser} — DFS execution + scoring + candidate admission.</li>
+ *   <li>{@link NamedTreeParser} — the same for input that arrives by argument name.</li>
  *   <li>{@link TreeSuggester} — tab-completion walk reusing the same scoring.</li>
  *   <li>{@link TreeHelpQuery} — help index built from the {@link Command}
  *       hierarchy (not the parse tree).</li>
@@ -45,6 +53,7 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
 
     final Node<S> root;
     private final TreeParser<S> parser;
+    private final NamedTreeParser<S> namedParser;
     private final TreeSuggester<S> suggester;
     private final TreeHelpQuery<S> helpQuery;
     private final ClosestPathwayFinder<S> closestFinder;
@@ -55,6 +64,7 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
         this.root.addTerminalPathway(command.getDefaultPathway());
         this.size = 1;
         this.parser = new TreeParser<>(root);
+        this.namedParser = new NamedTreeParser<>(root, parser);
         this.suggester = new TreeSuggester<>(root, imperatConfig);
         this.helpQuery = new TreeHelpQuery<>(root);
         this.closestFinder = new ClosestPathwayFinder<>(root);
@@ -180,6 +190,22 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
         return null;
     }
 
+    /**
+     * Remembers the nodes of this tree and what they hold.
+     *
+     * @return drops whatever was added since, when run
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public Runnable snapshot() {
+        int knownSize = size;
+        Runnable nodes = root.snapshot();
+        return () -> {
+            nodes.run();
+            size = knownSize;
+        };
+    }
+
     // ------------------------------------------------------------------
     // Walk delegation
     // ------------------------------------------------------------------
@@ -187,7 +213,13 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     @Override
     public @NotNull CommandTreeMatch<S> execute(ExecutionContext<S> context, @NotNull ArgumentInput input)
             throws CommandException {
-        return parser.execute(context, input);
+        // A parse that ends up in no result, such as the probe of a greedy argument, belongs to the walk itself.
+        try (var ignored = ParseAttempt.enter(new ParseAttempt(context))) {
+            if (input instanceof NamedArgumentInput named && !named.isRewritten()) {
+                return namedParser.execute(context, named);
+            }
+            return parser.execute(context, input);
+        }
     }
 
     @Override
@@ -196,8 +228,39 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     }
 
     @Override
+    public @NotNull CompletableFuture<List<String>> tabCompleteAsync(@NotNull SuggestionContext<S> context) {
+        return suggester.tabCompleteAsync(context);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<String>> tabCompleteAsync(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return suggester.tabCompleteAsync(context, included);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<Suggestion>> tabCompleteWithTooltips(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return suggester.tabCompleteWithTooltips(context, included);
+    }
+
+    @Override
     public @NotNull List<String> tabCompleteRaw(@NotNull SuggestionContext<S> context) {
         return suggester.tabCompleteRaw(context);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<String>> tabCompleteRawAsync(@NotNull SuggestionContext<S> context) {
+        return suggester.tabCompleteRawAsync(context);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<Suggestion>> tabCompleteRawWithTooltips(@NotNull SuggestionContext<S> context) {
+        return suggester.tabCompleteRawWithTooltips(context);
     }
 
     @Override

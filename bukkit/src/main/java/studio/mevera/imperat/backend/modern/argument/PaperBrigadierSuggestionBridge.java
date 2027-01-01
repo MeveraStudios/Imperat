@@ -15,6 +15,7 @@ import studio.mevera.imperat.context.SuggestionContext;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Bridge between Imperat's suggestion machinery and Brigadier's
@@ -65,8 +66,23 @@ public final class PaperBrigadierSuggestionBridge {
      * <p>Returns an empty list (never null) on any failure path so callers
      * can fold this into the standard suggestion-provider chain without
      * extra null-handling.</p>
+     *
+     * <p>Waits for a native type that answers later, see {@link #bridgeAsync}.</p>
      */
     public static @NotNull List<String> bridge(
+            @NotNull SuggestionContext<BukkitCommandSource> imperatCtx,
+            @NotNull ArgumentType<?> nativeType
+    ) {
+        return bridgeAsync(imperatCtx, nativeType).join();
+    }
+
+    /**
+     * Variant of {@link #bridge} that does not wait for the native type. The type is asked on the
+     * calling thread, and the future never fails.
+     *
+     * @since 4.5.0
+     */
+    public static @NotNull CompletableFuture<List<String>> bridgeAsync(
             @NotNull SuggestionContext<BukkitCommandSource> imperatCtx,
             @NotNull ArgumentType<?> nativeType
     ) {
@@ -76,7 +92,7 @@ public final class PaperBrigadierSuggestionBridge {
             // resolvers need a real CommandSourceStack to evaluate
             // permissions; bail out so the suggester falls through to
             // whatever provider the framework has registered.
-            return List.of();
+            return CompletableFuture.completedFuture(List.of());
         }
 
         String input = buildInput(imperatCtx);
@@ -86,21 +102,26 @@ public final class PaperBrigadierSuggestionBridge {
         CommandContext<CommandSourceStack> brigCtx = synthesiseContext(stack, input);
 
         try {
-            Suggestions suggestions = nativeType.listSuggestions(brigCtx, builder).join();
-            List<String> out = new ArrayList<>(suggestions.getList().size());
-            for (Suggestion suggestion : suggestions.getList()) {
-                String text = suggestion.getText();
-                if (text != null && !text.isEmpty()) {
-                    out.add(text);
-                }
-            }
-            return out;
+            return NativeTypes.suggest(nativeType, brigCtx, builder)
+                           .thenApply(PaperBrigadierSuggestionBridge::textsOf)
+                           .exceptionally(ex -> List.of());
         } catch (Throwable ex) {
             // Native type may throw on malformed buffer or permission
             // denial — degrade silently, callers can still serve their
             // own non-native suggestions.
-            return List.of();
+            return CompletableFuture.completedFuture(List.of());
         }
+    }
+
+    private static List<String> textsOf(Suggestions suggestions) {
+        List<String> out = new ArrayList<>(suggestions.getList().size());
+        for (Suggestion suggestion : suggestions.getList()) {
+            String text = suggestion.getText();
+            if (text != null && !text.isEmpty()) {
+                out.add(text);
+            }
+        }
+        return out;
     }
 
     private static String buildInput(SuggestionContext<BukkitCommandSource> ctx) {

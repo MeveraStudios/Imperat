@@ -12,9 +12,11 @@ import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.cooldown.CooldownHandler;
 import studio.mevera.imperat.command.flags.FlagExtractor;
+import studio.mevera.imperat.command.returns.UnawaitedFailures;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.FlagData;
+import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.Patterns;
@@ -44,7 +46,8 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     private PermissionsData permissionsData = PermissionsData.empty();
     private Description description = Description.of("N/A");
     private @NotNull CooldownHandler<S> cooldownHandler;
-    private CommandCoordinator<S> commandCoordinator;
+    private @Nullable Confirmation confirmation;
+    private @Nullable CommandCoordinator<S> commandCoordinator;
     private final @Nullable MethodElement methodElement;
 
     /**
@@ -320,23 +323,42 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     }
 
     @Override
-    public CommandCoordinator<S> getCoordinator() {
+    public @Nullable Confirmation getConfirmation() {
+        return confirmation;
+    }
+
+    void setConfirmation(@Nullable Confirmation confirmation) {
+        this.confirmation = confirmation;
+    }
+
+    @Override
+    public @Nullable CommandCoordinator<S> getCoordinator() {
         return commandCoordinator;
     }
 
     @Override
-    public void setCoordinator(CommandCoordinator<S> commandCoordinator) {
+    public void setCoordinator(@Nullable CommandCoordinator<S> commandCoordinator) {
         this.commandCoordinator = commandCoordinator;
     }
 
     @Override
     public void execute(Imperat<S> imperat, S source, ExecutionContext<S> context) throws CommandException {
+        FutureFailures.reportFromNowOn(context);
         effectiveCoordinator(imperat).coordinate(context, this.execution);
     }
 
     @Override
     public CompletionStage<Void> executeAsync(Imperat<S> imperat, S source, ExecutionContext<S> context) {
-        return effectiveCoordinator(imperat).coordinateAsync(context, this.execution);
+        FutureFailures.reportFromNowOn(context);
+        AwaitedExecution<S> awaited = new AwaitedExecution<>(this.execution);
+        return effectiveCoordinator(imperat).coordinateAsync(context, awaited)
+                       .whenComplete((ignored, error) -> {
+                           if (error != null) {
+                               // The result is this error, so it does not wait for the handler any longer.
+                               UnawaitedFailures.report(context, awaited.completion());
+                           }
+                       })
+                       .thenCompose(ignored -> awaited.completion());
     }
 
     private CommandCoordinator<S> effectiveCoordinator(Imperat<S> imperat) {

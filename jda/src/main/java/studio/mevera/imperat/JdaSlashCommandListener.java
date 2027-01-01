@@ -1,30 +1,38 @@
 package studio.mevera.imperat;
 
 import net.dv8tion.jda.api.events.GenericEvent;
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.hooks.EventListener;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.FlagArgument;
-import studio.mevera.imperat.util.StringUtils;
+import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.NamedArgumentInput;
+import studio.mevera.imperat.responses.JdaResponseKey;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 final class JdaSlashCommandListener implements EventListener {
 
     private final JdaImperat imperat;
+    private final SlashAutoCompleter<?> autoCompleter;
 
     JdaSlashCommandListener(JdaImperat imperat) {
         this.imperat = imperat;
+        this.autoCompleter = new SlashAutoCompleter<>((JdaImperat<?>) imperat);
     }
 
     @Override
     public void onEvent(@NotNull GenericEvent event) {
         if (event instanceof SlashCommandInteractionEvent slashEvent) {
             handleSlashCommand(slashEvent);
+        } else if (event instanceof CommandAutoCompleteInteractionEvent autoCompleteEvent) {
+            autoCompleter.answer(autoCompleteEvent);
         }
     }
 
@@ -34,80 +42,73 @@ final class JdaSlashCommandListener implements EventListener {
             return;
         }
 
-        event.deferReply().queue();
-
-        JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(event);
-        if (!imperat.config().getPermissionChecker().hasPermission(source, command)) {
-            source.error("You don't have permission to use this command.");
-            return;
-        }
-
         SlashCommandMapper.SlashMapping mapping = imperat.getSlashMapping(event.getName());
-        if (mapping == null) {
+        SlashCommandMapper.Invocation invocation = mapping == null
+                                                           ? null
+                                                           : mapping.invocationFor(event.getSubcommandGroup(), event.getSubcommandName());
+
+        // The first answer takes the place of this response and its visibility, so it is settled now.
+        boolean repliesPrivately = invocation != null && mapping.repliesPrivately(invocation);
+        event.deferReply().setEphemeral(repliesPrivately).queue();
+        if (repliesPrivately) {
+            event.getHook().setEphemeral(true); // also for what the command sends past its source
+        }
+
+        JdaCommandSource source = (JdaCommandSource) imperat.wrapSender(JdaCommandSource.ofSlash(event, repliesPrivately));
+        if (!imperat.config().getPermissionChecker().hasPermission(source, command)) {
+            imperat.config().getResponseRegistry().sendResponse(
+                    JdaResponseKey.NO_PERMISSION,
+                    imperat.config().getContextFactory().createContext(
+                            imperat, source, command, event.getName(), ArgumentInput.empty()),
+                    null);
             return;
         }
 
-        SlashCommandMapper.Invocation invocation = mapping.invocationFor(
-                event.getSubcommandGroup(),
-                event.getSubcommandName()
-        );
         if (invocation == null) {
             return;
         }
 
-        List<String> arguments = new ArrayList<>();
-        for (String segment : invocation.path()) {
-            if (segment.contains("-")) {
-                arguments.addAll(Arrays.asList(segment.split("-")));
-            } else {
-                arguments.add(segment);
-            }
-        }
-        // Flags go first, so that a greedy positional cannot swallow them.
-        invocation.flags().forEach((optionName, flag) -> {
-            OptionMapping option = event.getOption(optionName);
-            if (option != null) {
-                addFlag(arguments, flag, option);
-            }
-        });
+        imperat.executeReceived(imperat.config().getContextFactory().createContext(
+                imperat, source, command, event.getName(), readOptions(event, invocation)));
+    }
+
+    /** Hands the options over by name, so no value depends on which others were filled in or on its own text. */
+    private NamedArgumentInput readOptions(SlashCommandInteractionEvent event, SlashCommandMapper.Invocation invocation) {
+        Map<String, String> values = new LinkedHashMap<>();
+        List<String> flags = new ArrayList<>();
+        List<String> positionals = new ArrayList<>();
         for (String optionName : invocation.optionOrder()) {
             OptionMapping option = event.getOption(optionName);
-            if (option != null && !invocation.flags().containsKey(optionName)) {
-                arguments.add(mapOption(option));
+            FlagArgument<JdaCommandSource> flag = invocation.flags().get(optionName);
+            boolean switchedOff = option != null && flag != null && flag.isSwitch() && !option.getAsBoolean();
+            if (option == null || switchedOff) {
+                continue;
+            }
+
+            String value = mapOption(option, invocation.limits().get(optionName));
+            values.put(optionName, value);
+            if (flag == null) {
+                positionals.add(value);
+                continue;
+            }
+            flags.add("-" + flag.getName());
+            if (!flag.isSwitch()) {
+                flags.add(value);
             }
         }
 
-        imperat.execute(source, event.getName(), arguments.toArray(String[]::new));
+        // The same input as it would be typed; flags go first, where a greedy positional cannot swallow them.
+        List<String> typedLine = new ArrayList<>(invocation.path());
+        typedLine.addAll(flags);
+        typedLine.addAll(positionals);
+        return NamedArgumentInput.of(invocation.path(), values, typedLine);
     }
 
-    /** Writes a flag option the way it is typed: {@code -name} for a switch, {@code -name value} otherwise. */
-    private void addFlag(List<String> arguments, FlagArgument<JdaCommandSource> flag, OptionMapping option) {
-        if (flag.isSwitch()) {
-            if (option.getAsBoolean()) {
-                arguments.add("-" + flag.getName());
-            }
-            return;
-        }
-        arguments.add("-" + flag.getName());
-        arguments.add(quoteIfNeeded(mapOption(option)));
-    }
-
-    /** Keeps a flag value that spans several words together when the line is parsed again. */
-    private static String quoteIfNeeded(String value) {
-        boolean needsQuotes = value.isEmpty()
-                                      || value.chars().anyMatch(Character::isWhitespace)
-                                      || StringUtils.isQuoteChar(value.charAt(0));
-        if (!needsQuotes) {
-            return value;
-        }
-        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
-    }
-
-    private String mapOption(OptionMapping option) {
+    static String mapOption(OptionMapping option, OptionLimits limits) {
         return switch (option.getType()) {
             case BOOLEAN -> Boolean.toString(option.getAsBoolean());
-            case INTEGER -> Long.toString(option.getAsLong());
-            case NUMBER -> Double.toString(option.getAsDouble());
+            case INTEGER -> limits.asDeclared(Long.toString(option.getAsLong()));
+            case NUMBER -> limits.asDeclared(Double.toString(option.getAsDouble()));
             case USER -> option.getAsUser().getId();
             case ROLE -> option.getAsRole().getId();
             case CHANNEL -> option.getAsChannel().getId();

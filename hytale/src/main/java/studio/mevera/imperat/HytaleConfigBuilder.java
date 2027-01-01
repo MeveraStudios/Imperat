@@ -37,16 +37,19 @@ import com.hypixel.hytale.server.core.universe.world.World;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Vector2i;
 import org.joml.Vector3i;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.HytaleResponseKey;
 import studio.mevera.imperat.type.HytaleArgumentType;
 import studio.mevera.imperat.type.LocationArgument;
 import studio.mevera.imperat.type.PlayerArgument;
 import studio.mevera.imperat.type.WorldArgument;
 import studio.mevera.imperat.util.TypeWrap;
+import studio.mevera.imperat.util.priority.Priority;
 
 public class HytaleConfigBuilder<S extends HytaleCommandSource>
         extends ConfigBuilder<S, HytaleImperat<S>, HytaleConfigBuilder<S>> {
@@ -187,36 +190,41 @@ public class HytaleConfigBuilder<S extends HytaleCommandSource>
      */
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, HytaleCommandSource::origin);
-        config.registerSourceProvider(ConsoleSender.class, source -> {
+        config.registerSourceProvider(ConsoleSender.class, SourceProvider.onlyFor(HytaleCommandSource::isConsole, source -> {
             if (!source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_CONSOLE);
             }
             return (ConsoleSender) source.origin();
-        });
-        config.registerSourceProvider(Player.class, source -> {
+        }));
+        config.registerSourceProvider(Player.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_PLAYER);
             }
             return source.as(Player.class);
-        });
-        config.registerSourceProvider(PlayerRef.class, source -> {
+        }));
+        config.registerSourceProvider(PlayerRef.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_PLAYER);
             }
             return source.asPlayerRef();
-        });
+        }));
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private void registerDefaultParamTypes() {
-        config.registerArgType(Location.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new LocationArgument());
-        config.registerArgType(PlayerRef.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new PlayerArgument());
-        config.registerArgType(World.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new WorldArgument());
+        registerDefaultArgType(Location.class, new LocationArgument());
+        registerDefaultArgType(PlayerRef.class, new PlayerArgument());
+        registerDefaultArgType(World.class, new WorldArgument());
 
         for (HytaleArgumentType.Data<?> data : HYTALE_ARGUMENT_TYPES) {
-            config.registerArgType(data.type(), (studio.mevera.imperat.command.arguments.type.ArgumentType) new HytaleArgumentType<>(data));
+            registerDefaultArgType(data.type(), new HytaleArgumentType<>(data));
         }
 
+    }
+
+    /** Below the priority of {@code argType}, so an argument type of the user always replaces it. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void registerDefaultArgType(Class<?> type, ArgumentType<?, ?> argumentType) {
+        config.getArgumentTypeRegistry().registerResolver(type, () -> (ArgumentType) argumentType, Priority.LOW.plus(1));
     }
 
     /**
