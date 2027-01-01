@@ -51,7 +51,8 @@ import studio.mevera.imperat.providers.CommandSourceMapper;
  *   <li>Neither {@code Bukkit} nor the registries of the server can be used in {@code bootstrap(BootstrapContext)}. That
  *       includes the factories of argument types that need registries, such as {@code PaperArgumentTypes.itemStack()}.
  *       Imperat's own types for these values work, because they wait for the server, and so do the factories for
- *       {@link BukkitConfigBuilder#brigadierType}.</li>
+ *       {@link BukkitConfigBuilder#brigadierType}. A Brigadier type that cannot be used is therefore logged later on,
+ *       instead of failing {@code registerCommand}.</li>
  *   <li>There are no worlds when the server reads the data packs for the first time, so a function whose command has a
  *       {@code World} argument only loads with the next {@code /minecraft:reload}. The same holds for any Paper plugin.</li>
  *   <li>Paper refuses {@code /reload} on a server with such commands. {@code /minecraft:reload} works, and keeps them.</li>
