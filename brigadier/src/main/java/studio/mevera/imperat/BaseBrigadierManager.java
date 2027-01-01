@@ -121,13 +121,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @since 4.5.0
      */
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
-        return createTree(command, label, new SingleQuestion<>(this::silentArgumentType, this::asksAnyway));
+        return createTree(command, label, true, new SingleQuestion<>(this::silentArgumentType, this::asksAnyway));
     }
 
     /**
      * Like {@link #parseCommandIntoNode(Command, String)}, but every argument has one node, and every node suggests its own
-     * values. Clients show no completions where more than one of these nodes may follow. This is for platforms that send
-     * them another tree, made from this one.
+     * values and leads on to what follows it. Clients show no completions where more than one of these nodes may follow, and
+     * maybe not behind them either. This is for platforms that send them another tree, made from this one.
      *
      * @param command the command
      * @param label   the name of the returned node
@@ -135,16 +135,21 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @since 4.5.0
      */
     protected final @NotNull <BS> LiteralCommandNode<BS> createDetailedTree(@NotNull Command<S> command, @NotNull String label) {
-        return createTree(command, label, UnaryOperator.identity());
+        return createTree(command, label, false, UnaryOperator.identity());
     }
 
-    private <BS> LiteralCommandNode<BS> createTree(
+    /**
+     * @param overloadsLeadOnTogether see {@link NodeLinker}
+     * @param finisher                see {@link FlagNodeWeaver}
+     */
+    final <BS> LiteralCommandNode<BS> createTree(
             Command<S> command,
             String label,
+            boolean overloadsLeadOnTogether,
             UnaryOperator<List<CommandNode<BS>>> finisher
     ) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
-        BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
+        BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType(), overloadsLeadOnTogether));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
         return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache), finisher).weave(rootNode);
     }
@@ -1117,7 +1122,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /** A backend may have a type of its own for a greedy argument, which does not take just any text. */
-    private static boolean takesRestOfLine(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+    static boolean takesRestOfLine(com.mojang.brigadier.arguments.ArgumentType<?> type) {
         return type instanceof StringArgumentType string && string.getType() == StringArgumentType.StringType.GREEDY_PHRASE;
     }
 
