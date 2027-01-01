@@ -40,13 +40,23 @@ public class HytaleArgumentType<T> extends ArgumentType<HytaleCommandSource, T> 
     @Override
     public @Nullable T parse(@NotNull CommandContext<HytaleCommandSource> context, @NotNull Argument<HytaleCommandSource> argument,
             @NotNull Cursor<HytaleCommandSource> cursor) throws CommandException {
-        // Hytale's parser maintains its own multi-token position over the
-        // full raw input array, so we hand it the entire context and only
-        // drain the cursor through to the budget length.
-        String input = cursor.collectRemaining();
-        String[] rawInput = context.arguments().toArray(String[]::new);
+        // The cursor may go on behind this argument, so a type with a fixed number of tokens takes no more than those.
+        boolean open = argument.isGreedy() || isGreedy(argument);
+        int wanted = hytaleArgType.getNumberOfParameters();
+        String[] tokens = new String[open ? cursor.remaining() : Math.min(wanted, cursor.remaining())];
+        for (int i = 0; i < tokens.length; i++) {
+            tokens[i] = cursor.next();
+        }
+        String input = String.join(" ", tokens);
+        if (wanted > 1 && tokens.length == 1) {
+            // A default value comes as one text.
+            tokens = input.split(" ");
+        }
+        if (!open && tokens.length < wanted) {
+            throw exceptionProvider.fetch(input);
+        }
         final ParseResult parseResult = new ParseResult();
-        T parsedArg = hytaleArgType.parse(rawInput, parseResult);
+        T parsedArg = hytaleArgType.parse(tokens, parseResult);
         if (parseResult.failed()) {
             throw exceptionProvider.fetch(input);
         }

@@ -35,4 +35,6 @@ tasks.test {
     useJUnitPlatform()
     // The server is made for Java 25, which this version of Mockito does not know yet.
     systemProperty("net.bytebuddy.experimental", "true")
+    // The server's classes refuse to load without their own log manager.
+    systemProperty("java.util.logging.manager", "com.hypixel.hytale.logger.backend.HytaleLogManager")
 }
