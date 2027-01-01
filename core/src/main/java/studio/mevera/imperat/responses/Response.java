@@ -26,7 +26,7 @@ public class Response {
     private final Set<String> possiblePlaceholders = new HashSet<>();
     /** The default text. A contextual response takes it over from the response it replaces, if there is one. */
     private @Nullable Supplier<String> contentSupplier;
-    private boolean sentAsError;
+    private Tone tone = Tone.REPLY;
 
     protected Response(
             ResponseKey key,
@@ -86,14 +86,28 @@ public class Response {
      * @since 4.5.0
      */
     public Response markAsError() {
-        sentAsError = true;
+        tone = Tone.ERROR;
+        return this;
+    }
+
+    /**
+     * Sends the text with {@link CommandSource#warn} instead of {@link CommandSource#reply}. This also holds for a
+     * response that is registered for the same key later, unless that one is {@linkplain #markAsError() an error}.
+     *
+     * @return this response
+     * @since 4.5.0
+     */
+    public Response markAsWarning() {
+        tone = Tone.WARNING;
         return this;
     }
 
     /** Whoever sends the key goes on doing it the same way, so only the text changes. */
     void inheritFrom(Response replaced) {
         possiblePlaceholders.addAll(replaced.possiblePlaceholders);
-        sentAsError |= replaced.sentAsError;
+        if (tone == Tone.REPLY) {
+            tone = replaced.tone;
+        }
         if (contextualContent != null) {
             contentSupplier = replaced.contentSupplier;
         }
@@ -112,10 +126,10 @@ public class Response {
                     if (content == null) {
                         throw noText();
                     }
-                    if (sentAsError) {
-                        src.error(content);
-                    } else {
-                        src.reply(content);
+                    switch (tone) {
+                        case REPLY -> src.reply(content);
+                        case WARNING -> src.warn(content);
+                        case ERROR -> src.error(content);
                     }
                 });
     }
@@ -232,6 +246,10 @@ public class Response {
         }
 
         return placeholders.registry().applyPlaceholders(content);
+    }
+
+    private enum Tone {
+        REPLY, WARNING, ERROR
     }
 
 }

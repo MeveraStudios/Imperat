@@ -20,6 +20,7 @@ import studio.mevera.imperat.permissions.PermissionHolder;
 import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.util.Preconditions;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -314,6 +315,12 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      */
     void setCooldownHandler(CooldownHandler<S> cooldownHandler);
 
+    /**
+     * @return what a source has to do before this usage runs, {@code null} if it runs at once
+     * @since 4.5.0
+     */
+    @Nullable Confirmation getConfirmation();
+
     default boolean isDefault() {
         return getArguments().isEmpty();
     }
@@ -409,6 +416,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         private @Nullable CooldownHandler<S> cooldownHandler;
         /** The handler made by {@link #cooldown}, also if a handler of the plugin has replaced or wrapped it since. */
         private @Nullable PathwayCooldownHandler<S> ownCooldown;
+        private @Nullable Confirmation confirmation;
 
         Builder(@Nullable MethodElement methodElement) {
             this.methodElement = methodElement;
@@ -486,6 +494,44 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         public Builder<S> cooldown(long value, TimeUnit unit, @Nullable String permission) {
             this.ownCooldown = new PathwayCooldownHandler<>(new CooldownRecord(value, unit, permission));
             this.cooldownHandler = ownCooldown;
+            return this;
+        }
+
+        /**
+         * Asks a source before the pathway runs: it has to enter the same command again within the time limit, as
+         * described at {@link studio.mevera.imperat.annotations.types.Confirm}.
+         *
+         * @param value the length of the time limit, more than zero
+         * @param unit  the unit of the length
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirm(long value, TimeUnit unit) {
+            return confirm(value, unit, null);
+        }
+
+        /**
+         * Like {@link #confirm(long, TimeUnit)}, for every source without a permission.
+         *
+         * @param value      the length of the time limit, more than zero
+         * @param unit       the unit of the length
+         * @param permission the permission to run the pathway without being asked, {@code null} for none
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirm(long value, TimeUnit unit, @Nullable String permission) {
+            return confirmation(new Confirmation(Duration.of(value, unit.toChronoUnit()), permission));
+        }
+
+        /**
+         * Like {@link #confirm(long, TimeUnit, String)}.
+         *
+         * @param confirmation what the source has to do, {@code null} to run the pathway at once
+         * @return this builder
+         * @since 4.5.0
+         */
+        public Builder<S> confirmation(@Nullable Confirmation confirmation) {
+            this.confirmation = confirmation;
             return this;
         }
 
@@ -571,6 +617,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             if (ownCooldown != null) {
                 ownCooldown.belongsTo(impl);
             }
+            impl.setConfirmation(confirmation);
             return impl;
         }
 
@@ -585,6 +632,14 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         @Nullable
         public CooldownHandler<S> getCooldownHandler() {
             return cooldownHandler;
+        }
+
+        /**
+         * @return what {@link #confirmation(Confirmation)} was given, or {@code null}
+         * @since 4.5.0
+         */
+        public @Nullable Confirmation getConfirmation() {
+            return confirmation;
         }
 
         public Description getDescription() {

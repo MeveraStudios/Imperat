@@ -15,6 +15,7 @@ import studio.mevera.imperat.annotations.base.element.ParameterElement;
 import studio.mevera.imperat.annotations.base.element.ParseElement;
 import studio.mevera.imperat.annotations.base.element.selector.ElementSelector;
 import studio.mevera.imperat.annotations.types.Async;
+import studio.mevera.imperat.annotations.types.Confirm;
 import studio.mevera.imperat.annotations.types.Cooldown;
 import studio.mevera.imperat.annotations.types.Description;
 import studio.mevera.imperat.annotations.types.ExceptionHandler;
@@ -671,6 +672,13 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             builder.cooldown(ann.value(), ann.unit(), perm);
         }
 
+        if (method.isAnnotationPresent(Confirm.class)) {
+            Confirm ann = method.getAnnotation(Confirm.class);
+            assert ann != null;
+            String perm = ann.permission().isEmpty() ? null : config.replacePlaceholders(ann.permission());
+            builder.confirm(ann.value(), ann.unit(), perm);
+        }
+
         if (method.isAnnotationPresent(Async.class)) {
             var ann = method.getAnnotation(Async.class);
             assert ann != null;
@@ -792,6 +800,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                                                .examples(originalPathway.getExamples())
                                                .withFlags(originalPathway.getFlagArguments())
                                                .cooldownHandler(originalPathway.getCooldownHandler())
+                                               .confirmation(originalPathway.getConfirmation())
                                                .coordinator(originalPathway.getCommandCoordinator())
                                                .build(shortcut);
 

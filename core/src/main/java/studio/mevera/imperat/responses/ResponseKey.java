@@ -48,6 +48,14 @@ public interface ResponseKey extends Keyed<String> {
     // Command exceptions
     ResponseKey COOLDOWN = () -> "command.cooldown";
     /**
+     * A command with {@link studio.mevera.imperat.annotations.types.Confirm @Confirm} has to be entered again before it
+     * runs. Placeholders: {@code %command_line%}, the line to enter, and {@code %seconds%}, how long that is possible.
+     * Sent with {@link studio.mevera.imperat.context.CommandSource#warn}.
+     *
+     * @since 4.5.0
+     */
+    ResponseKey CONFIRMATION_REQUIRED = () -> "command.confirmation-required";
+    /**
      * The input matches no usage of the command. Placeholder: {@code %invalid_usage%}, the line that was entered.
      * {@link #CLOSEST_USAGE} follows if there is a similar usage.
      *

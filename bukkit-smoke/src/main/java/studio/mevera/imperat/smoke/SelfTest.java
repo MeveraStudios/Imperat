@@ -71,6 +71,7 @@ final class SelfTest implements Listener {
         checkProviderSuggestions();
         checkPermission();
         checkMessages();
+        checkConfirmation();
         checkSenderType();
         checkOneQuestion("smoke");
         checkOneQuestion("smokefly");
@@ -182,6 +183,19 @@ final class SelfTest implements Listener {
             }
         } finally {
             imperat.config().setResponseContentResolver((key, context, defaultText) -> null);
+        }
+    }
+
+    private void checkConfirmation() {
+        for (CommandRoute route : routes) {
+            report.check("confirmation/" + route.name(), () -> {
+                String line = "smoke reset " + route.name();
+                requireOutcome(null, route.run(line));
+                requireOutcome(null, route.run(line + " -force"));
+                requireOutcome("ping", route.run("smoke ping"));
+                requireOutcome("reset arena=" + route.name() + " force=false", route.run(line));
+                requireOutcome(null, route.run(line));
+            });
         }
     }
 

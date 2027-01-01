@@ -140,6 +140,18 @@ class BrokenCommandsTest {
                         @Cooldown(value = Long.MAX_VALUE, unit = TimeUnit.DAYS) //!
                         @Execute public void run(TestCommandSource source) {}
                         """)),
+                broken("no time to confirm", "within a time limit of 0", root("""
+                        @Confirm(0) //!
+                        @Execute public void run(TestCommandSource source) {}
+                        """)),
+                broken("negative time to confirm", "within a time limit of -5", plain("""
+                        @Confirm(value = -5, unit = TimeUnit.MINUTES) //!
+                        @PathwayCommand("give item") public void run(TestCommandSource source) {}
+                        """)),
+                broken("endless time to confirm", "too long", root("""
+                        @Confirm(value = Long.MAX_VALUE, unit = TimeUnit.DAYS) //!
+                        @SubCommand("give") public void run(TestCommandSource source) {}
+                        """)),
                 broken("return resolver without a result", "returns something", root("""
                         @ExplicitReturnResolver(Resolver.class) //!
                         public void run(TestCommandSource source) {}
