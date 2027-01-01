@@ -15,6 +15,8 @@ import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData;
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandGroupData;
+import net.dv8tion.jda.api.utils.data.DataArray;
+import net.dv8tion.jda.api.utils.data.DataObject;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -23,6 +25,7 @@ import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.walk.NamedTreeParser;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -37,6 +40,9 @@ import java.util.Set;
  */
 final class SlashCommandMapper {
 
+    /** What the names, descriptions and values of one command may add up to. */
+    private static final int MAX_COMMAND_LENGTH = 8000;
+
     CommandData toSlashData(Command<JdaCommandSource> command) {
         return mapCommand(command).commandData();
     }
@@ -47,14 +53,43 @@ final class SlashCommandMapper {
      */
     SlashMapping mapCommand(Command<JdaCommandSource> command) {
         try {
-            return createMapping(command);
+            return createFittingMapping(command);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
                     "The command '" + command.getName() + "' cannot be a slash command: " + e.getMessage(), e);
         }
     }
 
-    private SlashMapping createMapping(Command<JdaCommandSource> command) {
+    /**
+     * Discord refuses a command that is too long, and with it every other command of the bot. As choices are only a
+     * help, the longest lists of them are left out until the command fits.
+     */
+    private SlashMapping createFittingMapping(Command<JdaCommandSource> command) {
+        for (int maxChoices = OptionData.MAX_CHOICES; maxChoices > 0; maxChoices--) {
+            SlashMapping mapping = createMapping(command, maxChoices);
+            if (lengthOf(mapping.commandData().toData()) <= MAX_COMMAND_LENGTH) {
+                return mapping;
+            }
+        }
+        return createMapping(command, 0);
+    }
+
+    /** The length that Discord counts for a command, an option or a choice with everything inside it. */
+    private static int lengthOf(DataObject data) {
+        int length = 0;
+        for (String key : List.of("name", "description", "value")) {
+            length += data.getString(key, "").length();
+        }
+        for (String key : List.of("options", "choices")) {
+            length += data.optArray(key).orElseGet(DataArray::empty).stream(DataArray::getObject)
+                              .mapToInt(SlashCommandMapper::lengthOf)
+                              .sum();
+        }
+        return length;
+    }
+
+    /** @param maxChoices an option with more choices than this is published without them */
+    private SlashMapping createMapping(Command<JdaCommandSource> command, int maxChoices) {
         String commandName = command.getName().toLowerCase();
 
         SlashCommandData data = Commands.slash(commandName, command.getDescription().getValueOrElse("N/A"));
@@ -63,7 +98,7 @@ final class SlashCommandMapper {
 
         boolean onlyRootLevel = usagePaths.stream().allMatch(usage -> usage.path().isEmpty());
         if (onlyRootLevel) {
-            OptionsBuild options = mergeOptions(usagePaths);
+            OptionsBuild options = mergeOptions(usagePaths, maxChoices);
             if (!options.options().isEmpty()) {
                 data.addOptions(options.options());
             }
@@ -78,7 +113,7 @@ final class SlashCommandMapper {
             }
 
             if (path.size() == 1) {
-                OptionsBuild options = bucket.toOptions();
+                OptionsBuild options = bucket.toOptions(maxChoices);
                 SubcommandData sub = new SubcommandData(path.get(0), bucket.description());
                 sub.addOptions(options.options());
                 data.addSubcommands(sub);
@@ -97,7 +132,7 @@ final class SlashCommandMapper {
                                                     return created;
                                                 });
 
-            OptionsBuild options = bucket.toOptions();
+            OptionsBuild options = bucket.toOptions(maxChoices);
             SubcommandData sub = new SubcommandData(subName, bucket.description());
             sub.addOptions(options.options());
             group.addSubcommands(sub);
@@ -125,13 +160,13 @@ final class SlashCommandMapper {
         return buckets;
     }
 
-    private OptionsBuild mergeOptions(Collection<UsagePath> usagePaths) {
+    private OptionsBuild mergeOptions(Collection<UsagePath> usagePaths, int maxChoices) {
         UsageBucket bucket = new UsageBucket();
         usagePaths.forEach(usage -> {
             bucket.includeUsage(usage.parameters());
             bucket.includeFlags(usage.flags());
         });
-        return bucket.toOptions();
+        return bucket.toOptions(maxChoices);
     }
 
     private List<UsagePath> collectUsagePaths(
@@ -181,6 +216,11 @@ final class SlashCommandMapper {
         return type.unmapped().wrappedType().getRawType();
     }
 
+    /** Same as {@link #inputClass}, but an {@code Optional} or a future stands for the value inside it. */
+    private static Class<?> optionClass(ArgumentType<JdaCommandSource, ?> type) {
+        return OptionLimits.typeThatReads(type).wrappedType().getRawType();
+    }
+
     /** Adds the names of the literals to {@code path} and the other arguments to {@code parameters}. */
     private static void splitLiterals(
             List<Argument<JdaCommandSource>> arguments,
@@ -227,7 +267,10 @@ final class SlashCommandMapper {
     }
 
     private OptionType mapOptionType(Argument<JdaCommandSource> parameter) {
-        Class<?> raw = inputClass(parameter.type());
+        return mapOptionType(optionClass(parameter.type()));
+    }
+
+    private static OptionType mapOptionType(Class<?> raw) {
         if (raw == null) {
             return OptionType.STRING;
         }
@@ -240,7 +283,8 @@ final class SlashCommandMapper {
             if (raw == Double.class || raw == double.class || raw == Float.class || raw == float.class) {
                 return OptionType.NUMBER;
             }
-            return OptionType.INTEGER;
+            // Discord's decimals are doubles: 2.50 would arrive as 2.5, and long ones would be rounded.
+            return raw == BigDecimal.class ? OptionType.STRING : OptionType.INTEGER;
         } else if (User.class.isAssignableFrom(raw) || Member.class.isAssignableFrom(raw)) {
             return OptionType.USER;
         } else if (Role.class.isAssignableFrom(raw)) {
@@ -252,7 +296,7 @@ final class SlashCommandMapper {
     }
 
     private static List<ChannelType> mapChannelTypes(Argument<JdaCommandSource> parameter) {
-        return mapChannelTypes(inputClass(parameter.type()));
+        return mapChannelTypes(optionClass(parameter.type()));
     }
 
     private static List<ChannelType> mapChannelTypes(Class<?> raw) {
@@ -276,7 +320,7 @@ final class SlashCommandMapper {
         if (flag.flagData().inputType() == null) {
             return List.of();
         }
-        return mapChannelTypes(inputClass(flag.flagData().inputType()));
+        return mapChannelTypes(optionClass(flag.flagData().inputType()));
     }
 
     /**
@@ -294,32 +338,11 @@ final class SlashCommandMapper {
         }
         Class<?> raw;
         try {
-            raw = inputClass(inputType);
+            raw = optionClass(inputType);
         } catch (Exception ex) {
             return OptionType.STRING;
         }
-        if (raw == null) {
-            return OptionType.STRING;
-        }
-        if (Boolean.class.isAssignableFrom(raw) || raw == boolean.class) {
-            return OptionType.BOOLEAN;
-        }
-        if (Number.class.isAssignableFrom(raw) || raw.isPrimitive() && raw != char.class) {
-            if (raw == Double.class || raw == double.class || raw == Float.class || raw == float.class) {
-                return OptionType.NUMBER;
-            }
-            return OptionType.INTEGER;
-        }
-        if (User.class.isAssignableFrom(raw) || Member.class.isAssignableFrom(raw)) {
-            return OptionType.USER;
-        }
-        if (Role.class.isAssignableFrom(raw)) {
-            return OptionType.ROLE;
-        }
-        if (GuildChannel.class.isAssignableFrom(raw)) {
-            return OptionType.CHANNEL;
-        }
-        return OptionType.STRING;
+        return mapOptionType(raw);
     }
 
     /**
@@ -342,33 +365,38 @@ final class SlashCommandMapper {
         private String description;
         private boolean required;
         private List<ChannelType> channelTypes;
+        private OptionLimits limits;
 
         private OptionSpec(
                 String name,
                 OptionType type,
                 String description,
                 boolean required,
-                List<ChannelType> channelTypes
+                List<ChannelType> channelTypes,
+                OptionLimits limits
         ) {
             this.name = name;
             this.type = type;
             this.description = description;
             this.required = required;
             this.channelTypes = channelTypes;
+            this.limits = limits;
         }
 
         static OptionSpec from(
                 String name,
                 Argument<JdaCommandSource> parameter,
                 OptionType type,
-                List<ChannelType> channelTypes
+                List<ChannelType> channelTypes,
+                OptionLimits limits
         ) {
             return new OptionSpec(
                     name,
                     type,
                     parameter.getDescription().getValueOrElse("N/A"),
                     !parameter.isOptional(),
-                    channelTypes
+                    channelTypes,
+                    limits
             );
         }
 
@@ -381,19 +409,22 @@ final class SlashCommandMapper {
                 String name,
                 FlagArgument<JdaCommandSource> flag,
                 OptionType type,
-                List<ChannelType> channelTypes
+                List<ChannelType> channelTypes,
+                OptionLimits limits
         ) {
             return new OptionSpec(
                     name,
                     type,
                     flag.getDescription().getValueOrElse("N/A"),
                     false,
-                    channelTypes
+                    channelTypes,
+                    limits
             );
         }
 
-        void merge(Argument<JdaCommandSource> parameter, OptionType resolvedType) {
+        void merge(Argument<JdaCommandSource> parameter, OptionType resolvedType, OptionLimits otherLimits) {
             type = compatibleType(type, resolvedType);
+            mergeLimits(otherLimits);
             if (!channelTypes.isEmpty()) {
                 List<ChannelType> otherChannelTypes = mapChannelTypes(parameter);
                 if (!channelTypes.equals(otherChannelTypes)) {
@@ -404,6 +435,11 @@ final class SlashCommandMapper {
                                   ? parameter.getDescription().getValueOrElse("N/A")
                                   : description;
             required = required && !parameter.isOptional();
+        }
+
+        /** Whatever one of the usages accepts has to stay possible. */
+        void mergeLimits(OptionLimits otherLimits) {
+            limits = limits.or(otherLimits);
         }
 
         void markOptional() {
@@ -430,6 +466,10 @@ final class SlashCommandMapper {
             return channelTypes;
         }
 
+        OptionLimits limits() {
+            return limits;
+        }
+
         private OptionType compatibleType(OptionType first, OptionType other) {
             if (first == other) {
                 return first;
@@ -441,11 +481,12 @@ final class SlashCommandMapper {
     private record OptionsBuild(
             List<OptionData> options,
             List<String> invocationOrder,
-            Map<String, FlagArgument<JdaCommandSource>> flags
+            Map<String, FlagArgument<JdaCommandSource>> flags,
+            Map<String, OptionLimits> limits
     ) {
 
         Invocation invocation(List<String> path) {
-            return new Invocation(List.copyOf(path), invocationOrder, flags);
+            return new Invocation(List.copyOf(path), invocationOrder, flags, limits);
         }
     }
 
@@ -463,10 +504,16 @@ final class SlashCommandMapper {
     /**
      * What one slash invocation runs and which options it can carry.
      *
-     * @param path  the real names of the subcommands, which Discord may show joined with hyphens
-     * @param flags the options that only ever stand for a flag, keyed by option name
+     * @param path   the real names of the subcommands, which Discord may show joined with hyphens
+     * @param flags  the options that only ever stand for a flag, keyed by option name
+     * @param limits what the options accept, keyed by option name
      */
-    record Invocation(List<String> path, List<String> optionOrder, Map<String, FlagArgument<JdaCommandSource>> flags) {
+    record Invocation(
+            List<String> path,
+            List<String> optionOrder,
+            Map<String, FlagArgument<JdaCommandSource>> flags,
+            Map<String, OptionLimits> limits
+    ) {
 
     }
 
@@ -488,20 +535,23 @@ final class SlashCommandMapper {
             for (Argument<JdaCommandSource> parameter : parameters) {
                 String optionName = parameter.getName().toLowerCase();
                 flagOptions.remove(optionName);
+                OptionLimits limits = OptionLimits.of(parameter, parameter.type());
+                OptionType type = limits.typeFor(mapOptionType(parameter));
                 options.compute(optionName, (key, existing) -> {
                     if (existing == null) {
                         OptionSpec added = OptionSpec.from(
                                 optionName,
                                 parameter,
-                                mapOptionType(parameter),
-                                mapChannelTypes(parameter)
+                                type,
+                                mapChannelTypes(parameter),
+                                limits
                         );
                         if (newOptionsAreOptional) {
                             added.markOptional();
                         }
                         return added;
                     }
-                    existing.merge(parameter, mapOptionType(parameter));
+                    existing.merge(parameter, type, limits);
                     return existing;
                 });
                 seen.add(optionName);
@@ -534,22 +584,28 @@ final class SlashCommandMapper {
         void includeFlags(List<FlagArgument<JdaCommandSource>> flags) {
             for (FlagArgument<JdaCommandSource> flag : flags) {
                 String optionName = flag.getName().toLowerCase(Locale.ROOT);
-                options.computeIfAbsent(optionName, key -> {
-                    flagOptions.put(key, flag);
-                    return OptionSpec.flagOption(
-                            key,
-                            flag,
-                            mapFlagOptionType(flag),
-                            mapFlagChannelTypes(flag)
-                    );
-                });
+                OptionLimits limits = flag.isSwitch() ? OptionLimits.NONE : OptionLimits.of(flag, flag.flagData().inputType());
+                OptionSpec existing = options.get(optionName);
+                if (existing != null) {
+                    existing.mergeLimits(limits);
+                    continue;
+                }
+                flagOptions.put(optionName, flag);
+                options.put(optionName, OptionSpec.flagOption(
+                        optionName,
+                        flag,
+                        limits.typeFor(mapFlagOptionType(flag)),
+                        mapFlagChannelTypes(flag),
+                        limits
+                ));
             }
         }
 
-        OptionsBuild toOptions() {
+        OptionsBuild toOptions(int maxChoices) {
             List<OptionData> required = new ArrayList<>();
             List<OptionData> optional = new ArrayList<>();
             List<String> invocationOrder = new ArrayList<>(options.size());
+            Map<String, OptionLimits> limits = new LinkedHashMap<>();
 
             for (OptionSpec spec : options.values()) {
                 invocationOrder.add(spec.name());
@@ -557,6 +613,8 @@ final class SlashCommandMapper {
                 if (!spec.channelTypes().isEmpty()) {
                     option.setChannelTypes(spec.channelTypes().toArray(ChannelType[]::new));
                 }
+                spec.limits().applyTo(option, maxChoices);
+                limits.put(spec.name(), spec.limits());
                 if (spec.required()) {
                     required.add(option);
                 } else {
@@ -565,7 +623,7 @@ final class SlashCommandMapper {
             }
 
             required.addAll(optional);
-            return new OptionsBuild(required, invocationOrder, Map.copyOf(flagOptions));
+            return new OptionsBuild(required, invocationOrder, Map.copyOf(flagOptions), Map.copyOf(limits));
         }
 
         String description() {
