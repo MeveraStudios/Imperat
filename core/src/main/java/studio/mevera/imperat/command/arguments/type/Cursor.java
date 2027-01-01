@@ -1,10 +1,12 @@
 package studio.mevera.imperat.command.arguments.type;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.QuoteStyle;
 
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -221,6 +223,17 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
      */
     @NotNull
     String slice(int from, int to);
+
+    /**
+     * How the next token was quoted in the typed line, {@link QuoteStyle#UNKNOWN} if that is not known or no token is
+     * left.
+     *
+     * @since 4.6.0
+     */
+    @ApiStatus.Internal
+    default @NotNull QuoteStyle peekQuoteStyle() {
+        return QuoteStyle.UNKNOWN;
+    }
 
     /**
      * Returns the text that the tokens in the half-open range {@code [from, to)} come from, exactly as the

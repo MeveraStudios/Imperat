@@ -3,6 +3,7 @@ package studio.mevera.imperat.util;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
+import studio.mevera.imperat.context.QuoteStyle;
 import studio.mevera.imperat.context.TypedToken;
 
 import java.util.ArrayList;
@@ -89,7 +90,8 @@ public final class StringUtils {
                         builder.append(ch);
                         j++;
                     }
-                    toCollect.add(new TypedToken(builder.toString(), i, endQuoteIndex + 1));
+                    QuoteStyle style = c == SINGLE_QUOTE ? QuoteStyle.SINGLE : QuoteStyle.DOUBLE;
+                    toCollect.add(new TypedToken(builder.toString(), i, endQuoteIndex + 1, style));
                     i = endQuoteIndex;
                     builder = new StringBuilder();
                     continue;

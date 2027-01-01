@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.QuoteStyle;
 
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -127,6 +128,11 @@ final class CursorImpl<S extends CommandSource> implements Cursor<S> {
             builder.append(' ').append(tokens.get(i));
         }
         return builder.toString();
+    }
+
+    @Override
+    public @NotNull QuoteStyle peekQuoteStyle() {
+        return input == null || position >= tokens.size() ? QuoteStyle.UNKNOWN : input.quoteStyleAt(inputStart + position);
     }
 
     @Override
