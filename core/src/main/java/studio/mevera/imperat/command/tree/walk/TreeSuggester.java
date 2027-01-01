@@ -11,6 +11,7 @@ import studio.mevera.imperat.command.arguments.type.Cursor;
 import studio.mevera.imperat.command.tree.FlagValueDrain;
 import studio.mevera.imperat.command.tree.FlagValueSpans;
 import studio.mevera.imperat.command.tree.FlagValueSpans.NextToken;
+import studio.mevera.imperat.command.tree.HandlerAccess;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.ParseResult;
 import studio.mevera.imperat.command.tree.ParsedNode;
@@ -138,7 +139,7 @@ public final class TreeSuggester<S extends CommandSource> {
         }
 
         RawInputStream<S> stream = RawInputStream.newStream(context, consumedInput);
-        List<Candidate<S>> readings = readTypedInput(stream);
+        List<Candidate<S>> readings = readTypedInput(context, stream);
         if (readings.isEmpty()) {
             return suggestUnfinishedFlagValue(context, consumedInput).thenApply(prefixFilter);
         }
@@ -222,9 +223,9 @@ public final class TreeSuggester<S extends CommandSource> {
      * the cursor decides between them, so completion has to offer what any of them allows. Like the
      * parser, it does not leave a subcommand to read the line with another number of tokens.
      */
-    private List<Candidate<S>> readTypedInput(RawInputStream<S> stream) {
+    private List<Candidate<S>> readTypedInput(SuggestionContext<S> context, RawInputStream<S> stream) {
         FlagValueSpans<S> spans = stream.flagValueSpans();
-        Candidate<S> declared = findBestCandidate(stream);
+        Candidate<S> declared = findBestCandidate(context, stream);
         if (!spans.hasAlternatives()) {
             return declared == null ? List.of() : List.of(declared);
         }
@@ -235,7 +236,7 @@ public final class TreeSuggester<S extends CommandSource> {
         }
         spans.tryAlternatives();
         do {
-            Candidate<S> alternative = findBestCandidate(stream.copyAndSetAtIndex(-1));
+            Candidate<S> alternative = findBestCandidate(context, stream.copyAndSetAtIndex(-1));
             if (alternative != null && isCleanReading(alternative, stream.size())
                         && (declared == null || WalkScoring.commandLiterals(alternative) >= WalkScoring.commandLiterals(declared))) {
                 readings.putIfAbsent(positionOf(alternative), alternative);
@@ -248,18 +249,35 @@ public final class TreeSuggester<S extends CommandSource> {
         return List.copyOf(readings.values());
     }
 
-    private @Nullable Candidate<S> findBestCandidate(RawInputStream<S> stream) {
+    private @Nullable Candidate<S> findBestCandidate(SuggestionContext<S> context, RawInputStream<S> stream) {
         int totalTokens = stream.size();
         List<Candidate<S>> candidates = new ArrayList<>();
         try {
-            traverseForCompletion(root, stream, new ArrayList<>(), candidates);
+            traverseForCompletion(context, root, stream, new ArrayList<>(), candidates);
         } catch (CommandException ignored) {
             return null;
         }
+        Comparator<Candidate<S>> byScore = Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens));
+        candidates.removeIf(c -> WalkScoring.hasUnacceptable(c.chain()));
+        Candidate<S> best = candidates.stream().max(byScore).orElse(null);
+        if (best == null || isOpenToSource(context, best)) {
+            return best;
+        }
+        // Another overload of the same subcommand may take this kind of source, and read the same tokens. Or they are a
+        // subcommand, with an argument that is not valid yet, and not the text beside it that only others can write.
+        List<String> subcommands = commandChainFromParsedPath(best.chain());
         return candidates.stream()
-                       .filter(c -> !WalkScoring.hasUnacceptable(c.chain()))
-                       .max(Comparator.comparingInt(c -> WalkScoring.scoreCandidate(c, totalTokens)))
-                       .orElse(null);
+                       .filter(c -> isSameOrDeeper(c, best, subcommands) && isOpenToSource(context, c))
+                       .max(byScore)
+                       .orElse(best);
+    }
+
+    private boolean isSameOrDeeper(Candidate<S> candidate, Candidate<S> best, List<String> subcommandsOfBest) {
+        List<String> subcommands = commandChainFromParsedPath(candidate.chain());
+        int depth = subcommandsOfBest.size();
+        return subcommands.size() == depth
+                       ? candidate.consumedIndex() >= best.consumedIndex() && subcommands.equals(subcommandsOfBest)
+                       : subcommands.size() > depth && subcommands.subList(0, depth).equals(subcommandsOfBest);
     }
 
     private boolean isCleanReading(Candidate<S> candidate, int totalTokens) {
@@ -314,14 +332,17 @@ public final class TreeSuggester<S extends CommandSource> {
             ArgumentInput beforeFlag = ArgumentInput.empty();
             beforeFlag.addAll(typedInput.subList(0, flagIndex));
             RawInputStream<S> stream = RawInputStream.newStream(context, beforeFlag);
-            List<Candidate<S>> readings = readTypedInput(stream);
+            List<Candidate<S>> readings = readTypedInput(context, stream);
             if (readings.isEmpty()) {
                 continue;
             }
             Candidate<S> reading = readings.getFirst();
             Node<S> currentNode = currentNode(reading).getDelegate();
             FlagArgument<S> flag = resolveFlagInScopes(
-                    context, effectivePathways(currentNode, commandChainFromParsedPath(reading.chain())), typedInput.get(flagIndex)
+                    context,
+                    currentNode,
+                    effectivePathways(currentNode, commandChainFromParsedPath(reading.chain())),
+                    typedInput.get(flagIndex)
             );
             if (flag == null) {
                 // Not a flag but a value that looks like one, e.g. the coordinate -5.
@@ -359,7 +380,7 @@ public final class TreeSuggester<S extends CommandSource> {
         String valuePartial = prefix.substring(eq + 1);
 
         FlagArgument<S> flag = resolveFlagInScopes(
-                context, effectivePathways(currentNode, commandChain), head
+                context, currentNode, effectivePathways(currentNode, commandChain), head
         );
         if (flag == null || flag.isSwitch()) {
             return ProviderQuery.nothing();
@@ -401,6 +422,7 @@ public final class TreeSuggester<S extends CommandSource> {
     }
 
     private void traverseForCompletion(
+            SuggestionContext<S> context,
             Node<S> node,
             RawInputStream<S> stream,
             List<ParsedNode<S>> path,
@@ -408,12 +430,49 @@ public final class TreeSuggester<S extends CommandSource> {
     ) throws CommandException {
         int saved = stream.getRawIndex();
 
-        ParsedNode<S> parsed = parseNodeForCompletion(node, stream, commandChainForNode(path, node));
+        List<String> commandChain = commandChainForNode(path, node);
+        List<Argument<S>> optionals = List.copyOf(node.getOptionalArguments());
+        ParsedNode<S> parsed = parseNodeForCompletion(node, optionals, stream, commandChain);
         if (parsed == null) {
             stream.setRawIndex(saved);
             return;
         }
 
+        Argument<S> closed = findClosedOptional(context, parsed);
+        if (closed != null) {
+            // The same words may be a subcommand that the source can use. At the root they run as that, too.
+            int afterOptionals = stream.getRawIndex();
+            stream.setRawIndex(saved);
+            List<Argument<S>> usable = optionals.subList(0, optionals.indexOf(closed));
+            ParsedNode<S> withoutClosed = parseNodeForCompletion(node, usable, stream, commandChain);
+            if (withoutClosed != null) {
+                continueForCompletion(context, withoutClosed, stream, path, candidates);
+            }
+            stream.setRawIndex(afterOptionals);
+        }
+        continueForCompletion(context, parsed, stream, path, candidates);
+        stream.setRawIndex(saved);
+    }
+
+    /** The first optional argument that {@code parsed} read a word for, although it is not open to the source. */
+    private @Nullable Argument<S> findClosedOptional(SuggestionContext<S> context, ParsedNode<S> parsed) {
+        Node<S> node = parsed.getDelegate();
+        for (Argument<S> optional : node.getOptionalArguments()) {
+            if (parsed.getParseResults().containsKey(optional.getName()) && !isOptionalOpenToSource(context, node, optional)) {
+                return optional;
+            }
+        }
+        return null;
+    }
+
+    private void continueForCompletion(
+            SuggestionContext<S> context,
+            ParsedNode<S> parsed,
+            RawInputStream<S> stream,
+            List<ParsedNode<S>> path,
+            List<Candidate<S>> candidates
+    ) throws CommandException {
+        Node<S> node = parsed.getDelegate();
         path.add(parsed);
         int afterParse = stream.getRawIndex();
 
@@ -423,17 +482,18 @@ public final class TreeSuggester<S extends CommandSource> {
         if (stream.hasNext()) {
             for (Node<S> child : node.getChildren()) {
                 int childSaved = stream.getRawIndex();
-                traverseForCompletion(child, stream, path, candidates);
+                traverseForCompletion(context, child, stream, path, candidates);
                 stream.setRawIndex(childSaved);
             }
         }
 
         path.remove(path.size() - 1);
-        stream.setRawIndex(saved);
     }
 
+    /** @param optionals the optional arguments of {@code node} that may take a word */
     private @Nullable ParsedNode<S> parseNodeForCompletion(
             Node<S> node,
+            List<Argument<S>> optionals,
             RawInputStream<S> inputStream,
             List<String> commandChain
     ) {
@@ -446,7 +506,7 @@ public final class TreeSuggester<S extends CommandSource> {
             parseResultMap.put(node.getMainArgument().getName(), mainParse);
         }
 
-        Iterator<? extends Argument<S>> optionalsIterator = node.getOptionalArguments().iterator();
+        Iterator<Argument<S>> optionalsIterator = optionals.iterator();
 
         while (inputStream.hasNext()) {
             String peek = inputStream.next();
@@ -747,7 +807,9 @@ public final class TreeSuggester<S extends CommandSource> {
     ) {
         Argument<S> currentMain = currentNode.getMainArgument();
         if (isGreedyArgument(currentMain)) {
-            addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), included, target, true);
+            if (isOpenToSource(context, currentNode)) {
+                addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), included, target, true);
+            }
             return;
         }
 
@@ -766,12 +828,10 @@ public final class TreeSuggester<S extends CommandSource> {
         if (!unresolvedOptionals.isEmpty()) {
             if (overlapEnabled) {
                 for (Argument<S> optional : unresolvedOptionals) {
-                    addArgumentProviderSuggestions(context, optional, currentNode.getOriginalPathway(), included, target, false);
+                    addOptionalSuggestions(context, optional, currentNode, included, target);
                 }
             } else {
-                addArgumentProviderSuggestions(
-                        context, unresolvedOptionals.getFirst(), currentNode.getOriginalPathway(), included, target, false
-                );
+                addOptionalSuggestions(context, unresolvedOptionals.getFirst(), currentNode, included, target);
             }
             addChildrenSuggestions(context, currentNode, included, target);
             return;
@@ -779,6 +839,18 @@ public final class TreeSuggester<S extends CommandSource> {
 
         if (currentNode.getOptionalArguments().isEmpty()) {
             addChildrenSuggestions(context, currentNode, included, target);
+        }
+    }
+
+    private void addOptionalSuggestions(
+            SuggestionContext<S> context,
+            Argument<S> optional,
+            Node<S> node,
+            Predicate<? super Argument<S>> included,
+            List<CompletableFuture<List<String>>> target
+    ) {
+        if (isOptionalOpenToSource(context, node, optional)) {
+            addArgumentProviderSuggestions(context, optional, node.getOriginalPathway(), included, target, false);
         }
     }
 
@@ -797,7 +869,35 @@ public final class TreeSuggester<S extends CommandSource> {
         target.add(inOrder(answers).thenApply(TreeSuggester::withoutDuplicates));
     }
 
+    /** Whether a handler at or below {@code node} takes this kind of source, see {@link HandlerAccess}. */
+    private boolean isOpenToSource(SuggestionContext<S> context, Node<S> node) {
+        return isOpenToSource(context, HandlerAccess.of(imperatConfig, node));
+    }
+
+    private boolean isOpenToSource(SuggestionContext<S> context, HandlerAccess<S> handlers) {
+        return handlers.isOpenTo(context.source(), pathway -> hasSuggestionPermission(context, pathway));
+    }
+
+    private boolean isOpenToSource(SuggestionContext<S> context, Candidate<S> candidate) {
+        ParsedNode<S> current = currentNode(candidate);
+        return isOpenToSource(context, current.getDelegate()) && findClosedOptional(context, current) == null;
+    }
+
+    private boolean isOptionalOpenToSource(SuggestionContext<S> context, Node<S> node, Argument<S> optional) {
+        return isOpenToSource(context, HandlerAccess.ofOptional(imperatConfig, node, optional));
+    }
+
+    private boolean isFlagOpenToSource(
+            SuggestionContext<S> context, Node<S> node, CommandPathway<S> pathway, FlagArgument<S> flag
+    ) {
+        return isOpenToSource(context, HandlerAccess.ofFlag(imperatConfig, node, flag.getName(), List.of(pathway)));
+    }
+
     private boolean isChildSuggestionVisible(SuggestionContext<S> context, Node<S> child) {
+        return isChildSuggestionPermitted(context, child) && isOpenToSource(context, child);
+    }
+
+    private boolean isChildSuggestionPermitted(SuggestionContext<S> context, Node<S> child) {
         Argument<S> main = child.getMainArgument();
         if (!main.isCommand()) {
             return isSuggestionVisible(context, main, child.getOriginalPathway());
@@ -889,7 +989,7 @@ public final class TreeSuggester<S extends CommandSource> {
                 if (usedFlags.contains(flag.getName().toLowerCase(Locale.ROOT))) {
                     continue;
                 }
-                if (!isSuggestionVisible(context, flag, pathway)) {
+                if (!isSuggestionVisible(context, flag, pathway) || !isFlagOpenToSource(context, currentNode, pathway, flag)) {
                     continue;
                 }
 
@@ -958,7 +1058,7 @@ public final class TreeSuggester<S extends CommandSource> {
             if (token == null || !Patterns.isInputFlag(token)) {
                 continue;
             }
-            FlagArgument<S> flag = resolveFlagInScopes(context, pathways, token);
+            FlagArgument<S> flag = resolveFlagInScopes(context, currentNode, pathways, token);
             if (flag == null && extractFlagsForNode(currentNode, token, commandChain).isEmpty()) {
                 // Not a flag but a value that looks like one, e.g. the coordinate -5.
                 continue;
@@ -994,22 +1094,34 @@ public final class TreeSuggester<S extends CommandSource> {
         return null;
     }
 
+    /**
+     * The flag that {@code flagInput} stands for at {@code node}: that of a handler for the source, or else one that only
+     * matters to a subcommand, see {@link HandlerAccess#ofFlag}.
+     */
     private @Nullable FlagArgument<S> resolveFlagInScopes(
             SuggestionContext<S> context,
+            Node<S> node,
             List<CommandPathway<S>> pathways,
             String flagInput
     ) {
+        FlagArgument<S> ofSubcommand = null;
         for (CommandPathway<S> pathway : pathways) {
             if (!hasSuggestionPermission(context, pathway)) {
                 continue;
             }
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
-                if (flag.flagData().acceptsInput(flagInput)) {
+                if (!flag.flagData().acceptsInput(flagInput)) {
+                    continue;
+                }
+                if (isOpenToSource(context, HandlerAccess.of(imperatConfig, List.of(pathway)))) {
                     return flag;
+                }
+                if (ofSubcommand == null && isFlagOpenToSource(context, node, pathway, flag)) {
+                    ofSubcommand = flag;
                 }
             }
         }
-        return null;
+        return ofSubcommand;
     }
 
     private CompletableFuture<List<String>> collectFlagValueSuggestions(

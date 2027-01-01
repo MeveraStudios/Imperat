@@ -10,6 +10,7 @@ import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -56,20 +57,24 @@ final class ProjectionBuilder {
         List<CommandPathway<S>> scopes = resolvePathwayScopes(rootCommand, scopeNode);
 
         // Preserve insertion order while de-duping by canonical name.
-        Map<String, ProjectedFlag<S>> byName = new LinkedHashMap<>();
+        Map<String, FlagArgument<S>> byName = new LinkedHashMap<>();
+        Map<String, List<CommandPathway<S>>> declaringPathways = new HashMap<>();
         for (CommandPathway<S> pathway : scopes) {
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
                 String key = flag.getName().toLowerCase(Locale.ROOT);
-                if (byName.containsKey(key)) {
-                    continue;
-                }
-                List<String> aliases = new ArrayList<>();
-                aliases.add(flag.getName());
-                aliases.addAll(flag.flagData().aliases());
-                byName.put(key, new ProjectedFlag<>(flag, aliases, flag.isSwitch(), pathway));
+                byName.putIfAbsent(key, flag);
+                declaringPathways.computeIfAbsent(key, ignored -> new ArrayList<>()).add(pathway);
             }
         }
-        return new ArrayList<>(byName.values());
+
+        List<ProjectedFlag<S>> flags = new ArrayList<>();
+        byName.forEach((key, flag) -> {
+            List<String> aliases = new ArrayList<>();
+            aliases.add(flag.getName());
+            aliases.addAll(flag.flagData().aliases());
+            flags.add(new ProjectedFlag<>(flag, aliases, flag.isSwitch(), declaringPathways.get(key)));
+        });
+        return flags;
     }
 
     private static <S extends CommandSource> List<CommandPathway<S>> resolvePathwayScopes(Command<S> rootCommand, Node<S> scopeNode) {

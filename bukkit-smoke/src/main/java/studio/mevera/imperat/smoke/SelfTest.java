@@ -65,6 +65,7 @@ final class SelfTest implements Listener {
         checkSuggestions(server, "execute run ", "-behind-execute-run");
         checkProviderSuggestions();
         checkPermission();
+        checkSenderType();
         checkArgumentNamedSwitch();
         checkLateRegistration();
         checkCreationAfterStartup();
@@ -136,6 +137,27 @@ final class SelfTest implements Listener {
         } finally {
             revoked.remove();
         }
+    }
+
+    private void checkSenderType() {
+        report.check("sender-type-shows-subcommand", () -> requireEquals(true, brigadier.showsSubcommand("smoke", "maintenance")));
+        report.check("sender-type-hides-subcommand", () -> requireEquals(false, brigadier.showsSubcommand("smoke", "fly")));
+        report.check("sender-type-suggestions", () -> {
+            var console = imperat.wrapSender(Bukkit.getConsoleSender());
+            requireEquals(List.of("maintenance"), imperat.autoComplete(console, "smoke m").join());
+            requireEquals(List.of("future"), imperat.autoComplete(console, "smoke f").join());
+            requireEquals(List.of("status"), imperat.autoComplete(console, "smokefly ").join());
+        });
+        report.check("sender-type-hides-argument-beside-subcommand", () -> {
+            requireEquals(true, brigadier.showsSubcommand("smokefly", "status"));
+            requireEquals(false, brigadier.showsSubcommand("smokefly", "speed"));
+            requireEquals(List.of("status"), brigadier.suggest("smokefly "));
+        });
+        report.check("sender-type-keeps-flags-of-subcommand", () -> {
+            var console = imperat.wrapSender(Bukkit.getConsoleSender());
+            requireEquals(List.of("-brief"), imperat.autoComplete(console, "smokefly status ").join());
+            requireEquals(List.of("-brief"), brigadier.suggest("smokefly status "));
+        });
     }
 
     private void checkArgumentNamedSwitch() {

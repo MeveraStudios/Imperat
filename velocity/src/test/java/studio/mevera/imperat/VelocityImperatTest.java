@@ -239,6 +239,16 @@ final class VelocityImperatTest {
         assertThat(proxy.suggest(ann, "friend add Bob hello -s")).contains("-silent");
     }
 
+    @Test
+    void completesOnlyWhatTheKindOfSenderCanRun() {
+        imperat.registerCommand(new SendCommand());
+
+        assertThat(proxy.suggest(ann, "send ")).containsExactly("to");
+        assertThat(proxy.suggest(proxy.console, "send ")).containsExactlyInAnyOrder("to", "console");
+        assertThat(proxy.suggest(ann, "friend ")).contains("whoami");
+        assertThat(proxy.suggest(proxy.console, "friend ")).contains("list").doesNotContain("whoami");
+    }
+
     // ---------------------------------------------------------------- the platform
 
     @Test

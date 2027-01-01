@@ -4,6 +4,7 @@ import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.annotations.types.Greedy;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.ParseOrder;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
@@ -60,15 +61,19 @@ public final class SameNamedOverloadsCmd {
     ) {
     }
 
+    /** The order decides which of them gets a number. Without one it is that of the JVM, which varies. */
     @SubCommand("taken")
+    @ParseOrder(1)
     public void toggleTaken(BukkitCommandSource source, @Named("text") Boolean on) {
     }
 
     @SubCommand("taken")
+    @ParseOrder(2)
     public void countTaken(BukkitCommandSource source, @Named("text_2") Integer count) {
     }
 
     @SubCommand("taken")
+    @ParseOrder(3)
     public void addTaken(BukkitCommandSource source, @Named("text") @Greedy String text) {
     }
 
