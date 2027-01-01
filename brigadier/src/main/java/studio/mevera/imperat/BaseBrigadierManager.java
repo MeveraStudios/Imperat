@@ -42,6 +42,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -191,7 +192,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
         executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
-            ((RequiredArgumentBuilder<BS, ?>) childBuilder).suggests(
+            suggestIfUsable(
+                    (RequiredArgumentBuilder<BS, ?>) childBuilder,
                     isGreedy
                             ? createGreedyDelegateProvider(
                                     rootCommand,
@@ -303,7 +305,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String headName = partNames != null ? partNames[0] : main.getName();
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
         head.requires(visibility::test);
-        head.suggests(positionalSuggestions(rootCommand, parentScope, main));
+        suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main));
         executor(rootCommand, head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
@@ -349,7 +351,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                         : argument.getName() + "_part" + (i + 1);
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
             filler.requires(visibility::test);
-            filler.suggests(createSuggestionProvider(rootCommand, argument));
+            suggestIfUsable(filler, createSuggestionProvider(rootCommand, argument));
             executor(rootCommand, filler);
             fillers.add(filler);
         }
@@ -407,6 +409,17 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         builder.requires(onSource(nodeVisibility(rootCommand, projected))::test);
         return builder;
+    }
+
+    /**
+     * Sets the suggestions of {@code builder}, which has its requirement already. Brigadier itself asks every node for
+     * suggestions, also those that the source cannot use.
+     */
+    private static <BS> void suggestIfUsable(RequiredArgumentBuilder<BS, ?> builder, SuggestionProvider<BS> suggestions) {
+        var requirement = builder.getRequirement();
+        builder.suggests((context, suggestionsBuilder) -> requirement.test(context.getSource())
+                                                                  ? suggestions.getSuggestions(context, suggestionsBuilder)
+                                                                  : Suggestions.empty());
     }
 
     private Predicate<Object> onSource(Predicate<S> requirement) {
@@ -873,7 +886,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires(visibility::test);
-        optionalBuilder.suggests(
+        suggestIfUsable(
+                optionalBuilder,
                 !scopeHasGreedyChild(scope) && textAt(new ScopePosition<>(scope, optionalIndex)) != null
                         ? textAndFlagSuggestions(rootCommand, scope, optional)
                         : positionalSuggestions(rootCommand, scope, optional)
@@ -1083,10 +1097,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             valueLengths.remove(0);
             // A flag that nobody knows gets one token.
             valueLengths.add(1);
-            this.flagVisibilities = flags.stream().map(flag -> flagVisibility(command, flag)).toList();
-            this.handlers = HandlerAccess.of(
-                    dispatcher.config(), flags.stream().flatMap(flag -> flag.declaringPathways().stream()).distinct().toList()
-            );
+            Map<ProjectedFlag<S>, HandlerAccess<S>> handlersByFlag = new LinkedHashMap<>();
+            flagScopes.forEach(scope -> scope.flags().forEach(flag -> handlersByFlag.put(flag, handlersOf(flag, scope))));
+            this.flagVisibilities = flags.stream().map(flag -> flagVisibility(command, flag, handlersByFlag.get(flag))).toList();
+            this.handlers = HandlerAccess.ofAll(dispatcher.config(), handlersByFlag.values());
             this.textVisibilities = positions.stream()
                                             .filter(position -> textAt(position) != null)
                                             .map(position -> optionalVisibility(command, textAt(position), position.scope()))
@@ -1169,7 +1183,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         ) {
             RequiredArgumentBuilder<BS, ?> builder = RequiredArgumentBuilder.argument(name, type);
             builder.requires(this::isUsable);
-            builder.suggests(suggestions);
+            suggestIfUsable(builder, suggestions);
             executor(command, builder);
             return builder;
         }
@@ -1457,8 +1471,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return starts.contains(0) || starts.stream().anyMatch(start -> typed.substring(start).stripLeading().indexOf(' ') < 0);
     }
 
-    private Predicate<S> flagVisibility(Command<S> rootCommand, ProjectedFlag<S> flag) {
-        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), flag.declaringPathways());
+    private HandlerAccess<S> handlersOf(ProjectedFlag<S> flag, ProjectedNode<S> scope) {
+        return HandlerAccess.ofFlag(dispatcher.config(), scope.sourceNode(), flag.name(), flag.declaringPathways());
+    }
+
+    private Predicate<S> flagVisibility(Command<S> rootCommand, ProjectedFlag<S> flag, HandlerAccess<S> handlers) {
         return source -> isFlagPermitted(rootCommand, flag, source) && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
     }
 

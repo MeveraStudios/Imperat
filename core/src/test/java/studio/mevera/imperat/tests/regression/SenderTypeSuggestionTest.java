@@ -24,6 +24,7 @@ import studio.mevera.imperat.tests.TestImperatConfig;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Completion leaves out what only another kind of sender can run, as far as that is certain. */
@@ -36,6 +37,10 @@ class SenderTypeSuggestionTest {
 
     /** Only players have one, and the provider says so. */
     public record Account(String owner) {
+    }
+
+    /** Only the console has one, and the provider says so. */
+    public record Terminal(String name) {
     }
 
     /** Only players have one, but nobody says so before the command runs. */
@@ -83,6 +88,7 @@ class SenderTypeSuggestionTest {
                               }
                               return new Account("Ann");
                           }))
+                          .sourceProvider(Terminal.class, SourceProvider.onlyFor(TestCommandSource::isConsole, source -> new Terminal("tty")))
                           .sourceProvider(Session.class, source -> {
                               asked.incrementAndGet();
                               throw new NotAPlayer();
@@ -293,6 +299,169 @@ class SenderTypeSuggestionTest {
         // The console is not told that a name fits in here, but it is read as before.
         imperat.execute(console, "plot home list");
         assertThat(console.messages).containsExactly("listed");
+    }
+
+    @RootCommand("backup")
+    public static class Backup {
+
+        @Execute
+        public void start(Terminal terminal, @Optional @Named("reason") @Suggest("update") String reason, @Switch("silent") boolean silent) {
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @Switch("silent") boolean silent, @Switch("all") boolean all) {
+            source.sendMsg("listed, silent: " + silent);
+        }
+
+        @SubCommand("show")
+        public void show(TestCommandSource source, @Named("name") @Suggest("monday") String name, @Flag("format") @Suggest("json") String format) {
+        }
+
+        @SubCommand("drop")
+        public void drop(TestCommandSource source, @Named("number") @Suggest("1") int number, @Switch("silent") boolean silent) {
+        }
+    }
+
+    /** The same the other way round, and the text takes the rest of the line. */
+    @RootCommand("diary")
+    public static class Diary {
+
+        @Execute
+        public void write(Account account, @Optional @Greedy @Named("text") @Suggest("dear diary") String text, @Switch("silent") boolean silent) {
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source, @Switch("silent") boolean silent, @Switch("all") boolean all) {
+            source.sendMsg("listed, silent: " + silent);
+        }
+
+        @SubCommand("show")
+        public void show(TestCommandSource source, @Named("name") @Suggest("monday") String name, @Flag("format") @Suggest("json") String format) {
+        }
+
+        @SubCommand("drop")
+        public void drop(TestCommandSource source, @Named("number") @Suggest("1") int number, @Switch("silent") boolean silent) {
+        }
+    }
+
+    /** The name of a subcommand is no value of an optional argument that the sender does not have. */
+    @Test
+    void behindASubcommandIsWhatBelongsToTheSubcommand() {
+        imperat.registerCommand(new Backup());
+        imperat.registerCommand(new Diary());
+
+        Map.of("backup", player, "diary", console).forEach((command, sender) -> {
+            assertThat(complete(sender, command + " list ")).containsExactlyInAnyOrder("-silent", "-all");
+            assertThat(complete(sender, command + " list -")).containsExactlyInAnyOrder("-silent", "-all");
+            assertThat(complete(sender, command + " list -silent ")).containsExactly("-all");
+            assertThat(complete(sender, command + " show ")).contains("monday", "-format");
+            assertThat(complete(sender, command + " show monday ")).containsExactly("-format");
+            assertThat(complete(sender, command + " show monday -format ")).containsExactly("json");
+            assertThat(complete(sender, command + " show monday -format=")).containsExactly("-format=json");
+            assertThat(complete(sender, command + " drop 1 ")).containsExactly("-silent");
+            assertThat(complete(sender, command + " drop one ")).containsExactly("-silent");
+            assertThat(complete(sender, command + " lis")).containsExactly("list");
+            assertThat(complete(sender, command + " other ")).doesNotContain("-all", "update", "dear diary");
+
+            imperat.execute(sender, command + " list -silent");
+            assertThat(sender.messages).containsExactly("listed, silent: true");
+        });
+    }
+
+    @Test
+    void whoeverHasTheOptionalArgumentGetsTheSameAsBefore() {
+        imperat.registerCommand(new Backup());
+        imperat.registerCommand(new Diary());
+
+        assertThat(complete(console, "backup ")).containsExactlyInAnyOrder("update", "list", "show", "drop", "-silent");
+        assertThat(complete(console, "backup list ")).containsExactly("-silent");
+        assertThat(complete(console, "backup update -")).containsExactly("-silent");
+        assertThat(complete(player, "diary ")).contains("dear diary", "list", "show", "drop", "-silent");
+        assertThat(complete(player, "diary list ")).containsExactly("-silent");
+    }
+
+    @RootCommand("region")
+    public static class Regions {
+
+        @SubCommand("set")
+        public static class Set {
+
+            @Execute
+            public void set(Terminal terminal, @Optional @Named("value") @Suggest("on") String value, @Switch("silent") boolean silent) {
+            }
+
+            @SubCommand("color")
+            public void color(TestCommandSource source, @Named("color") @Suggest("red") String color, @Switch("silent") boolean silent) {
+            }
+        }
+    }
+
+    @Test
+    void thatIsSoForTheArgumentsOfASubcommandToo() {
+        imperat.registerCommand(new Regions());
+
+        assertThat(complete(player, "region set ")).containsExactlyInAnyOrder("color", "-silent");
+        assertThat(complete(player, "region set color ")).containsExactlyInAnyOrder("red", "-silent");
+        assertThat(complete(player, "region set color red ")).containsExactly("-silent");
+    }
+
+    @RootCommand("export")
+    public static class Export {
+
+        @Execute
+        public void all(Terminal terminal, @Switch("silent") boolean silent, @Flag("format") @Suggest("json") String format, @Switch("force") boolean force) {
+        }
+
+        @SubCommand("mine")
+        public void mine(TestCommandSource source, @Switch("silent") boolean silent, @Flag("format") @Suggest("yaml") String format) {
+            source.sendMsg("exported, silent: " + silent + ", format: " + format);
+        }
+
+        @SubCommand("secret")
+        @Permission("export.secret")
+        public void secret(TestCommandSource source, @Switch("force") boolean force) {
+        }
+    }
+
+    /** Imperat takes the flags of a subcommand in front of its name as well. */
+    @Test
+    void aSubcommandThatHasTheFlagIsAHandlerOfIt() {
+        imperat.registerCommand(new Export());
+
+        assertThat(complete(player, "export ")).containsExactlyInAnyOrder("mine", "-silent", "-format");
+        assertThat(complete(player, "export -silent ")).containsExactlyInAnyOrder("mine", "-format");
+        assertThat(complete(player, "export -format ")).containsExactly("json");
+        assertThat(complete(player, "export -format=")).containsExactly("-format=json");
+
+        imperat.execute(player, "export -silent -format yaml mine");
+        assertThat(player.messages).containsExactly("exported, silent: true, format: yaml");
+
+        player.withPerm("export.secret");
+        assertThat(complete(player, "export ")).contains("-force", "secret");
+    }
+
+    @RootCommand("import")
+    public static class Import {
+
+        @Execute
+        public void all(Terminal terminal, @Flag("format") @Suggest("json") String format) {
+        }
+
+        @Execute
+        public void own(Account account, @Named("name") @Suggest("mine") String name, @Flag("format") @Suggest("yaml") String format) {
+        }
+
+        @SubCommand("preview")
+        public void preview(TestCommandSource source, @Flag("format") String format) {
+        }
+    }
+
+    @Test
+    void theFlagOfAHandlerForTheSourceComesBeforeThatOfAnother() {
+        imperat.registerCommand(new Import());
+
+        assertThat(complete(player, "import -format ")).containsExactly("yaml");
+        assertThat(complete(console, "import -format ")).containsExactly("json");
     }
 
     @RootCommand("shop")

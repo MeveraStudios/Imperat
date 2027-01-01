@@ -17,7 +17,9 @@ import studio.mevera.imperat.providers.SourceProvider;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -112,10 +114,43 @@ public final class HandlerAccess<S extends CommandSource> {
         }
 
         Set<String> inheritable = known.stream().skip(position).map(Argument::getName).collect(Collectors.toSet());
-        List<CommandPathway<S>> below = new ArrayList<>();
-        node.getChildren().forEach(child -> addPathways(child, below));
-        below.stream().filter(pathway -> mayInherit(pathway, inheritable)).forEach(pathways::add);
+        pathwaysBelow(node).filter(pathway -> mayInherit(pathway, inheritable)).forEach(pathways::add);
         return of(config, pathways);
+    }
+
+    /**
+     * For the handlers that the flag called {@code name} has a use for at {@code node}: the given ones, which declare it
+     * there, and those below that have such a flag too or inherit it. A flag is read in front of the name of its
+     * subcommand as well.
+     *
+     * @param declaring the pathways whose flags are known at {@code node} and that have this one
+     */
+    public static <S extends CommandSource> @NotNull HandlerAccess<S> ofFlag(
+            @NotNull ImperatConfig<S> config,
+            @NotNull Node<S> node,
+            @NotNull String name,
+            @NotNull Collection<CommandPathway<S>> declaring
+    ) {
+        Set<CommandPathway<S>> pathways = Collections.newSetFromMap(new IdentityHashMap<>());
+        pathways.addAll(declaring);
+        Stream<CommandPathway<S>> others = pathwaysBelow(node)
+                .filter(pathway -> hasFlag(pathway, name) || mayInherit(pathway, Set.of(name)))
+                .filter(pathways::add);
+        return of(config, Stream.concat(declaring.stream(), others).toList());
+    }
+
+    /**
+     * For every handler that one of the given instances is for.
+     */
+    public static <S extends CommandSource> @NotNull HandlerAccess<S> ofAll(
+            @NotNull ImperatConfig<S> config,
+            @NotNull Collection<HandlerAccess<S>> parts
+    ) {
+        return new HandlerAccess<>(config, parts.stream().flatMap(part -> part.handlers.stream()).distinct().toList());
+    }
+
+    private static boolean hasFlag(CommandPathway<?> pathway, String name) {
+        return pathway.getFlagExtractor().getRegisteredFlags().stream().anyMatch(flag -> flag.getName().equalsIgnoreCase(name));
     }
 
     /** What a handler without a method asks the context for is not known. */
@@ -123,6 +158,12 @@ public final class HandlerAccess<S extends CommandSource> {
         MethodElement method = pathway.getMethodElement();
         return method == null || method.getParameters().stream().anyMatch(parameter ->
                 parameter.isAnnotationPresent(InheritedArg.class) && names.contains(parameter.getName()));
+    }
+
+    private static <S extends CommandSource> Stream<CommandPathway<S>> pathwaysBelow(Node<S> node) {
+        List<CommandPathway<S>> below = new ArrayList<>();
+        node.getChildren().forEach(child -> addPathways(child, below));
+        return below.stream();
     }
 
     private static <S extends CommandSource> void addPathways(Node<S> node, List<CommandPathway<S>> pathways) {

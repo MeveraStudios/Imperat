@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.tree.CommandNode;
 import io.papermc.paper.brigadier.NullCommandSender;
 import org.bukkit.OfflinePlayer;
@@ -470,6 +472,114 @@ class BukkitBrigadierSenderTypeTest {
 
         imperat.execute(imperat.wrapSender(console), "kit starter delete");
         assertEquals("starter", kit.deleted);
+    }
+
+    @RootCommand("backup")
+    public static class Backup {
+
+        @Execute
+        public void start(
+                ConsoleCommandSender console,
+                @Optional @Named("reason") @studio.mevera.imperat.annotations.types.SuggestionProvider(Reasons.class) String reason,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("list")
+        public void list(BukkitCommandSource source, @Switch("silent") boolean silent, @Switch("all") boolean all) {
+        }
+    }
+
+    /** For the other kind of sender, and with text that takes the rest of the line. */
+    @RootCommand("diary")
+    public static class Diary {
+
+        @Execute
+        public void write(
+                Player player,
+                @Optional @Greedy @Named("text") @studio.mevera.imperat.annotations.types.SuggestionProvider(Reasons.class) String text,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("list")
+        public void list(BukkitCommandSource source, @Switch("silent") boolean silent, @Switch("all") boolean all) {
+        }
+    }
+
+    @Test
+    void flagsBehindASubcommandStayForWhoeverLacksTheArgumentBesideIt() {
+        for (Object command : List.of(new Backup(), new Diary())) {
+            CommandSender sender = command instanceof Backup ? player : console;
+            var tree = tree(command);
+            String list = tree.getName() + " list ";
+
+            assertEquals(List.of("flag", "switch"), visible(tree, sender, "list"));
+            for (String line : List.of(list, list + "-")) {
+                assertEquals(List.of("-all", "-silent"), completions(sender, line));
+                assertEquals(List.of("-all", "-silent"), serverCompletions(tree, sender, line));
+            }
+            assertEquals(List.of("-all"), serverCompletions(tree, sender, list + "-silent "));
+        }
+    }
+
+    /** The server completes a line with every node of its tree, whether the sender may use the node or not. */
+    @Test
+    void theServerDoesNotCompleteHiddenArguments() {
+        Reasons.ASKED.set(0);
+        var backup = tree(new Backup());
+        var diary = tree(new Diary());
+        var mail = tree(new Mail());
+
+        assertEquals(List.of("-silent", "list"), serverCompletions(backup, player, "backup "));
+        assertFalse(serverCompletions(diary, console, "diary ").contains("update"));
+        assertEquals(List.of("-color"), serverCompletions(mail, console, "mail send "));
+        assertEquals(0, Reasons.ASKED.get());
+
+        assertEquals(List.of("-silent", "list", "update"), serverCompletions(backup, console, "backup "));
+        assertTrue(serverCompletions(diary, player, "diary ").contains("update"));
+    }
+
+    private static List<String> serverCompletions(CommandNode<Object> root, CommandSender sender, String line) {
+        CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
+        dispatcher.getRoot().addChild(root);
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, sender)).join()
+                       .getList().stream().map(Suggestion::getText).sorted().toList();
+    }
+
+    @RootCommand("export")
+    public static class Export {
+
+        @Execute
+        public void all(
+                ConsoleCommandSender console,
+                @Switch("silent") boolean silent,
+                @Flag("format") @Suggest("json") String format,
+                @Switch("force") boolean force
+        ) {
+        }
+
+        @SubCommand("mine")
+        public void mine(BukkitCommandSource source, @Switch("silent") boolean silent, @Flag("format") String format) {
+            exported = silent + " " + format;
+        }
+
+        private String exported;
+    }
+
+    /** Imperat takes the flags of a subcommand in front of its name as well, so a client must not mark them as wrong. */
+    @Test
+    void aSubcommandThatHasTheFlagIsAHandlerOfIt() {
+        var export = new Export();
+        var tree = tree(export);
+
+        assertEquals(List.of("flag", "mine", "switch"), visible(tree, player));
+        assertEquals(List.of("-format", "-silent", "mine"), completions(player, "export "));
+        assertEquals(List.of("-format", "-silent", "mine"), serverCompletions(tree, player, "export "));
+        assertEquals(List.of("json"), completions(player, "export -format "));
+
+        imperat.execute(imperat.wrapSender(player), "export -silent -format json mine");
+        assertEquals("true json", export.exported);
     }
 
     @RootCommand("teleport")
