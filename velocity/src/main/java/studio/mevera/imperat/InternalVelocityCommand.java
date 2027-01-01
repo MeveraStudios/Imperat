@@ -86,9 +86,13 @@ final class InternalVelocityCommand<P, S extends VelocityCommandSource> implemen
     }
 
     private int execute(CommandContext<CommandSource> context, String[] arguments) {
-        String label = context.getNodes().get(0).getNode().getName();
-        imperat.execute(imperat.wrapSender(context.getSource()), command, StringUtils.stripNamespace(label), arguments);
+        imperat.execute(imperat.wrapSender(context.getSource()), command, labelOf(context), arguments);
         return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+    }
+
+    /** The name or alias that was typed, as Imperat knows it. */
+    static String labelOf(CommandContext<CommandSource> context) {
+        return StringUtils.stripNamespace(context.getNodes().get(0).getNode().getName());
     }
 
     /** Whether the command exists for {@code source}. If not, Velocity leaves the line to the server of the player. */

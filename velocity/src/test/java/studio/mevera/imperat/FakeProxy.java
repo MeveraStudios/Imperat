@@ -23,6 +23,7 @@ import com.velocitypowered.api.event.EventHandler;
 import com.velocitypowered.api.event.EventManager;
 import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.command.PlayerAvailableCommandsEvent;
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.PluginManager;
 import com.velocitypowered.api.proxy.ConsoleCommandSource;
@@ -101,7 +102,12 @@ final class FakeProxy {
     }
 
     Player join(String name, String... permissions) {
+        return join(ProtocolVersion.MAXIMUM_VERSION, name, permissions);
+    }
+
+    Player join(ProtocolVersion version, String name, String... permissions) {
         Player player = mock(Player.class);
+        when(player.getProtocolVersion()).thenReturn(version);
         when(player.getUsername()).thenReturn(name);
         when(player.getUniqueId()).thenReturn(UUID.nameUUIDFromBytes(name.getBytes()));
         Set<String> granted = Set.of(permissions);

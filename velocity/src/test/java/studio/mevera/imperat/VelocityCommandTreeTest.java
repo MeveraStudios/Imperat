@@ -2,15 +2,19 @@ package studio.mevera.imperat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.proxy.ConsoleCommandSource;
 import com.velocitypowered.api.proxy.Player;
@@ -31,6 +35,7 @@ import studio.mevera.imperat.annotations.types.Switch;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** What players get to see of a command, and what the proxy does with the lines they type. */
 final class VelocityCommandTreeTest {
@@ -97,6 +102,8 @@ final class VelocityCommandTreeTest {
     void theClientNeverHasToAskTwice() {
         imperat.registerCommand(new FlagCommand());
         imperat.registerCommand(new OverloadCommand());
+        imperat.registerCommand(new PayCommand());
+        imperat.registerCommand(new TownCommand());
 
         for (Player player : List.of(ann, admin)) {
             assertThat(proxy.commandsFor(player).allNodes())
@@ -152,6 +159,127 @@ final class VelocityCommandTreeTest {
         var completions = proxy.suggestions(ann, "mail write Ann see y").getList();
 
         assertThat(completions).extracting(completion -> completion.apply("mail write Ann see y")).contains("mail write Ann see you");
+    }
+
+    @Test
+    void completionsGoOnBehindAWordThatEndsAnotherOverload() {
+        imperat.registerCommand(new PayCommand());
+        imperat.registerCommand(new ReversedPayCommand());
+
+        for (String label : List.of("pay", "reversed")) {
+            FakeClient client = proxy.commandsFor(ann);
+            assertThat(client.complete(label + " ")).containsExactlyInAnyOrder("Ann", "Bob");
+            assertThat(client.complete(label + " A")).containsExactly("Ann");
+            assertThat(client.complete(label + " Ann ")).containsExactlyInAnyOrder("10", "100");
+            assertThat(client.complete(label + " Ann x ")).containsExactlyInAnyOrder("gold", "iron");
+            assertThat(client.colors(label + " Ann x gold")).hasSize(4);
+            assertThat(client.colors(label + " 3")).hasSize(2);
+        }
+    }
+
+    @Test
+    void argumentsThatAClientCannotTellApartLeadToTheSame() {
+        imperat.registerCommand(new PayCommand());
+
+        FakeClient client = proxy.commandsFor(ann);
+        assertThat(client.after("pay")).containsExactlyInAnyOrder("page", "target");
+        assertThat(client.after("pay", "target")).containsExactlyInAnyOrder("amount", "money");
+        assertThat(client.after("pay", "page")).containsExactlyInAnyOrder("amount", "money");
+    }
+
+    @Test
+    void differentNodesOfOneNameAreKeptApart() {
+        LiteralCommandNode<CommandSource> command = LiteralArgumentBuilder.<CommandSource>literal("same")
+                .then(argument("page", StringArgumentType.word()).then(LiteralArgumentBuilder.literal("list")))
+                .then(argument("target", StringArgumentType.word())
+                        .then(argument("list", StringArgumentType.word()).then(argument("end", StringArgumentType.word())))
+                        .then(argument("end", StringArgumentType.greedyString())))
+                .then(argument("name", StringArgumentType.word()).then(argument("end", StringArgumentType.word())))
+                .build();
+        RootCommandNode<CommandSource> root = new RootCommandNode<>();
+        root.addChild(new PlayerCommandTree(ann).copyOf(command, "same").orElseThrow());
+
+        FakeClient client = new FakeClient(proxy, ann, root);
+        assertThat(client.after("same", "page")).containsExactlyInAnyOrder("list", "list_2", "end", "end_2");
+        assertThat(client.after("same", "page", "list")).isEmpty();
+        assertThat(client.colors("same x y z")).containsExactly("same", "page", "list_2", "end");
+        assertThat(client.colors("same x what: a day")).containsExactly("same", "page", "end_2");
+    }
+
+    @Test
+    void whatFollowsAnOverloadIsOnlyShownToThoseWhoMayUseIt() {
+        imperat.registerCommand(new StaffCommand());
+
+        assertThat(proxy.commandsFor(admin).complete("staff x ")).containsExactly("urgent");
+        assertThat(proxy.commandsFor(ann).after("staff")).containsExactly("page");
+        assertThat(proxy.commandsFor(ann).after("staff", "page")).isEmpty();
+    }
+
+    /** Whatever the proxy has for a line, the client has to show. It may know more than the proxy, such as a literal. */
+    @Test
+    void theClientShowsAllThatTheProxyOffers() {
+        List.of(new FlagCommand(), new OverloadCommand(), new PayCommand(), new ReversedPayCommand(), new StaffCommand(), new TownCommand())
+                .forEach(imperat::registerCommand);
+        Map<String, List<String>> wordsByLabel = Map.of(
+                "mail", List.of("send", "write", "Ann", "lobby", "-copy", "-times", "see"),
+                "many", List.of("sub", "x", "a:b", "-a", "-d", "-d=4"),
+                "level", List.of("low", "1", "-x"),
+                "pay", List.of("Ann", "5", "a:b", "gold"),
+                "reversed", List.of("Ann", "5", "a:b", "gold"),
+                "staff", List.of("x", "5", "urgent"),
+                "town", List.of("claim", "plot", "set", "pvp", "5", "-r")
+        );
+
+        for (Player player : List.of(ann, admin)) {
+            FakeClient client = proxy.commandsFor(player);
+            wordsByLabel.forEach((label, words) -> {
+                for (String line : linesOf(label, words, 3)) {
+                    for (String typed : List.of(line + " ", line + " -", line + " h")) {
+                        assertThat(client.complete(typed)).as(typed).containsAll(proxy.suggest(player, typed));
+                    }
+                }
+            });
+        }
+    }
+
+    private static List<String> linesOf(String label, List<String> words, int mostWords) {
+        List<String> lines = new ArrayList<>(List.of(label));
+        List<String> longest = lines;
+        for (int length = 1; length <= mostWords; length++) {
+            longest = longest.stream().flatMap(line -> words.stream().map(word -> line + " " + word)).toList();
+            lines.addAll(longest);
+        }
+        return lines;
+    }
+
+    @Test
+    void completionsOfWholeTextsNeedAClientThatKnowsWhereTheyStart() {
+        Player old = proxy.join(ProtocolVersion.MINECRAFT_1_12_2, "Old", "mail.use");
+        Player first = proxy.join(ProtocolVersion.MINECRAFT_1_13, "First", "mail.use");
+
+        assertThat(proxy.suggest(first, "mail write Ann see y")).containsExactly("see you");
+        // These replace the last word, whatever the proxy says: "mail write Ann see see you".
+        for (CommandSource source : List.of(old, proxy.console)) {
+            assertThat(proxy.suggest(source, "mail write Ann see y")).isEmpty();
+            assertThat(proxy.suggest(source, "post write Ann see y")).isEmpty();
+        }
+    }
+
+    @Test
+    void theConsoleAndOldClientsCompleteTheWordUnderTheCursor() {
+        when(proxy.console.hasPermission(anyString())).thenReturn(true);
+        Player old = proxy.join(ProtocolVersion.MINECRAFT_1_12_2, "Old", "mail.use", "mail.clear");
+
+        for (CommandSource source : List.of(old, proxy.console)) {
+            assertThat(proxy.suggest(source, "mail ")).containsExactlyInAnyOrder("send", "write", "read", "clear");
+            assertThat(proxy.suggest(source, "mail cl")).containsExactly("clear");
+            assertThat(proxy.suggest(source, "post send A")).containsExactlyInAnyOrder("Ann", "Admin");
+            assertThat(proxy.suggest(source, "mail send Ann -times ")).containsExactlyInAnyOrder("10", "20");
+            assertThat(proxy.suggest(source, "mail write Ann ")).contains("see you", "hello");
+            assertThat(proxy.suggest(source, "mail write Ann s")).containsExactly("see you");
+            assertThat(proxy.suggestions(source, "mail send Ann lo").getList())
+                    .extracting(completion -> completion.apply("mail send Ann lo")).containsExactly("mail send Ann lobby");
+        }
     }
 
     @Test
@@ -291,10 +419,33 @@ final class VelocityCommandTreeTest {
     }
 
     @Test
+    void aFailureLeavesTheCommandsThatTheProxyKnows() {
+        proxy.commands.clear();
+        imperat = VelocityImperat.builder(plugin, proxy.server).permissionChecker((source, permission) -> {
+            if ("mail.clear".equals(permission)) {
+                throw new IllegalStateException("no connection");
+            }
+            return true;
+        }).build();
+        imperat.registerCommand(new MailCommand());
+        proxy.execute(proxy.console, "mail read");
+        RootCommandNode<CommandSource> root = new RootCommandNode<>();
+        proxy.commands.forEach((alias, command) -> root.addChild(command.getNode()));
+
+        assertThatThrownBy(() -> proxy.sendTo(ann, root)).hasMessage("no connection");
+
+        assertThat(root.getChild("mail")).isSameAs(proxy.commands.get("mail").getNode());
+    }
+
+    @Test
     void theClientMarksWhatDoesNotFit() {
         FakeClient client = proxy.commandsFor(ann);
 
         assertThatThrownBy(() -> client.colors("mail nonsense")).hasMessageContaining("nonsense");
+    }
+
+    private static RequiredArgumentBuilder<CommandSource, String> argument(String name, StringArgumentType type) {
+        return RequiredArgumentBuilder.argument(name, type);
     }
 
     private static LiteralCommandNode<CommandSource> serverCommand(String name) {
@@ -364,6 +515,88 @@ final class VelocityCommandTreeTest {
         @Execute
         @Permission("mail.urgent")
         public void byNumber(VelocityCommandSource source, @Named("number") @Suggest("1") int number) {
+        }
+    }
+
+    @RootCommand("pay")
+    public static final class PayCommand {
+
+        @Execute
+        public void info(VelocityCommandSource source, @Named("page") int page) {
+        }
+
+        @Execute
+        public void pay(
+                VelocityCommandSource source, @Named("target") @Suggest({"Ann", "Bob"}) String target, @Named("amount") @Suggest({"10", "100"}) int amount
+        ) {
+        }
+
+        @Execute
+        public void payWith(
+                VelocityCommandSource source, @Named("target") @Suggest({"Ann", "Bob"}) String target,
+                @Named("money") String money, @Named("kind") @Suggest({"gold", "iron"}) String kind
+        ) {
+        }
+    }
+
+    @RootCommand("reversed")
+    public static final class ReversedPayCommand {
+
+        @Execute
+        public void payWith(
+                VelocityCommandSource source, @Named("target") @Suggest({"Ann", "Bob"}) String target,
+                @Named("money") String money, @Named("kind") @Suggest({"gold", "iron"}) String kind
+        ) {
+        }
+
+        @Execute
+        public void pay(
+                VelocityCommandSource source, @Named("target") @Suggest({"Ann", "Bob"}) String target, @Named("amount") @Suggest({"10", "100"}) int amount
+        ) {
+        }
+
+        @Execute
+        public void info(VelocityCommandSource source, @Named("page") int page) {
+        }
+    }
+
+    @RootCommand("staff")
+    public static final class StaffCommand {
+
+        @Execute
+        public void info(VelocityCommandSource source, @Named("page") int page) {
+        }
+
+        @Execute
+        @Permission("mail.urgent")
+        public void note(VelocityCommandSource source, @Named("about") String about, @Named("text") @Greedy @Suggest("urgent") String text) {
+        }
+    }
+
+    @RootCommand("town")
+    public static final class TownCommand {
+
+        @SubCommand("claim")
+        public void claim(
+                VelocityCommandSource source, @Named("x") int x, @Named("z") @Default("7") int z,
+                @Flag({"reason", "r"}) @Suggest({"war", "peace"}) String reason
+        ) {
+        }
+
+        @SubCommand("plot")
+        public static final class PlotCommand {
+
+            @Execute
+            public void show(VelocityCommandSource source, @Named("id") int id) {
+            }
+
+            @SubCommand("set")
+            public void set(VelocityCommandSource source, @Named("key") @Suggest("pvp") String key, @Named("value") @Suggest({"on", "off"}) String value) {
+            }
+
+            @SubCommand("set")
+            public void reset(VelocityCommandSource source, @Named("everything") boolean everything) {
+            }
         }
     }
 
