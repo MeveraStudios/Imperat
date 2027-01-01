@@ -118,15 +118,15 @@ final class PathwayPermissionTest {
     @Test
     void theTreeHasWhatOnePathwayNeedsAndAnotherHides() {
         assertThat(client.tree()).contains(
-                "deniedfirst{<id?>{<flags?>}, <flags>}",
-                "deniedlast{<id?>{<flags?>}, <flags>}",
+                "deniedfirst{<flags>, <id?>{<flags?>}}",
+                "deniedlast{<flags>, <id?>{<flags?>}}",
                 "onlyflags{<flags?>}",
                 "shortdeniedfirst{<id?>{<n?>}}",
                 "shortdeniedlast{<id?>{<n?>}}"
         );
 
         permissions.add("admin");
-        assertThat(client.tree()).contains("deniedfirst{<id?>{<n>{<flags?>}, <flags?>}, <flags>}");
+        assertThat(client.tree()).contains("deniedfirst{<flags>, <id?>{<flags?>, <n>{<flags?>}}}");
     }
 
     @Test
