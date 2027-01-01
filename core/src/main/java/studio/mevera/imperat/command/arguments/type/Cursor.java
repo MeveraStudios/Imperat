@@ -118,6 +118,22 @@ public sealed interface Cursor<S extends CommandSource> permits CursorImpl {
     }
 
     /**
+     * A cursor over the value of a flag, which are the tokens in the range {@code [from, to)} of {@code input}. It knows
+     * how they were quoted, and its typed text is the tokens joined, without the quotes.
+     *
+     * @since 4.6.0
+     */
+    @ApiStatus.Internal
+    static <S extends CommandSource> Cursor<S> flagValue(
+            @NotNull CommandContext<S> context,
+            @NotNull ArgumentInput input,
+            int from,
+            int to
+    ) {
+        return new CursorImpl<>(context, List.copyOf(input.subList(from, to)), input, from, 0, false);
+    }
+
+    /**
      * Convenience for delegating to an inner argument type with a single
      * already-known token (default-value parsing, value-flag parsing, etc.).
      * Returns a fresh cursor positioned at the start of the one-token list.

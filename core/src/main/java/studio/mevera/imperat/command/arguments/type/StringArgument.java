@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.arguments.type;
 
+import org.jetbrains.annotations.ApiStatus;
 import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.exception.ArgumentParseException;
 import studio.mevera.imperat.context.QuoteStyle;
@@ -41,8 +42,16 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
         return input;
     }
 
-    /** Rejects the next token if it was typed in quotes that the mode of the argument does not allow. */
-    private void checkQuotes(CommandContext<S> context, Argument<S> argument, Cursor<S> cursor) throws ArgumentParseException {
+    /**
+     * Rejects the next token if it was typed in quotes that the mode of the argument does not allow. A platform with a
+     * String type of its own has to call this, too.
+     *
+     * @since 4.6.0
+     */
+    @ApiStatus.Internal
+    public static <S extends CommandSource> void checkQuotes(
+            @NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor
+    ) throws ArgumentParseException {
         StringMode mode = argument.stringMode() != null ? argument.stringMode() : context.imperatConfig().getStringMode();
         QuoteStyle typed = cursor.peekQuoteStyle();
         if (mode == StringMode.DOUBLE_QUOTED_ONLY && typed == QuoteStyle.SINGLE) {
@@ -53,7 +62,7 @@ public final class StringArgument<S extends CommandSource> extends ArgumentType<
         }
     }
 
-    private ArgumentParseException wrongQuote(Cursor<S> cursor, String allowed) {
+    private static <S extends CommandSource> ArgumentParseException wrongQuote(Cursor<S> cursor, String allowed) {
         var error = new ArgumentParseException(ResponseKey.WRONG_QUOTE, cursor.peek());
         error.withPlaceholder("quote", allowed);
         return error;

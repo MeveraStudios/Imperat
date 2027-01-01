@@ -18,6 +18,11 @@ import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.ReadAs;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.command.arguments.StringMode;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
+import studio.mevera.imperat.command.arguments.type.Cursor;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
+import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.ExecutionResult;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.responses.ResponseKey;
@@ -125,9 +130,64 @@ class StringModeTest {
         assertWrongQuote(DOUBLE_QUOTED_ONLY, "between \"a\" -r \"b\" 'c'");
     }
 
+    /** A type that reads the typed text gets the value of a flag without its quotes, as it did before. */
+    @Test
+    void aFlagValueReadAsTypedHasNoQuotes() {
+        seen = null;
+        TestImperat imperat = TestImperatConfig.builder().argType(Raw.class, new RawType()).build();
+        imperat.registerCommand(new RawFlag());
+
+        assertFalse(imperat.execute(new TestCommandSource(System.out), "raw -m \"a b\"").hasFailed());
+        assertEquals("a b", seen);
+    }
+
+    /** What was found for the same words in other quotes does not count for these. */
+    @Test
+    void modeOfATypeMappedFromAString() {
+        seen = null;
+        TestImperat imperat = TestImperatConfig.builder()
+                                      .argType(Integer.class, ArgumentTypes.<TestCommandSource>string()
+                                                                      .map(Integer.class, (String text) -> Integer.parseInt(text)))
+                                      .build();
+        imperat.registerCommand(new Mapped());
+
+        assertTrue(imperat.execute(new TestCommandSource(System.out), "mapped '5'").hasFailed());
+        assertFalse(imperat.execute(new TestCommandSource(System.out), "mapped \"5\"").hasFailed());
+        assertEquals("5", seen);
+    }
+
     @Test
     void greedyCannotBeTheGlobalMode() {
         assertThrows(IllegalArgumentException.class, () -> TestImperatConfig.builder().stringMode(GREEDY));
+    }
+
+    public record Raw(String text) {
+    }
+
+    public static class RawType extends ArgumentType<TestCommandSource, Raw> {
+
+        @Override
+        public Raw parse(CommandContext<TestCommandSource> context, Argument<TestCommandSource> argument, Cursor<TestCommandSource> cursor) {
+            return new Raw(cursor.collectRemainingAsTyped());
+        }
+    }
+
+    @RootCommand("raw")
+    public static class RawFlag {
+
+        @Execute
+        public void run(TestCommandSource source, @Flag("m") Raw message) {
+            seen = message.text();
+        }
+    }
+
+    @RootCommand("mapped")
+    public static class Mapped {
+
+        @Execute
+        public void run(TestCommandSource source, @ReadAs(DOUBLE_QUOTED_ONLY) int number) {
+            seen = String.valueOf(number);
+        }
     }
 
     @RootCommand("tag")

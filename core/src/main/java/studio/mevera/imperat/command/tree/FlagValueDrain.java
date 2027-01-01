@@ -157,6 +157,6 @@ public final class FlagValueDrain {
             int start,
             @NotNull List<String> tokens
     ) {
-        return start < 0 ? cursor(stream.getContext(), tokens) : stream.cursor(start, start + tokens.size());
+        return start < 0 ? cursor(stream.getContext(), tokens) : stream.flagValueCursor(start, start + tokens.size());
     }
 }

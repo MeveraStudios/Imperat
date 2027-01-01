@@ -58,7 +58,9 @@ class CoreCommandsTest {
                 "BrokenCommandCleanupTest.java",
                 "InvalidGreedyInMiddle.java",
                 "InvalidGreedyWithOptional.java",
-                "ReadAsRegistrationTest.java"
+                "ReadAsRegistrationTest.java",
+                // A mode on a number, which works only with the argument type that the test registers.
+                "StringModeTest.java"
         );
     }
 

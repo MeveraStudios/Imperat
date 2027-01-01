@@ -62,8 +62,12 @@ final class ParameterCheck {
         AnnotationMirror readAs = find(element, READ_AS);
         boolean noText = valueTypes.isPlainValue(parameter.valueType()) && !valueTypes.isText(parameter.valueType())
                                  || valueTypes.takesEverything(parameter.valueType());
-        if (has(element, SWITCH) || noText && !has(element, ARG_TYPE)) {
-            problems.broken(element, readAs, "@ReadAs works only on a String, not on '" + parameter.type() + "'", element);
+        String onlyText = "@ReadAs works only on a String, not on '" + parameter.type() + "'";
+        if (has(element, SWITCH)) {
+            problems.broken(element, readAs, onlyText, element);
+        } else if (noText && !has(element, ARG_TYPE)) {
+            // An argument type that the plugin registers for it may read a String.
+            problems.suspicious(element, readAs, onlyText + " unless another argument type is registered for it");
         } else if (has(element, GREEDY) && !mode.equals("GREEDY")) {
             problems.broken(element, readAs, "A @Greedy argument cannot be read as " + mode, element);
         } else if (has(element, FLAG) && mode.equals("GREEDY")) {

@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.tree;
 
+import studio.mevera.imperat.context.QuoteStyle;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -371,14 +372,17 @@ public final class FlagValueSpans<S extends CommandSource> {
     }
 
     /** What a type can read off a cursor. The same tokens may have been typed with other spaces and quotes. */
-    private record Input(List<String> tokens, String textAsTyped) {
+    private record Input(List<String> tokens, List<QuoteStyle> quotes, String textAsTyped) {
 
         static Input of(Cursor<?> cursor) {
             List<String> tokens = new ArrayList<>(cursor.size());
-            for (int offset = 0; offset < cursor.size(); offset++) {
-                tokens.add(cursor.peekAt(offset));
+            List<QuoteStyle> quotes = new ArrayList<>(cursor.size());
+            Cursor<?> walk = cursor.snapshot();
+            while (walk.hasNext()) {
+                quotes.add(walk.peekQuoteStyle());
+                tokens.add(walk.next());
             }
-            return new Input(tokens, cursor.textAsTyped(0, cursor.size()));
+            return new Input(tokens, quotes, cursor.textAsTyped(0, cursor.size()));
         }
     }
 

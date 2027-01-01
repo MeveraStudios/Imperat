@@ -93,6 +93,11 @@ public final class RawInputStream<S extends CommandSource> implements Iterator<S
         return Cursor.of(context, immutableInput, from, to);
     }
 
+    /** Like {@link #cursor}, for the value of a flag. */
+    @NotNull Cursor<S> flagValueCursor(int from, int to) {
+        return Cursor.flagValue(context, immutableInput, from, to);
+    }
+
     /**
      * How many tokens the flag values of this line take; shared by every copy of this stream.
      *

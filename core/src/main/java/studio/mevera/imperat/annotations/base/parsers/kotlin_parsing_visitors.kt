@@ -1,5 +1,6 @@
 package studio.mevera.imperat.annotations.base.parsers
 
+import studio.mevera.imperat.command.arguments.InputArgument;
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import studio.mevera.imperat.Imperat
@@ -132,7 +133,7 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
 
         // Create new argument with optional=true if it has Kotlin default or is nullable
         @Suppress("UNCHECKED_CAST")
-        return Argument.of(
+        val optional = Argument.of(
             argument.getName(),
             argument.type(),
             argument.permissionsData,
@@ -143,6 +144,8 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             argument.suggestionResolver,
             argument.validators.toList()
         ) as Argument<S>
+        argument.stringMode()?.let { (optional as InputArgument<S>).readAs(it) }
+        return optional
     }
 
     /**

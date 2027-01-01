@@ -223,10 +223,6 @@ class BrokenCommandsTest {
                                 @Greedy java.util.Optional<String> text, //!
                                 @Switch("s") boolean silent, @Optional Integer amount) {}
                         """)),
-                broken("mode on a number", "@ReadAs works only on a String", root("""
-                        @Execute public void run(TestCommandSource source,
-                                @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) int amount) {} //!
-                        """)),
                 broken("mode on a switch", "@ReadAs works only on a String", root("""
                         @Execute public void run(TestCommandSource source,
                                 @Switch("s") @ReadAs(StringMode.DOUBLE_QUOTED_ONLY) boolean silent) {} //!
