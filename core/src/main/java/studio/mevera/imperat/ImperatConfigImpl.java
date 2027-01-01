@@ -84,7 +84,8 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     private InstanceFactory<S> instanceFactory = InstanceFactory.defaultFactory();
     private AutoCompleterFactory<S> autoCompleterFactory = new NativeAutoCompleterFactory<>(false);
     private CommandCoordinator<S> commandCoordinator = CommandCoordinator.sync();
-    private @NotNull Executor suggestionExecutor = new CompletableFuture<>().defaultExecutor();
+    /** Can be replaced while other threads complete a command. */
+    private volatile @NotNull Executor suggestionExecutor = new CompletableFuture<>().defaultExecutor();
     private ThrowablePrinter throwablePrinter = ThrowablePrinter.simple();
     private @NotNull String unhandledExceptionMessage =
             "An internal error occurred while executing this command.";
