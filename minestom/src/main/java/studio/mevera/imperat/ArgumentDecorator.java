@@ -9,9 +9,18 @@ import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Set;
+
 final class ArgumentDecorator<T> extends Argument<T> {
 
     private static final int INVALID_INPUT = 1;
+
+    /**
+     * The parsers that the client has no completions for. For the others it lists the items, blocks, selectors or
+     * coordinates itself. They are names because Minestom has replaced {@code STRING} by the other three strings.
+     */
+    private static final Set<String> PARSERS_WITHOUT_COMPLETIONS = Set.of(
+            "STRING", "WORD", "QUOTED_STRING", "GREEDY_STRING", "INTEGER", "LONG", "FLOAT", "DOUBLE", "UUID", "RESOURCE_LOCATION");
 
     private final studio.mevera.imperat.command.arguments.Argument<MinestomCommandSource> imperatArg;
     private final Argument<T> argument;
@@ -20,7 +29,18 @@ final class ArgumentDecorator<T> extends Argument<T> {
         super(minestomArg.getId(), minestomArg.allowSpace(), minestomArg.useRemaining());
         this.imperatArg = imperatArg;
         this.argument = minestomArg;
-        setSuggestionCallback(minestomArg.getSuggestionCallback());
+        if (isCompletedByTheServer()) {
+            setSuggestionCallback(minestomArg.getSuggestionCallback());
+        }
+    }
+
+    /** An argument with a suggestion callback makes the client ask the server and ignore its own completions. */
+    private boolean isCompletedByTheServer() {
+        if (imperatArg.getSuggestionResolver() != null || imperatArg.type().getSuggestionProvider() != null) {
+            return true;
+        }
+        ArgumentParserType parser = argument.parser();
+        return parser == null || PARSERS_WITHOUT_COMPLETIONS.contains(parser.name());
     }
 
     @Override

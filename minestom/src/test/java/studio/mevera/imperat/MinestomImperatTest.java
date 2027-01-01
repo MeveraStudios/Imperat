@@ -8,16 +8,25 @@ import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.ServerProcess;
+import net.minestom.server.color.Color;
 import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.ConsoleSender;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
+import net.minestom.server.coordinate.Point;
+import net.minestom.server.entity.Entity;
+import net.minestom.server.entity.GameMode;
 import net.minestom.server.entity.Player;
+import net.minestom.server.instance.block.Block;
+import net.minestom.server.item.ItemStack;
 import net.minestom.server.listener.TabCompleteListener;
 import net.minestom.server.network.NetworkBuffer;
 import net.minestom.server.network.packet.server.SendablePacket;
 import net.minestom.server.network.packet.server.play.DeclareCommandsPacket;
 import net.minestom.server.network.player.GameProfile;
 import net.minestom.server.network.player.PlayerConnection;
+import net.minestom.server.particle.Particle;
+import net.minestom.server.utils.entity.EntityFinder;
+import net.minestom.server.utils.location.RelativeVec;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -40,7 +49,9 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -216,9 +227,43 @@ final class MinestomImperatTest {
         assertThat(suggest(console, "/home set base cosy -s")).contains("-silent");
     }
 
+    /** If the server has to answer, the client leaves out the items, blocks and positions it would suggest by itself. */
+    @Test
+    void theClientCompletesMinecraftTypesByItself() throws ReflectiveOperationException {
+        imperat.registerCommand(new NativeCommand());
+
+        assertThat(suggestionTypes()).containsAllEntriesOf(Map.of(
+                "item", "", "block", "", "particle", "", "color", "", "textColor", "",
+                "entity", "", "finder", "", "point", "", "relative", ""));
+    }
+
+    @Test
+    void theServerCompletesWhatTheClientCannotKnow() throws ReflectiveOperationException {
+        imperat.registerCommand(new NativeCommand());
+
+        String askServer = "minecraft:ask_server";
+        assertThat(suggestionTypes()).containsAllEntriesOf(Map.of(
+                "name", askServer, "text", askServer, "number", askServer, "id", askServer,
+                "flag", askServer, "mode", askServer, "kit", askServer, "warp", askServer));
+        assertThat(suggest(console, "/native server ")).contains("hello");
+        assertThat(suggest(console, "/native server hello 1 ")).contains("-silent");
+        assertThat(suggest(console, "/native server hello 1 " + new UUID(0, 1) + " t")).containsExactly("true");
+        assertThat(suggest(console, "/native server hello 1 " + new UUID(0, 1) + " true CR")).containsExactly("CREATIVE");
+    }
+
+    @Test
+    void suggestionsOfTheParameterReplaceThoseOfTheClient() {
+        imperat.registerCommand(new NativeCommand());
+
+        assertThat(suggest(console, "/native suggested ")).containsExactly("diamond", "dirt");
+        assertThat(suggest(console, "/native suggested di")).contains("diamond", "dirt");
+        assertThat(suggest(console, "/native suggested diamond ")).containsExactly("1 2 3");
+    }
+
     /** A client that cannot read the command tree is disconnected as soon as it joins. */
     @Test
     void theClientCanReadTheCommandTree() {
+        imperat.registerCommand(new NativeCommand());
         DeclareCommandsPacket tree = treeOf(new TestPlayer("Admin", "home.use", "home.clear"));
         byte[] sent = NetworkBuffer.makeArray(DeclareCommandsPacket.SERIALIZER, tree);
 
@@ -285,6 +330,24 @@ final class MinestomImperatTest {
     /** What Minestom sends to a player who joins. */
     private static DeclareCommandsPacket treeOf(Player player) {
         return MinecraftServer.getCommandManager().createDeclareCommandsPacket(player);
+    }
+
+    /**
+     * Who completes each argument of the command {@code native}: the server, or the client if the text is empty.
+     * The nodes are a class with public fields in the older tested version and a record in the newer one.
+     */
+    private static Map<String, String> suggestionTypes() throws ReflectiveOperationException {
+        Map<String, String> types = new HashMap<>();
+        for (Object node : treeOf(new TestPlayer("Ann")).nodes()) {
+            types.put(fieldOf(node, "name"), fieldOf(node, "suggestionsType"));
+        }
+        return types;
+    }
+
+    private static String fieldOf(Object node, String name) throws ReflectiveOperationException {
+        var field = node.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return (String) field.get(node);
     }
 
     /** What Minestom answers when the client asks for completions. */
@@ -385,6 +448,32 @@ final class MinestomImperatTest {
         @SubCommand("console")
         public void console(ConsoleSender console) {
             console.sendMessage(Component.text("console"));
+        }
+    }
+
+    /** Only its tree and its completions are of interest. */
+    @RootCommand("native")
+    public static final class NativeCommand {
+
+        @SubCommand("client")
+        public void client(
+                MinestomCommandSource source, @Named("item") ItemStack item, @Named("block") Block block, @Named("particle") Particle particle,
+                @Named("color") Color color, @Named("textColor") NamedTextColor textColor, @Named("entity") Entity entity,
+                @Named("finder") EntityFinder finder, @Named("point") Point point, @Named("relative") RelativeVec relative
+        ) {
+        }
+
+        @SubCommand("server")
+        public void server(
+                MinestomCommandSource source, @Named("text") @Suggest("hello") String text, @Named("number") int number, @Named("id") UUID id,
+                @Named("flag") boolean flag, @Named("mode") GameMode mode, @Named("name") String name, @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("suggested")
+        public void suggested(
+                MinestomCommandSource source, @Named("kit") @Suggest({"diamond", "dirt"}) ItemStack kit, @Named("warp") @Suggest("1 2 3") Point warp
+        ) {
         }
     }
 }
