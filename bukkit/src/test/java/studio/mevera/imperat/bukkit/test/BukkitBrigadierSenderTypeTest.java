@@ -671,7 +671,7 @@ class BukkitBrigadierSenderTypeTest {
         var tree = tree(new Motd());
 
         assertEquals(List.of("flag", "switch"), visible(tree, player));
-        assertEquals(List.of("-silent"), serverCompletions(tree, player, "motd "));
+        assertEquals(List.of("-silent"), serverCompletions(tree, player, "motd -"));
 
         player.addAttachment(plugin, "motd.set", true);
         assertEquals(List.of("text"), visible(tree, player));
