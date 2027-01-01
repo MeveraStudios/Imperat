@@ -14,8 +14,10 @@ import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 /** What the self test expects from a server has to be what Imperat itself makes of the line. */
@@ -67,6 +69,20 @@ class SmokeCommandTest {
         Player player = server.addPlayer("Steve");
         assertEquals(List.of("fly", "future"), suggest(player, "smoke f"));
         assertEquals(List.of("fast", "status"), suggest(player, "smokefly "));
+    }
+
+    @Test
+    void clientsOnlyHaveOneQuestionAtATime() {
+        imperat.registerCommand(new ToggleCommand(answers));
+        var brigadier = new ModernPaperBrigadierManager<>(imperat);
+
+        for (CommandSender sender : List.of(Bukkit.getConsoleSender(), server.addPlayer("Steve"))) {
+            for (String command : List.of("smoke", "smokefly", ToggleCommand.NAME)) {
+                var node = brigadier.<CommandSender>parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand(command)));
+
+                assertEquals(List.of(), BrigadierRoute.positionsWithSeveralQuestions(node, sender), command);
+            }
+        }
     }
 
     private List<String> suggest(CommandSender sender, String line) {

@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
@@ -13,8 +14,14 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -89,6 +96,42 @@ final class BrigadierRoute implements CommandRoute {
             throw new CheckFailure("the server has no command '" + command + " " + subcommand + "'");
         }
         return node.canUse(console());
+    }
+
+    /** {@link #positionsWithSeveralQuestions(CommandNode, Object)} for a player with the permissions of the console. */
+    @NotNull List<String> positionsWithSeveralQuestions(@NotNull String command) {
+        CommandNode<CommandSourceStack> node = serverDispatcher().getRoot().getChild(command);
+        if (node == null) {
+            throw new CheckFailure("the server has no command '" + command + "'");
+        }
+        return positionsWithSeveralQuestions(node, console());
+    }
+
+    /**
+     * The names of the nodes after which {@code source} sees more than one argument that the server completes. A client can
+     * only ask for one of them at a time, and shows nothing if there are more.
+     */
+    static <S> @NotNull List<String> positionsWithSeveralQuestions(@NotNull CommandNode<S> command, @NotNull S source) {
+        List<String> names = new ArrayList<>();
+        Set<CommandNode<S>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<CommandNode<S>> next = new ArrayDeque<>();
+        next.add(command);
+        while (!next.isEmpty()) {
+            CommandNode<S> node = next.remove();
+            if (!visited.add(node)) {
+                continue;
+            }
+            List<CommandNode<S>> visible = node.getChildren().stream().filter(child -> child.canUse(source)).toList();
+            if (visible.stream().filter(BrigadierRoute::asksServer).count() > 1) {
+                names.add(node.getName());
+            }
+            next.addAll(visible);
+        }
+        return names;
+    }
+
+    private static boolean asksServer(CommandNode<?> node) {
+        return node instanceof ArgumentCommandNode<?, ?> argument && argument.getCustomSuggestions() != null;
     }
 
     private CommandDispatcher<CommandSourceStack> dispatcherFor(String line) {

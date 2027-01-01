@@ -49,6 +49,11 @@ public final class PermissiveStringArgumentType implements ArgumentType<String> 
         this.reserved = reserved;
     }
 
+    /** Another type for the same input. */
+    PermissiveStringArgumentType copy() {
+        return new PermissiveStringArgumentType(reserved);
+    }
+
     @Override
     public String parse(StringReader reader) throws CommandSyntaxException {
         if (!reader.canRead()) {

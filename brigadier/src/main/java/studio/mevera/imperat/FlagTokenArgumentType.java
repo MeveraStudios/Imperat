@@ -38,6 +38,11 @@ public final class FlagTokenArgumentType implements ArgumentType<String> {
         this.accepted = accepted;
     }
 
+    /** Another type for the same input. */
+    FlagTokenArgumentType copy() {
+        return new FlagTokenArgumentType(accepted);
+    }
+
     private static final SimpleCommandExceptionType NOT_A_FLAG =
             new SimpleCommandExceptionType(() -> "Token is not a flag form");
 

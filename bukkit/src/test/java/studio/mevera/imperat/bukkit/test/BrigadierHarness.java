@@ -12,9 +12,12 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
+import com.mojang.brigadier.tree.RootCommandNode;
+import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import studio.mevera.imperat.BaseBrigadierManager;
 import studio.mevera.imperat.BukkitCommandSource;
@@ -23,10 +26,12 @@ import studio.mevera.imperat.FlagTokenArgumentType;
 import studio.mevera.imperat.PermissiveStringArgumentType;
 import studio.mevera.imperat.command.arguments.Argument;
 
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /** The shared tree builder mounted on a real Brigadier dispatcher, by default with string-only argument types. */
@@ -125,6 +130,9 @@ final class BrigadierHarness {
     }
 
     static ArgumentType<?> clientType(ArgumentType<?> type) {
+        if (type instanceof CustomArgumentType<?, ?> custom) {
+            return custom.getNativeType();
+        }
         return type instanceof PermissiveStringArgumentType || type instanceof FlagTokenArgumentType
                        ? StringArgumentType.string()
                        : type;
@@ -136,6 +144,10 @@ final class BrigadierHarness {
     /** The node of the command, as a platform registers it. */
     LiteralCommandNode<PlayerMock> command() {
         return (LiteralCommandNode<PlayerMock>) dispatcher.getRoot().getChildren().iterator().next();
+    }
+
+    RootCommandNode<PlayerMock> root() {
+        return dispatcher.getRoot();
     }
 
     /** A dispatcher that already has its commands. */
@@ -214,7 +226,8 @@ final class BrigadierHarness {
     /** The names of the nodes that may follow a complete {@code line}, which players see as usage hints. */
     List<String> hintsAfter(PlayerMock player, String line) {
         var nodes = dispatcher.parse(line, player).getContext().getLastChild().getNodes();
-        return nodes.get(nodes.size() - 1).getNode().getChildren().stream().map(CommandNode::getName).toList();
+        return nodes.get(nodes.size() - 1).getNode().getChildren().stream()
+                       .filter(node -> node.canUse(player)).map(CommandNode::getName).toList();
     }
 
     /** Whether any node can take the word at the end of {@code line}. Without one a client does not ask for suggestions. */
@@ -224,7 +237,7 @@ final class BrigadierHarness {
 
     /** The suggestions with the text they replace. A slash in front of the line is skipped, but stays in the line. */
     List<Suggestion> suggestions(PlayerMock player, String line) {
-        return dispatcher.getCompletionSuggestions(dispatcher.parse(behindSlash(line), player)).join().getList();
+        return complete(player, behindSlash(line)).join().getList();
     }
 
     List<String> suggest(PlayerMock player, String line) {
@@ -233,13 +246,31 @@ final class BrigadierHarness {
 
     /** What {@code line} becomes when the player accepts one of its suggestions, for each of them. */
     List<String> linesAfterSuggestion(PlayerMock player, String line) {
-        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).join()
+        return complete(player, new StringReader(line)).join()
                        .getList().stream().map(suggestion -> suggestion.apply(line)).toList();
     }
 
     /** Asks for suggestions on the calling thread, like a server does on its main thread. */
     CompletableFuture<List<String>> suggestAsync(PlayerMock player, String line) {
-        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).thenApply(suggestions ->
+        return complete(player, new StringReader(line)).thenApply(suggestions ->
                 suggestions.getList().stream().map(suggestion -> suggestion.getText()).toList());
+    }
+
+    private CompletableFuture<Suggestions> complete(PlayerMock player, StringReader line) {
+        checkQuestions(player, dispatcher.getRoot(), Collections.newSetFromMap(new IdentityHashMap<>()));
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player));
+    }
+
+    /** The server answers any number of questions, but then the client shows nothing, see {@link AskingClient}. */
+    private static void checkQuestions(PlayerMock player, CommandNode<PlayerMock> node, Set<CommandNode<PlayerMock>> checked) {
+        if (!checked.add(node)) {
+            return;
+        }
+        var visible = node.getChildren().stream().filter(child -> child.canUse(player)).toList();
+        var asking = visible.stream().filter(AskingClient::asks).map(CommandNode::getName).toList();
+        if (asking.size() > 1) {
+            throw new AssertionError("After <" + node.getName() + "> the client asks for each of " + asking);
+        }
+        visible.forEach(child -> checkQuestions(player, child, checked));
     }
 }
