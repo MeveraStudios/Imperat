@@ -161,8 +161,17 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
         registeredByBootstrap = List.of();
         List<Registration<S>> current = List.copyOf(commands);
         // Also those that were registered again: Paper would keep their old aliases.
-        present.stream().filter(registration -> !current.contains(registration)).forEach(outdated -> tree.remove(outdated.command));
+        present.stream().filter(registration -> !current.contains(registration)).forEach(outdated -> removeFrom(tree, outdated.command));
         registerAll(registrar, current.stream().filter(registration -> !present.contains(registration)).toList());
+    }
+
+    private void removeFrom(PaperCommandTree tree, Command<S> command) {
+        try {
+            tree.remove(command);
+        } catch (RuntimeException e) {
+            // Paper looks up the plugin of every label, and fails if that plugin has not been loaded.
+            logger.log(Level.SEVERE, "The command '/" + command.getName() + "' is outdated, but could not be removed from the server.", e);
+        }
     }
 
     /** @return those whose command is in the tree now */
