@@ -40,7 +40,7 @@ public final class BukkitBrigadierManager<S extends BukkitCommandSource> extends
     @Override
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
         return RestOfLineLiteral.copyOf(
-                super.parseCommandIntoNode(command, label),
+                createDetailedTree(command, label),
                 createRestOfLineSuggestionProvider(command)
         );
     }

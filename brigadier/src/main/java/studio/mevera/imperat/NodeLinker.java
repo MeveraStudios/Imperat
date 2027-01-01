@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -130,17 +131,21 @@ final class NodeLinker<S extends CommandSource, BS> {
         return result;
     }
 
-    /** What every node suggests that the source may use. */
-    private static <BS> SuggestionProvider<BS> suggestionsOf(List<CommandNode<BS>> nodes) {
+    /** What every node suggests that the source may use. As in Brigadier, a node may refuse without taking the others along. */
+    static <BS> SuggestionProvider<BS> suggestionsOf(List<? extends CommandNode<BS>> nodes) {
         return (context, builder) -> {
             CompletableFuture<Suggestions> all = Suggestions.empty();
             for (CommandNode<BS> node : nodes) {
-                if (node.canUse(context.getSource())) {
-                    all = all.thenCombine(
-                            node.listSuggestions(context, builder.restart()),
-                            (left, right) -> Suggestions.merge(builder.getInput(), List.of(left, right))
-                    );
+                if (!node.canUse(context.getSource())) {
+                    continue;
                 }
+                CompletableFuture<Suggestions> own;
+                try {
+                    own = node.listSuggestions(context, builder.restart());
+                } catch (CommandSyntaxException ignored) {
+                    continue;
+                }
+                all = all.thenCombine(own, (left, right) -> Suggestions.merge(builder.getInput(), List.of(left, right)));
             }
             return all;
         };

@@ -183,6 +183,25 @@ public final class HandlerAccess<S extends CommandSource> {
         return sources <= 1 || handlers.equals(other.handlers);
     }
 
+    /**
+     * Whether it is certain that this {@linkplain #isOpenTo(CommandSource, Predicate) is open to} every sender that
+     * {@code other} is open to.
+     */
+    public boolean includesSendersOf(@NotNull HandlerAccess<?> other) {
+        if (selectiveTypes.isEmpty() || handlers.equals(other.handlers)) {
+            return true;
+        }
+        // If all the others take the same source, whoever uses one of them has that source.
+        return selectiveTypes.equals(other.selectiveTypes)
+                       && selectiveTypes.size() == 1
+                       && other.handlers.stream().noneMatch(handler -> handler.selectiveType() == null);
+    }
+
+    /** The pathways of all handlers, and maybe of some of them more than once. */
+    public @NotNull List<CommandPathway<S>> pathways() {
+        return handlers.stream().map(Handler::pathway).toList();
+    }
+
     /** Whether one of the handlers belongs to a pathway that {@code condition} holds for. */
     public boolean anyPathway(@NotNull Predicate<? super CommandPathway<S>> condition) {
         return handlers.stream().map(Handler::pathway).anyMatch(condition);

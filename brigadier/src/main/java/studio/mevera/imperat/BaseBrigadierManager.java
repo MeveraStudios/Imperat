@@ -53,7 +53,9 @@ import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Brigadier-tree builder backed by a {@link CommandTreeProjection}. The
@@ -117,10 +119,32 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @since 4.5.0
      */
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
+        return createTree(command, label, new SingleQuestion<>(this::silentArgumentType, this::asksAnyway));
+    }
+
+    /**
+     * Like {@link #parseCommandIntoNode(Command, String)}, but every argument has one node, and every node suggests its own
+     * values. Clients show no completions where more than one of these nodes may follow. This is for platforms that send
+     * them another tree, made from this one.
+     *
+     * @param command the command
+     * @param label   the name of the returned node
+     * @return the parsed node
+     * @since 4.5.0
+     */
+    protected final @NotNull <BS> LiteralCommandNode<BS> createDetailedTree(@NotNull Command<S> command, @NotNull String label) {
+        return createTree(command, label, UnaryOperator.identity());
+    }
+
+    private <BS> LiteralCommandNode<BS> createTree(
+            Command<S> command,
+            String label,
+            UnaryOperator<List<CommandNode<BS>>> finisher
+    ) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
         BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
-        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache)).weave(rootNode);
+        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache), finisher).weave(rootNode);
     }
 
     private <BS> LiteralCommandNode<BS> buildRoot(
@@ -300,11 +324,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         Argument<S> main = projected.mainArgument();
         int tokenCount = tokenCounts.last();
         String[] partNames = derivePartNamesFromFormat(main, tokenCount);
-        java.util.function.Predicate<Object> visibility = onSource(nodeVisibility(rootCommand, projected));
+        Visibility visibility = visibilityOfRequired(rootCommand, projected);
 
         String headName = partNames != null ? partNames[0] : main.getName();
         RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
-        head.requires(visibility::test);
+        head.requires((Predicate<BS>) visibility);
         suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main));
         executor(rootCommand, head);
 
@@ -341,7 +365,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> rootCommand,
             Argument<S> argument,
             int tokenCount,
-            java.util.function.Predicate<Object> visibility,
+            Visibility visibility,
             @Nullable String[] partNames
     ) {
         List<ArgumentBuilder<BS, ?>> fillers = new java.util.ArrayList<>(Math.max(0, tokenCount - 1));
@@ -350,7 +374,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                         ? partNames[i]
                                         : argument.getName() + "_part" + (i + 1);
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
-            filler.requires(visibility::test);
+            filler.requires((Predicate<BS>) visibility);
             suggestIfUsable(filler, createSuggestionProvider(rootCommand, argument));
             executor(rootCommand, filler);
             fillers.add(filler);
@@ -407,7 +431,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
                                                  : RequiredArgumentBuilder.argument(argument.getName(), positionalType(parentScope, argument));
 
-        builder.requires(onSource(nodeVisibility(rootCommand, projected))::test);
+        builder.requires(argument.isCommand()
+                                 ? onSource(nodeVisibility(rootCommand, projected))::test
+                                 : (Predicate<BS>) visibilityOfRequired(rootCommand, projected));
         return builder;
     }
 
@@ -416,10 +442,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * suggestions, also those that the source cannot use.
      */
     private static <BS> void suggestIfUsable(RequiredArgumentBuilder<BS, ?> builder, SuggestionProvider<BS> suggestions) {
-        var requirement = builder.getRequirement();
-        builder.suggests((context, suggestionsBuilder) -> requirement.test(context.getSource())
-                                                                  ? suggestions.getSuggestions(context, suggestionsBuilder)
-                                                                  : Suggestions.empty());
+        builder.suggests(SingleQuestion.onlyFor(builder.getRequirement(), suggestions));
     }
 
     private Predicate<Object> onSource(Predicate<S> requirement) {
@@ -431,6 +454,16 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), projected.sourceNode());
         boolean ignoresPermissions = ignoresPermissions(rootCommand, projected.mainArgument());
         return source -> isNodePermitted(rootCommand, projected, source) && isOpenTo(source, handlers, ignoresPermissions);
+    }
+
+    /** @param projected an argument. Subcommands have other rules, see {@link #isNodePermitted} */
+    private Visibility visibilityOfRequired(Command<S> rootCommand, ProjectedNode<S> projected) {
+        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), projected.sourceNode());
+        return new Visibility(
+                onSource(nodeVisibility(rootCommand, projected)),
+                waysTo(rootCommand, projected.mainArgument(), projected.sourceNode(), null, handlers),
+                List.of()
+        );
     }
 
     private boolean isOpenTo(S source, HandlerAccess<S> handlers, boolean ignoresPermissions) {
@@ -875,7 +908,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String[] partNames = tokenCount > 1
                                      ? derivePartNamesFromFormat(optional, tokenCount)
                                      : null;
-        java.util.function.Predicate<Object> visibility = onSource(optionalVisibility(rootCommand, optional, scope));
+        Visibility visibility = visibilityOfOptional(rootCommand, optional, scope);
 
         // Use the format-derived head name when available so multi-token
         // optionals match their declared format ([chunkX chunkZ] →
@@ -885,7 +918,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
-        optionalBuilder.requires(visibility::test);
+        optionalBuilder.requires((Predicate<BS>) visibility);
         suggestIfUsable(
                 optionalBuilder,
                 !scopeHasGreedyChild(scope) && textAt(new ScopePosition<>(scope, optionalIndex)) != null
@@ -950,6 +983,46 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         HandlerAccess<S> handlers = HandlerAccess.ofOptional(dispatcher.config(), scope.sourceNode(), optional);
         return source -> isArgumentPermitted(rootCommand, optional, scope.sourceNode(), source)
                                  && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
+    }
+
+    private Visibility visibilityOfOptional(Command<S> rootCommand, Argument<S> optional, ProjectedNode<S> scope) {
+        HandlerAccess<S> handlers = HandlerAccess.ofOptional(dispatcher.config(), scope.sourceNode(), optional);
+        return new Visibility(
+                onSource(optionalVisibility(rootCommand, optional, scope)),
+                waysTo(rootCommand, optional, scope.sourceNode(), optional, handlers),
+                List.of()
+        );
+    }
+
+    /**
+     * The permissions of {@code argument} together with those of each pathway that makes it visible, see
+     * {@link #hasPermittedPathway}.
+     */
+    private List<Visibility.Way> waysTo(
+            Command<S> rootCommand,
+            Argument<S> argument,
+            Node<S> node,
+            @Nullable Argument<S> declared,
+            HandlerAccess<S> handlers
+    ) {
+        if (rootCommand.isIgnoringACPerms()) {
+            return List.of(new Visibility.Way(List.of(), handlers));
+        }
+        List<CommandPathway<S>> pathways = new ArrayList<>();
+        addExecutablePathways(node, declared, pathways);
+        if (pathways.isEmpty()) {
+            pathways.add(node.getOriginalPathway());
+        }
+        return pathways.stream().map(pathway -> new Visibility.Way(List.of(argument, pathway), handlers)).toList();
+    }
+
+    private void addExecutablePathways(Node<S> node, @Nullable Argument<S> argument, List<CommandPathway<S>> pathways) {
+        for (CommandPathway<S> pathway : node.getTerminalPathways()) {
+            if (isExecutableWith(pathway, argument)) {
+                pathways.add(pathway);
+            }
+        }
+        node.getChildren().forEach(child -> addExecutablePathways(child, null, pathways));
     }
 
     private boolean isArgumentPermitted(
@@ -1082,6 +1155,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         private final HandlerAccess<S> handlers;
         /** Who gets to see the texts of {@link #positions}. */
         private final List<Predicate<S>> textVisibilities;
+        private final Visibility visibility;
+        private final SuggestionProvider<BS> flagSuggestions;
 
         /** @param flagScopes the scopes of {@code positions} whose flags get nodes */
         private ProjectedFlagNodes(Command<S> command, Set<ScopePosition<S>> positions, List<ProjectedNode<S>> flagScopes) {
@@ -1105,6 +1180,19 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                             .filter(position -> textAt(position) != null)
                                             .map(position -> optionalVisibility(command, textAt(position), position.scope()))
                                             .toList();
+            this.visibility = new Visibility(this::isUsable, waysToFlags(handlersByFlag), visibilityOfTexts());
+            this.flagSuggestions = SingleQuestion.onlyFor((Predicate<BS>) visibility, flagSuggestions());
+        }
+
+        private List<Visibility.Way> waysToFlags(Map<ProjectedFlag<S>, HandlerAccess<S>> handlersByFlag) {
+            return flags.stream().flatMap(flag -> waysTo(command, flag, handlersByFlag.get(flag)).stream()).toList();
+        }
+
+        private List<Visibility> visibilityOfTexts() {
+            return positions.stream()
+                           .filter(position -> textAt(position) != null)
+                           .map(position -> visibilityOfOptional(command, textAt(position), position.scope()))
+                           .toList();
         }
 
         private String nameOf(ProjectedFlag<S> flag) {
@@ -1134,14 +1222,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         @Override
         public CommandNode<BS> createSwitch(String name) {
             var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
-            // The <flag> node beside it suggests every flag.
-            return builder(name, type, (context, suggestions) -> suggestions.buildFuture()).build();
+            // The <flag> node beside it suggests every flag. An argument may have the same name, and ask the server.
+            var silentType = silentArgumentType(type);
+            return builder(name, silentType == null ? type : silentType, null).build();
         }
 
         @Override
         public CommandNode<BS> createFlag(String name, int valueLength, CommandNode<BS> afterValue) {
             var type = flagTokenArgumentType(token -> !isCompleteFlag(flags, token) && takesValueOf(valueLength, token));
-            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions());
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions);
             CommandNode<BS> value = valueBuilder(valueLength, flagValueArgumentType()).redirect(afterValue).build();
             for (int token = valueLength - 1; token >= 1; token--) {
                 value = valueBuilder(token, flagValueArgumentType()).then(value).build();
@@ -1166,24 +1255,25 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         @Override
         public CommandNode<BS> createSurplusFlag(String name) {
             var type = flagTokenArgumentType(token -> true);
-            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions());
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions);
             flag.then(valueBuilder(1, StringArgumentType.greedyString()));
             return flag.build();
         }
 
         /** @param token which token of the value this is, named like those of an argument with several tokens */
         private RequiredArgumentBuilder<BS, ?> valueBuilder(int token, com.mojang.brigadier.arguments.ArgumentType<?> type) {
-            return builder(token == 1 ? "flag_value" : "flag_value_part" + token, type, createFlagValueDelegateProvider(command));
+            return builder(token == 1 ? "flag_value" : "flag_value_part" + token, type,
+                    SingleQuestion.onlyFor((Predicate<BS>) visibility, createFlagValueDelegateProvider(command)));
         }
 
         private RequiredArgumentBuilder<BS, ?> builder(
                 String name,
                 com.mojang.brigadier.arguments.ArgumentType<?> type,
-                SuggestionProvider<BS> suggestions
+                @Nullable SuggestionProvider<BS> suggestions
         ) {
             RequiredArgumentBuilder<BS, ?> builder = RequiredArgumentBuilder.argument(name, type);
-            builder.requires(this::isUsable);
-            suggestIfUsable(builder, suggestions);
+            builder.requires((Predicate<BS>) visibility);
+            builder.suggests(suggestions);
             executor(command, builder);
             return builder;
         }
@@ -1494,6 +1584,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return flag.declaringPathways().stream().anyMatch(isPermitted) || handlers.anyPathway(isPermitted);
     }
 
+    /** The permissions that {@link #isFlagPermitted} asks for, for each pathway with the flag. */
+    private List<Visibility.Way> waysTo(Command<S> rootCommand, ProjectedFlag<S> flag, HandlerAccess<S> handlers) {
+        if (rootCommand.isIgnoringACPerms()) {
+            return List.of(new Visibility.Way(List.of(), handlers));
+        }
+        return Stream.concat(flag.declaringPathways().stream(), handlers.pathways().stream())
+                       .distinct()
+                       .flatMap(pathway -> flagsNamed(pathway, flag.name()).stream()
+                                                   .map(own -> new Visibility.Way(List.of(pathway, own), handlers)))
+                       .toList();
+    }
+
     /** Whether the pathway has such a flag and the source the permissions for both. */
     private boolean isFlagPermitted(CommandPathway<S> pathway, String name, S source) {
         var checker = dispatcher.config().getPermissionChecker();
@@ -1712,6 +1814,36 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      */
     protected com.mojang.brigadier.arguments.@NotNull ArgumentType<?> flagValueArgumentType() {
         return new PermissiveStringArgumentType();
+    }
+
+    /**
+     * The type for a node that takes the same input as one of {@code type}, but that leaves its completions to another node
+     * at the same position. Before Minecraft 26.4, servers only send one of two nodes that are equal, whether they ask the
+     * server or not. Apart from the name and what follows, they compare the types as the client gets them. So this must be
+     * another one there.
+     *
+     * @param type the type of a node that asks the server for completions
+     * @return the other type, or {@code null} if there is none that fits. The node asks then, rather than one with a type
+     *         that has another, and gets another name if it cannot ask.
+     * @since 4.5.0
+     */
+    protected @Nullable com.mojang.brigadier.arguments.ArgumentType<?> silentArgumentType(
+            com.mojang.brigadier.arguments.@NotNull ArgumentType<?> type
+    ) {
+        if (type instanceof PermissiveStringArgumentType word) {
+            return word.copy();
+        }
+        return type instanceof FlagTokenArgumentType flag ? flag.copy() : null;
+    }
+
+    /**
+     * Whether clients ask the server for the completions of {@code type} even if the node has no suggestions. Of several
+     * arguments at the same position, such a one is the one that asks.
+     *
+     * @since 4.5.0
+     */
+    protected boolean asksAnyway(com.mojang.brigadier.arguments.@NotNull ArgumentType<?> type) {
+        return false;
     }
 
     /**

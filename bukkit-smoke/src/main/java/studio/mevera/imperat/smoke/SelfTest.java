@@ -67,6 +67,8 @@ final class SelfTest implements Listener {
         checkProviderSuggestions();
         checkPermission();
         checkSenderType();
+        checkOneQuestion("smoke");
+        checkOneQuestion("smokefly");
         checkArgumentNamedSwitch();
         checkLateRegistration();
         checkCreationAfterStartup();
@@ -176,6 +178,11 @@ final class SelfTest implements Listener {
         });
     }
 
+    private void checkOneQuestion(String command) {
+        report.check("one-question-at-a-time/" + command,
+                () -> requireEquals(List.of(), brigadier.positionsWithSeveralQuestions(command)));
+    }
+
     private void checkArgumentNamedSwitch() {
         report.check("argument-named-switch-registration", () -> {
             try {
@@ -189,6 +196,7 @@ final class SelfTest implements Listener {
         for (CommandRoute route : routes) {
             Scenario.TOGGLE.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
         }
+        checkOneQuestion(ToggleCommand.NAME);
     }
 
     private void checkLateRegistration() {
