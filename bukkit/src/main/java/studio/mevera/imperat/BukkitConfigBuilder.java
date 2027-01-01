@@ -20,6 +20,7 @@ import studio.mevera.imperat.responses.BukkitResponseKey;
 import studio.mevera.imperat.util.TypeWrap;
 import studio.mevera.imperat.util.reflection.Reflections;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,6 +58,7 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
     private final static BukkitPermissionChecker<?> DEFAULT_PERMISSION_RESOLVER = new BukkitPermissionChecker<>();
 
     private final Plugin plugin;
+    private final BrigadierTypeRegistry<S> brigadierTypes = new BrigadierTypeRegistry<>();
     private AdventureProvider<CommandSender> adventureProvider;
     private boolean setOverrideBrigadierMessaging = true;
 
@@ -174,6 +176,50 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
     }
 
     /**
+     * Sets the Brigadier type that describes arguments of {@code type} to the players on Paper 1.20.6 and newer. Their
+     * clients color the value and mark a wrong one with it.
+     *
+     * <pre>{@code
+     * BukkitImperat.builder(plugin)
+     *         .argType(Percent.class, new PercentArgument())
+     *         .brigadierType(Percent.class, argument -> IntegerArgumentType.integer(0, 100))
+     *         .argType(Targets.class, new TargetsArgument())
+     *         .brigadierType(Targets.class, BrigadierTypeFactory.withNativeSuggestions(argument -> ArgumentTypes.entities()))
+     *         .build();
+     * }</pre>
+     *
+     * <ul>
+     *   <li><b>What it changes:</b> only what the clients show. Imperat still reads the value and accepts or refuses it, even
+     *   if it is red for the player. The suggestions stay the same too, see
+     *   {@link BrigadierTypeFactory#withNativeSuggestions} for those of the Brigadier type.</li>
+     *   <li><b>Which arguments:</b> those with a value of {@code type}, also inside an {@code Optional} or a
+     *   {@code CompletableFuture}, and those with a type derived from it with {@code map}. This comes before the types that
+     *   Imperat has for Bukkit's classes. Greedy arguments, the values of flags and the alternatives of an
+     *   {@code Either} stay text.</li>
+     *   <li><b>Values of several words:</b> a type of Brigadier itself describes each of the words, and one of Minecraft,
+     *   such as {@code ArgumentTypes.blockPosition()}, all of them together.</li>
+     *   <li><b>Flags beside the argument:</b> the server never takes them for its value. A client may, if the type fits,
+     *   as with {@code word()}, and then colors the flag like a value. It also takes any word for a flag, so it does not
+     *   mark a wrong value where a flag may be typed.</li>
+     *   <li><b>Possible types:</b> those of Brigadier and of Paper's {@code ArgumentTypes}, and a
+     *   {@code CustomArgumentType} whose native type is one of them. Registering a command with any other type, or with
+     *   {@code greedyString()}, throws an {@link IllegalArgumentException}.</li>
+     *   <li><b>Older servers and Spigot:</b> nothing changes, and {@code factory} is not called. Clients only get text
+     *   arguments there. Servers before Minecraft 1.13 do not have the classes of Brigadier, and Java needs them for the
+     *   {@code factory} itself. A plugin that supports those servers must not call this method on them.</li>
+     * </ul>
+     *
+     * @param type    the class of the value, its generic type, or the class of the Imperat argument type that reads it
+     * @param factory creates the type for an argument
+     * @return this builder
+     * @since 4.5.0
+     */
+    public BukkitConfigBuilder<S> brigadierType(@NotNull Type type, @NotNull BrigadierTypeFactory<S> factory) {
+        brigadierTypes.register(type, factory);
+        return this;
+    }
+
+    /**
      * Creates the {@link BukkitImperat}. This belongs into {@code onEnable()}: Paper only offers its Brigadier
      * integration until that method has returned. Later on the commands are registered in the server's
      * command map, and a warning says so. That happens on the calling thread: after loading data
@@ -194,7 +240,7 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
         // Drain deferred defaults AFTER mapper is set — the mapper might
         // have been swapped by the user's `.source(...)` call.
         materializeDeferredDefaults();
-        return new BukkitImperat<>(plugin, adventureProvider, this.config, setOverrideBrigadierMessaging);
+        return new BukkitImperat<>(plugin, adventureProvider, this.config, brigadierTypes, setOverrideBrigadierMessaging);
     }
 
     @SuppressWarnings("ConstantConditions")

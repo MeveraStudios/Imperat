@@ -4,6 +4,11 @@ import static com.mojang.brigadier.builder.LiteralArgumentBuilder.literal;
 
 import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.Message;
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.FloatArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -49,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -75,10 +81,49 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     /** Completing a text costs a pass over the line. Only a line with many flags of varying length has this many places for it. */
     private static final int MAX_TEXT_STARTS = 16;
 
+    /** All types of Brigadier itself. Each of them reads one word, except for {@code greedyString()}. */
+    private static final Set<Class<?>> BRIGADIER_TYPES = Set.of(
+            BoolArgumentType.class, IntegerArgumentType.class, LongArgumentType.class,
+            FloatArgumentType.class, DoubleArgumentType.class, StringArgumentType.class
+    );
+    private static final StringArgumentType WORD = StringArgumentType.word();
+    private static final StringArgumentType STRING = StringArgumentType.string();
+    private static final BoolArgumentType BOOL = BoolArgumentType.bool();
+
     protected final Imperat<S> dispatcher;
+    private final BrigadierTypeRegistry<S> registeredTypes;
 
     protected BaseBrigadierManager(Imperat<S> dispatcher) {
+        this(dispatcher, new BrigadierTypeRegistry<>());
+    }
+
+    /**
+     * @param registeredTypes the types that come before those of {@link #getArgumentType(Argument)}, for a platform that can
+     *                        send them to the clients
+     * @since 4.5.0
+     */
+    protected BaseBrigadierManager(Imperat<S> dispatcher, BrigadierTypeRegistry<S> registeredTypes) {
         this.dispatcher = dispatcher;
+        this.registeredTypes = registeredTypes;
+    }
+
+    /**
+     * The registered type of an argument.
+     *
+     * @param type        what the factory has created
+     * @param clientType  what the clients get for it
+     * @param suggestions whether {@code type} suggests the values
+     */
+    private record RegisteredType(
+            com.mojang.brigadier.arguments.ArgumentType<?> type,
+            com.mojang.brigadier.arguments.ArgumentType<?> clientType,
+            boolean suggestions
+    ) {
+
+        /** A type of Minecraft stands for the whole value, and one of Brigadier for each word of it. */
+        boolean readsWholeValue() {
+            return !isOfBrigadier(clientType);
+        }
     }
 
     /**
@@ -99,6 +144,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private static final class BuildCache<S extends CommandSource, BS> {
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
         final NodeLinker<S, BS> linker;
+        /** Every factory is asked once per argument, because nodes with the same instance may become one. */
+        final Map<Argument<S>, Optional<RegisteredType>> registeredTypes = new IdentityHashMap<>();
 
         BuildCache(NodeLinker<S, BS> linker) {
             this.linker = linker;
@@ -208,14 +255,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // filler nodes after the head; the deepest node owns the executor
         // and continuations so children/optionals/flags only surface after
         // the user has typed all N tokens.
-        SortedSet<Integer> tokenCounts = tokenCountsOf(main);
+        RegisteredType registered = registeredTypeOf(rootCommand, main, cache);
+        SortedSet<Integer> tokenCounts = nodeCountsOf(main, registered);
         if (tokenCounts.last() > 1) {
-            return chainMultiTokenNode(rootCommand, parentScope, projected, tokenCounts, cache);
+            return chainMultiTokenNode(rootCommand, parentScope, projected, registered, tokenCounts, cache);
         }
 
         boolean isGreedy = isGreedyArgument(main);
 
-        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
+        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected, registered);
         executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
             suggestIfUsable(
@@ -226,7 +274,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                     argumentsBeside(parentScope, optionalIndex, projected),
                                     greedyOptionalAt(parentScope, optionalIndex)
                             )
-                            : positionalSuggestions(rootCommand, parentScope, main)
+                            : positionalSuggestions(rootCommand, parentScope, main, registered)
             );
         }
 
@@ -277,6 +325,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return parts;
     }
 
+    /** How many nodes a value of {@code argument} can have: one for each token, unless its type reads all of them. */
+    private SortedSet<Integer> nodeCountsOf(Argument<S> argument, @Nullable RegisteredType registered) {
+        return registered != null && registered.readsWholeValue() ? new TreeSet<>(Set.of(1)) : tokenCountsOf(argument);
+    }
+
     /**
      * The token counts one value of {@code argument} can span. Command literals, greedy
      * types, and types that cannot tell stay a single Brigadier node and consume their own
@@ -320,6 +373,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
+            @Nullable RegisteredType registered,
             SortedSet<Integer> tokenCounts,
             BuildCache<S, BS> cache
     ) {
@@ -329,13 +383,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         Visibility visibility = visibilityOfRequired(rootCommand, projected);
 
         String headName = partNames != null ? partNames[0] : main.getName();
-        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
+        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main, registered));
         head.requires((Predicate<BS>) visibility);
-        suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main));
+        suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main, registered));
         executor(rootCommand, head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
-                rootCommand, main, tokenCount, visibility, partNames
+                rootCommand, main, registered, tokenCount, visibility, partNames
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, projected, 0, cache);
         return buildTokenChain(head, fillers, tokenCounts, continuations, new ScopePosition<>(projected, 0), cache);
@@ -366,6 +420,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private <BS> List<ArgumentBuilder<BS, ?>> createStringTokenFillers(
             Command<S> rootCommand,
             Argument<S> argument,
+            @Nullable RegisteredType registered,
             int tokenCount,
             Visibility visibility,
             @Nullable String[] partNames
@@ -375,9 +430,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             String fillerName = partNames != null
                                         ? partNames[i]
                                         : argument.getName() + "_part" + (i + 1);
-            RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, getStringArgType(argument));
+            com.mojang.brigadier.arguments.ArgumentType<?> type =
+                    registered != null ? typeOfNode(argument, registered, token -> false) : getStringArgType(argument);
+            RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, type);
             filler.requires((Predicate<BS>) visibility);
-            suggestIfUsable(filler, createSuggestionProvider(rootCommand, argument));
+            suggestIfUsable(filler, valueSuggestions(rootCommand, argument, registered));
             executor(rootCommand, filler);
             fillers.add(filler);
         }
@@ -426,12 +483,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private <BS> ArgumentBuilder<BS, ?> createBrigadierBuilder(
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
-            ProjectedNode<S> projected
+            ProjectedNode<S> projected,
+            @Nullable RegisteredType registered
     ) {
         Argument<S> argument = projected.mainArgument();
         ArgumentBuilder<BS, ?> builder = argument.isCommand()
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
-                                                 : RequiredArgumentBuilder.argument(argument.getName(), positionalType(parentScope, argument));
+                                                 : RequiredArgumentBuilder.argument(
+                                                         argument.getName(), positionalType(parentScope, argument, registered));
 
         builder.requires(argument.isCommand()
                                  ? onSource(nodeVisibility(rootCommand, projected))::test
@@ -928,7 +987,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             BuildCache<S, BS> cache
     ) {
         Argument<S> optional = scope.optionalArguments().get(optionalIndex);
-        SortedSet<Integer> tokenCounts = tokenCountsOf(optional);
+        RegisteredType registered = registeredTypeOf(rootCommand, optional, cache);
+        SortedSet<Integer> tokenCounts = nodeCountsOf(optional, registered);
         int tokenCount = tokenCounts.last();
         String[] partNames = tokenCount > 1
                                      ? derivePartNamesFromFormat(optional, tokenCount)
@@ -942,13 +1002,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // when the format doesn't split evenly.
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
-                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
+                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional, registered));
         optionalBuilder.requires((Predicate<BS>) visibility);
         suggestIfUsable(
                 optionalBuilder,
                 !scopeHasGreedyChild(scope) && textAt(new ScopePosition<>(scope, optionalIndex)) != null
                         ? textAndFlagSuggestions(rootCommand, scope, optional)
-                        : positionalSuggestions(rootCommand, scope, optional)
+                        : positionalSuggestions(rootCommand, scope, optional, registered)
         );
         executor(rootCommand, optionalBuilder);
 
@@ -958,7 +1018,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // attaches to the deepest filler so the next optional / sibling
         // arrives only after all N tokens.
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
-                rootCommand, optional, tokenCount, visibility, partNames
+                rootCommand, optional, registered, tokenCount, visibility, partNames
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, scope, optionalIndex + 1, cache);
         return buildTokenChain(
@@ -1376,24 +1436,156 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private com.mojang.brigadier.arguments.ArgumentType<?> positionalType(
             ProjectedNode<S> scope,
-            Argument<S> argument
+            Argument<S> argument,
+            @Nullable RegisteredType registered
     ) {
-        if (!emitsFlagNodes(scope)) {
-            return getArgumentType(argument);
+        boolean besideFlags = emitsFlagNodes(scope);
+        Predicate<String> reserved =
+                token -> besideFlags && Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty();
+        if (registered != null) {
+            return typeOfNode(argument, registered, reserved);
         }
-        return getArgumentType(argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty());
+        return besideFlags ? getArgumentType(argument, reserved) : getArgumentType(argument);
     }
 
     /**
-     * The suggestions of {@link #createSuggestionProvider} for an argument of {@code scope}. The value in
+     * What the author of the plugin has registered for {@code argument}. Greedy arguments stay greedy text: no other type
+     * takes whatever they do.
+     */
+    private @Nullable RegisteredType registeredTypeOf(Command<S> command, Argument<S> argument, BuildCache<S, ?> cache) {
+        return cache.registeredTypes.computeIfAbsent(argument, ignored -> Optional.ofNullable(createRegisteredType(command, argument)))
+                       .orElse(null);
+    }
+
+    private @Nullable RegisteredType createRegisteredType(Command<S> command, Argument<S> argument) {
+        BrigadierTypeRegistry.Entry<S> entry = argument.isCommand() || isGreedyArgument(argument) ? null : registeredTypes.find(argument);
+        if (entry == null) {
+            return null;
+        }
+        var type = entry.factory().create(argument);
+        try {
+            if (type == null) {
+                throw new IllegalArgumentException("The factory returned null.");
+            }
+            var clientType = shared(clientTypeOf(type));
+            if (takesRestOfLine(clientType)) {
+                throw new IllegalArgumentException("It takes the rest of the line, but the argument is not greedy.");
+            }
+            return new RegisteredType(type, clientType, entry.nativeSuggestions());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Cannot use the Brigadier type " + (type == null ? "null" : type.getClass().getName())
+                                                       + " for the argument '" + argument.getName()
+                                                       + "' of the command '/" + command.getName() + "'. " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Creates the registered Brigadier types for the arguments of {@code command}, for platforms that only build the tree
+     * later. The author of a plugin should learn about a wrong one where he registers the command.
+     *
+     * @throws IllegalArgumentException if one of them cannot be used
+     * @since 4.5.0
+     */
+    protected final void checkRegisteredTypes(@NotNull Command<S> command) {
+        checkRegisteredTypes(command, CommandTreeProjection.of(command).root());
+    }
+
+    private void checkRegisteredTypes(Command<S> command, ProjectedNode<S> scope) {
+        createRegisteredType(command, scope.mainArgument());
+        scope.optionalArguments().forEach(optional -> createRegisteredType(command, optional));
+        scope.children().forEach(child -> checkRegisteredTypes(command, child));
+    }
+
+    private com.mojang.brigadier.arguments.ArgumentType<?> typeOfNode(
+            Argument<S> argument,
+            RegisteredType registered,
+            Predicate<String> reserved
+    ) {
+        if (!registered.readsWholeValue()) {
+            return describedAs(registered.clientType(), new PermissiveStringArgumentType(reserved));
+        }
+        SortedSet<Integer> words = tokenCountsOf(argument);
+        int mostWords = hasVariableTokenCount(argument) ? Integer.MAX_VALUE : words.last();
+        return describedAs(
+                registered.clientType(),
+                new WholeValueArgumentType(registered.clientType(), words.first(), mostWords, reserved)
+        );
+    }
+
+    private boolean hasVariableTokenCount(Argument<S> argument) {
+        try {
+            return argument.type().hasVariableTokenCount(argument, dispatcher.config());
+        } catch (RuntimeException ignored) {
+            // As in tokenCountsOf.
+            return false;
+        }
+    }
+
+    /**
+     * What clients get for a type from {@code brigadierType}, which has to be one that Minecraft knows. By default, those are
+     * the types of Brigadier.
+     *
+     * @throws IllegalArgumentException if this platform cannot send {@code type}. The message says what to use instead
+     * @since 4.5.0
+     */
+    protected com.mojang.brigadier.arguments.@NotNull ArgumentType<?> clientTypeOf(
+            com.mojang.brigadier.arguments.@NotNull ArgumentType<?> type
+    ) {
+        if (isOfBrigadier(type)) {
+            return type;
+        }
+        throw new IllegalArgumentException("Only the types of Brigadier can be sent to the players here, such as integer() or word().");
+    }
+
+    /** Nodes of overloads are joined if their types are equal, but some types of Brigadier do not know when they are. */
+    private static com.mojang.brigadier.arguments.ArgumentType<?> shared(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+        if (type instanceof StringArgumentType string) {
+            return switch (string.getType()) {
+                case SINGLE_WORD -> WORD;
+                case QUOTABLE_PHRASE -> STRING;
+                case GREEDY_PHRASE -> type;
+            };
+        }
+        return type instanceof BoolArgumentType ? BOOL : type;
+    }
+
+    /** Whether {@code type} is one that comes with Brigadier. Every platform can send those. */
+    private static boolean isOfBrigadier(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+        return BRIGADIER_TYPES.contains(type.getClass());
+    }
+
+    /**
+     * The type for a node that reads its input with {@code reader}, while clients get {@code clientType}. By default, this is
+     * {@code clientType} itself, for platforms that do not read any input with the tree.
+     *
+     * @param clientType a type from {@link #clientTypeOf}
+     * @param reader     takes every value that Imperat may accept, and leaves the flags beside the argument to their own nodes
+     * @since 4.5.0
+     */
+    protected com.mojang.brigadier.arguments.@NotNull ArgumentType<?> describedAs(
+            com.mojang.brigadier.arguments.@NotNull ArgumentType<?> clientType,
+            com.mojang.brigadier.arguments.@NotNull ArgumentType<String> reader
+    ) {
+        return clientType;
+    }
+
+    private <BS> SuggestionProvider<BS> valueSuggestions(Command<S> command, Argument<S> argument, @Nullable RegisteredType registered) {
+        return registered != null && registered.suggestions()
+                       ? registered.type()::listSuggestions
+                       : createSuggestionProvider(command, argument);
+    }
+
+    /**
+     * The suggestions of {@link #valueSuggestions} for an argument of {@code scope}. The value in
      * {@code -name=value} is left to the flag nodes, if there are any beside it.
      */
     private <BS> SuggestionProvider<BS> positionalSuggestions(
             Command<S> command,
             ProjectedNode<S> scope,
-            Argument<S> argument
+            Argument<S> argument,
+            @Nullable RegisteredType registered
     ) {
-        SuggestionProvider<BS> suggestions = createSuggestionProvider(command, argument);
+        SuggestionProvider<BS> suggestions = valueSuggestions(command, argument, registered);
         if (!emitsFlagNodes(scope) || !supportsFlagNodes()) {
             return suggestions;
         }
@@ -1419,7 +1611,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * what else may follow them.
      */
     private <BS> SuggestionProvider<BS> textAndFlagSuggestions(Command<S> command, ProjectedNode<S> scope, Argument<S> text) {
-        SuggestionProvider<BS> textSuggestions = positionalSuggestions(command, scope, text);
+        SuggestionProvider<BS> textSuggestions = positionalSuggestions(command, scope, text, null);
         SuggestionProvider<BS> flagSuggestions = createFlagSuggestionProvider(command, BaseBrigadierManager::isFlagShaped);
         return (context, builder) -> {
             String typed = builder.getRemaining();

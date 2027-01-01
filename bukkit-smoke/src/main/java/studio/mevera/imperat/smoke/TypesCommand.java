@@ -1,0 +1,40 @@
+package studio.mevera.imperat.smoke;
+
+import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.annotations.types.Description;
+import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.annotations.types.SubCommand;
+import studio.mevera.imperat.annotations.types.Suggest;
+
+/**
+ * Arguments whose Brigadier types are set on the builder of Imperat. The self test registers it while the server is
+ * running, like {@link ToggleCommand}.
+ */
+@RootCommand(TypesCommand.NAME)
+@Description("Has arguments with types of Minecraft")
+public final class TypesCommand {
+
+    static final String NAME = "smoketypes";
+
+    private final Answers answers;
+
+    TypesCommand(Answers answers) {
+        this.answers = answers;
+    }
+
+    @SubCommand("percent")
+    public void percent(BukkitCommandSource source, @Named("percent") Percent percent, @Named("label") @Suggest("home") String label) {
+        answers.answer(source, "percent " + percent.value() + " label=" + label);
+    }
+
+    @SubCommand("spot")
+    public void spot(BukkitCommandSource source, @Named("spot") Spot spot, @Named("label") @Suggest("home") String label) {
+        answers.answer(source, "spot " + spot.text() + " label=" + label);
+    }
+
+    @SubCommand("targets")
+    public void targets(BukkitCommandSource source, @Named("targets") Targets targets) {
+        answers.answer(source, "targets " + targets.selector());
+    }
+}

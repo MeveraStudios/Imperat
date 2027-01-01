@@ -198,6 +198,16 @@ class MappedArgumentTest {
     }
 
     @Test
+    void tellsWhatItWasDerivedFrom() {
+        var original = string();
+        var arena = original.map(Arena.class, ARENAS::get);
+        var level = arena.map(Level.class, found -> new Level(1)).withSuggestions((context, argument) -> List.of("lobby"));
+
+        assertThat(level.getOriginalType()).isSameAs(arena);
+        assertThat(level.unmapped()).isSameAs(original);
+    }
+
+    @Test
     void mapsToAGenericType() {
         var type = new TypeWrap<List<Arena>>() {
         };

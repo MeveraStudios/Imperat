@@ -40,8 +40,8 @@ class SmokeCommandTest {
 
     @TestFactory
     Stream<DynamicTest> answersEveryScenario() {
-        imperat.registerCommand(new ToggleCommand(answers));
-        return Stream.of(Scenario.SMOKE, List.of(Scenario.GREEDY_SPACES), Scenario.TOGGLE).flatMap(List::stream).map(scenario ->
+        imperat.registerCommands(new ToggleCommand(answers), new TypesCommand(answers));
+        return Stream.of(Scenario.SMOKE, List.of(Scenario.GREEDY_SPACES), Scenario.TOGGLE, Scenario.TYPES).flatMap(List::stream).map(scenario ->
                 DynamicTest.dynamicTest(scenario.name(), () -> assertEquals(scenario.answer(), run(scenario.line()))));
     }
 

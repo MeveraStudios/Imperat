@@ -70,4 +70,13 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
                     "toggle switch=lamp delay=5 silent=true"),
             new Scenario("root-flags-with-alias", "smktoggle -delay 5 lamp -silent", "toggle switch=lamp delay=5 silent=true")
     );
+
+    /** For {@link TypesCommand}. Clients mark some of these values as wrong, but the server has to leave that to Imperat. */
+    static final List<Scenario> TYPES = List.of(
+            new Scenario("registered-type", "smoketypes percent 50 home", "percent 50 label=home"),
+            new Scenario("registered-type-refuses-value", "smoketypes percent 150 home", "percent 150 label=home"),
+            new Scenario("registered-type-for-several-words", "smoketypes spot 1 ~ -3 home", "spot 1 ~ -3 label=home"),
+            new Scenario("registered-type-for-several-words-refuses-value", "smoketypes spot 1 x -3 home", "spot 1 x -3 label=home"),
+            new Scenario("registered-type-with-native-suggestions", "smoketypes targets @e[type=cow]", "targets @e[type=cow]")
+    );
 }

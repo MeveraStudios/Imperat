@@ -18,17 +18,19 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
     private final P plugin;
     private final ProxyServer proxyServer;
     private final Map<String, CommandMeta> published = new ConcurrentHashMap<>();
-    private final VelocityBrigadierManager<S> brigadierManager = new VelocityBrigadierManager<>(this);
+    private final VelocityBrigadierManager<S> brigadierManager;
     private final CommandTreeSender treeSender = new CommandTreeSender(this);
 
     VelocityImperat(
             @NotNull P plugin,
             @NotNull ProxyServer proxyServer,
-            @NotNull ImperatConfig<S> config
+            @NotNull ImperatConfig<S> config,
+            @NotNull BrigadierTypeRegistry<S> brigadierTypes
     ) {
         super(config);
         this.plugin = plugin;
         this.proxyServer = proxyServer;
+        this.brigadierManager = new VelocityBrigadierManager<>(this, brigadierTypes);
     }
 
     public static <P> VelocityConfigBuilder<P, VelocityCommandSource> builder(@NotNull P plugin, @NotNull ProxyServer proxyServer) {

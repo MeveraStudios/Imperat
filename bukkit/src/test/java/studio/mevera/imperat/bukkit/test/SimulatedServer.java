@@ -52,7 +52,7 @@ final class SimulatedServer extends ClassLoader {
     /**
      * For a server that is mocked already.
      *
-     * @param missingClasses   names of the server classes this server does not have
+     * @param missingClasses   names of the server classes this server does not have, or of packages with a dot at the end
      * @param redefinedClasses prefixes of the classes that must not see the missing ones
      */
     static SimulatedServer without(Set<String> missingClasses, List<String> redefinedClasses) {
@@ -74,7 +74,7 @@ final class SimulatedServer extends ClassLoader {
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        if (missingClasses.contains(name)) {
+        if (missingClasses.contains(name) || missingClasses.stream().anyMatch(missing -> missing.endsWith(".") && name.startsWith(missing))) {
             throw new ClassNotFoundException(name);
         }
         if (redefinedClasses.stream().noneMatch(name::startsWith)) {
