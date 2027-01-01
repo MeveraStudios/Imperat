@@ -385,6 +385,10 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
      * the provider falls through to the origin default — useful for
      * conditional overrides.</p>
      *
+     * <p>If only some sources have the view, such as players, wrap the
+     * provider with {@link SourceProvider#onlyFor}: the others are then not
+     * offered commands that need it.</p>
+     *
      * @param type     the derived view type
      * @param provider the provider that materialises the view from the
      *                 live source instance

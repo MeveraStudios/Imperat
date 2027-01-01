@@ -40,6 +40,7 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("mapped-argument-unknown", "smoke warp nowhere", null),
             new Scenario("unknown-player", "smoke player NobodyIsOnline", null),
             new Scenario("permission-granted", "smoke secret", "secret"),
+            new Scenario("only-for-the-console", "smoke maintenance", "maintenance"),
             new Scenario("handler-returns-failed-future", "smoke future", "future failed: expected")
     );
 

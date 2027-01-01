@@ -3,6 +3,7 @@ package studio.mevera.imperat.smoke;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.bukkit.Bukkit;
+import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
@@ -53,6 +54,17 @@ class SmokeCommandTest {
         server.addPlayer("Steve");
 
         assertEquals("player Steve", run("smoke player Steve"));
+    }
+
+    @Test
+    void onlySuggestsWhatTheKindOfSenderCanRun() {
+        assertEquals(List.of("maintenance"), suggest(Bukkit.getConsoleSender(), "smoke m"));
+        assertEquals(List.of("future"), suggest(Bukkit.getConsoleSender(), "smoke f"));
+        assertEquals(List.of("fly", "future"), suggest(server.addPlayer("Steve"), "smoke f"));
+    }
+
+    private List<String> suggest(CommandSender sender, String line) {
+        return imperat.autoComplete(imperat.wrapSender(sender), line).join().stream().sorted().toList();
     }
 
     private String run(String line) {

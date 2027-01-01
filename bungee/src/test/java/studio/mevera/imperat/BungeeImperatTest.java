@@ -205,6 +205,12 @@ final class BungeeImperatTest {
         assertThat(proxy.suggest(ann, "friend add Bob hello -s")).contains("-silent");
     }
 
+    @Test
+    void completesOnlyWhatTheKindOfSenderCanRun() {
+        assertThat(proxy.suggest(ann, "friend ")).contains("whoami");
+        assertThat(proxy.suggest(proxy.console, "friend ")).contains("list").doesNotContain("whoami");
+    }
+
     // ---------------------------------------------------------------- the platform
 
     @Test

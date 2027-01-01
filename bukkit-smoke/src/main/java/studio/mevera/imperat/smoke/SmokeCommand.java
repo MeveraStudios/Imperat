@@ -1,6 +1,7 @@
 package studio.mevera.imperat.smoke;
 
 import org.bukkit.Location;
+import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
@@ -130,6 +131,16 @@ public final class SmokeCommand {
     @Permission(SECRET_PERMISSION)
     public void secret(BukkitCommandSource source) {
         answers.answer(source, "secret");
+    }
+
+    @SubCommand("fly")
+    public void fly(Player player) {
+        answers.answer(imperat.wrapSender(player), "fly");
+    }
+
+    @SubCommand("maintenance")
+    public void maintenance(ConsoleCommandSender console) {
+        answers.answer(imperat.wrapSender(console), "maintenance");
     }
 
     /** The answer comes from {@link #onFailedFuture}. */

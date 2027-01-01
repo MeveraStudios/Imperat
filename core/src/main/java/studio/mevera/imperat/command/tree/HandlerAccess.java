@@ -18,8 +18,10 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Tells which senders can use some place of a command, going by the first parameter of the handlers behind it: a
@@ -93,11 +95,15 @@ public final class HandlerAccess<S extends CommandSource> {
     }
 
     /**
-     * Whether it is certain that everyone who can use the handlers of this can use those of {@code other}, and the other
-     * way round.
+     * Whether it is certain that every sender who can use one of the handlers of this can use one of {@code other}, and
+     * the other way round: they all take the same source, or are the same.
      */
     public boolean hasSameSendersAs(@NotNull HandlerAccess<S> other) {
-        return (selectiveTypes.isEmpty() && other.selectiveTypes.isEmpty()) || handlers.equals(other.handlers);
+        long sources = Stream.concat(handlers.stream(), other.handlers.stream())
+                               .map(handler -> Optional.ofNullable(selectiveTypeOf(handler, config)))
+                               .distinct()
+                               .count();
+        return sources <= 1 || handlers.equals(other.handlers);
     }
 
     /**
