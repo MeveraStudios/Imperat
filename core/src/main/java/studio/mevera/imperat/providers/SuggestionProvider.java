@@ -115,7 +115,8 @@ public interface SuggestionProvider<S extends CommandSource> {
      *
      * <p>By default, these are the suggestions of {@link #provideAsynchronously} if the provider overrides it, and
      * otherwise this runs {@link #provideSuggestions} on the executor that was set with
-     * {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}.</p>
+     * {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}. An override of {@link #provideAsynchronously} must
+     * therefore not call this method unless this one is overridden too: the two would call each other without end.</p>
      *
      * @param context  the context for suggestions
      * @param argument the argument of the value to complete

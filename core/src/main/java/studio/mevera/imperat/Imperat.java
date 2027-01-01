@@ -153,6 +153,9 @@ public non-sealed interface Imperat<S extends CommandSource> extends AnnotationI
      * The suggestions of {@link #autoComplete} with their tooltips, for a platform that can show them. Most suggestions
      * have none, see {@link studio.mevera.imperat.providers.TooltipSuggestionProvider}.
      *
+     * <p>Platforms with tooltips call this method and not {@link #autoComplete}. A subclass of {@link BaseImperat} that
+     * overrides {@link #autoComplete}, for example to change the command line, needs to override this one as well.</p>
+     *
      * @param sender          the sender writing the command
      * @param fullCommandLine the full command line
      * @return the suggestions at the current position

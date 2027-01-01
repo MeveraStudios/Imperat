@@ -27,6 +27,10 @@ import java.util.concurrent.CompletableFuture;
  * <p>This is the only method to implement. The others derive from it. A provider that takes time also overrides
  * {@link #provideSuggestionsAsynchronously}, and no other method.</p>
  *
+ * <p>An existing {@link SuggestionProvider} that overrides {@link #provideAsynchronously} has to move that work to
+ * {@link #provideSuggestionsAsynchronously} when it becomes one with tooltips. Imperat never asks the old method of such
+ * a provider, and would run {@link #provideSuggestions} instead.</p>
+ *
  * @param <S> the command source type
  * @see SuggestionProvider#withTooltips
  * @since 4.5.0

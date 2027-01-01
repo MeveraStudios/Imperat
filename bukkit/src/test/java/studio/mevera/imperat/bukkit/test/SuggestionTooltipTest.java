@@ -130,6 +130,52 @@ class SuggestionTooltipTest {
         }
     }
 
+    /** Overloads that share a flag have a node for it behind each of them, and more than one may complete a line. */
+    @RootCommand("multi")
+    public static final class MultiCommand {
+
+        @Execute
+        public void number(
+                BukkitCommandSource source,
+                @Named("n") Integer n,
+                @Flag("with") @SuggestionProvider(Kits.class) String with
+        ) {
+        }
+
+        @Execute
+        public void text(
+                BukkitCommandSource source,
+                @Named("t") @Greedy String t,
+                @Flag("with") @SuggestionProvider(Kits.class) String with
+        ) {
+        }
+    }
+
+    /** Names some kits more than once, like a provider that joins several sources. */
+    public static final class RepeatedKits implements TooltipSuggestionProvider<BukkitCommandSource> {
+
+        @Override
+        public List<studio.mevera.imperat.command.suggestions.Suggestion> provideSuggestions(
+                SuggestionContext<BukkitCommandSource> context, Argument<BukkitCommandSource> argument
+        ) {
+            return List.of(
+                    studio.mevera.imperat.command.suggestions.Suggestion.of("archer", "A bow"),
+                    studio.mevera.imperat.command.suggestions.Suggestion.of("archer", "A bow"),
+                    studio.mevera.imperat.command.suggestions.Suggestion.of("miner"),
+                    studio.mevera.imperat.command.suggestions.Suggestion.of("miner", "A pickaxe"),
+                    studio.mevera.imperat.command.suggestions.Suggestion.of("miner", "Two pickaxes")
+            );
+        }
+    }
+
+    @RootCommand("repeat")
+    public static final class RepeatCommand {
+
+        @Execute
+        public void give(BukkitCommandSource source, @Named("kit") @SuggestionProvider(RepeatedKits.class) String kit) {
+        }
+    }
+
     private ServerMock server;
     private PlayerMock player;
 
@@ -145,7 +191,7 @@ class SuggestionTooltipTest {
     }
 
     private static void registerCommands(BukkitImperat<BukkitCommandSource> imperat) {
-        imperat.registerCommands(new KitCommand(), new BagCommand(), new NoteCommand(), new SayCommand());
+        imperat.registerCommands(new KitCommand(), new BagCommand(), new NoteCommand(), new SayCommand(), new MultiCommand(), new RepeatCommand());
     }
 
     /** Fails if the client would show a completion more than once. */
@@ -174,13 +220,20 @@ class SuggestionTooltipTest {
             "'kit -with=a'|-with=archer:A bow",
             "'note a'|archer:A bow",
             "'note -with a'|archer:A bow",
+            "'multi -with=a'|-with=archer:A bow",
+            "'multi -with='|-with=archer:A bow,-with=miner:none",
+            "'multi x -with=a'|-with=archer:A bow",
+            "'multi x y -with=a'|-with=archer:A bow",
+            "'repeat '|archer:A bow,miner:A pickaxe",
+            "'repeat m'|miner:A pickaxe",
     })
     void brigadierShowsTheTooltipOrTheFormat(String line, String expected) {
         var imperat = MockBukkit.load(TestImperatPlugin.class).getImperat();
         registerCommands(imperat);
 
-        var harness = new BrigadierHarness(imperat, line.substring(0, line.indexOf(' ')));
-        assertEquals(expected(expected), tooltips(harness.suggestions(player, line)));
+        String command = line.substring(0, line.indexOf(' '));
+        assertEquals(expected(expected), tooltips(new BrigadierHarness(imperat, command).suggestions(player, line)));
+        assertEquals(expected(expected), tooltips(BrigadierHarness.withNativeTypes(imperat, command).suggestions(player, line)));
     }
 
     /** Up to Paper 1.20.4, a client that does not get an answer from the event asks a node for the rest of the line. */
@@ -190,6 +243,10 @@ class SuggestionTooltipTest {
             "'bag x '|10:none,20:none",
             "'kit x -with=a'|-with=archer:A bow",
             "'note '|-with:none,archer:A bow,miner:none",
+            "'note -with q '|archer:A bow,miner:none",
+            "'note -with q a'|archer:A bow",
+            "'multi 1 -with='|-with=archer:A bow,-with=miner:none",
+            "'repeat '|archer:A bow,miner:A pickaxe",
             "'say good d'|good day:Until evening",
     })
     void theNodeForTheRestOfTheLineShowsTheTooltip(String line, String expected) {

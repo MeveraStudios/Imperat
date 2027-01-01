@@ -39,6 +39,7 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -562,20 +563,32 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Adds {@code suggestion} with its own tooltip, or else with {@code defaultTooltip}. Brigadier also shows a value more
-     * than once if the tooltips differ, so every node that suggests it for the same argument has to keep its own tooltip.
+     * Adds {@code suggestion} with its own tooltip, or else with {@code defaultTooltip}. Brigadier shows a value more than
+     * once if the tooltips are not equal, so every node that suggests it for the same argument has to keep its own tooltip.
      */
     private static void suggest(SuggestionsBuilder builder, Suggestion suggestion, @Nullable Message defaultTooltip) {
-        builder.suggest(suggestion.value(), suggestion.hasTooltip() ? new LiteralMessage(suggestion.tooltip()) : defaultTooltip);
+        builder.suggest(suggestion.value(), suggestion.hasTooltip() ? new Tooltip(suggestion.tooltip()) : defaultTooltip);
     }
 
     /**
-     * What {@code query} finds, without entries that are {@code null} or empty. This does not wait for asynchronous
-     * providers: the server may ask on its main thread, and a provider may need that thread to answer. If one of them
-     * fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the failure and never
-     * answer the client, not even with the suggestions of other nodes.
+     * The tooltip of a suggestion. Unlike a {@link LiteralMessage}, it is equal to another one with the same text, so that
+     * Brigadier recognizes the same suggestion from two nodes.
      */
-    private CompletableFuture<List<Suggestion>> suggestionsOf(
+    private record Tooltip(String text) implements Message {
+
+        @Override
+        public String getString() {
+            return text;
+        }
+    }
+
+    /**
+     * What {@code query} finds, with each value once and without entries that are {@code null} or empty. This does not
+     * wait for asynchronous providers: the server may ask on its main thread, and a provider may need that thread to
+     * answer. If one of them fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the
+     * failure and never answer the client, not even with the suggestions of other nodes.
+     */
+    private CompletableFuture<Collection<Suggestion>> suggestionsOf(
             Supplier<@Nullable CompletableFuture<List<Suggestion>>> query,
             SuggestionContext<S> context,
             String methodName
@@ -589,16 +602,21 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (answer == null) {
             return CompletableFuture.completedFuture(List.of());
         }
-        return answer.thenApply(BaseBrigadierManager::withoutEmpty).exceptionally(failure -> {
+        return answer.thenApply(BaseBrigadierManager::withoutEmptyOrRepeated).exceptionally(failure -> {
             dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, methodName);
             return List.of();
         });
     }
 
-    private static List<Suggestion> withoutEmpty(@Nullable List<Suggestion> suggestions) {
-        return suggestions == null
-                       ? List.of()
-                       : suggestions.stream().filter(suggestion -> suggestion != null && !suggestion.value().isEmpty()).toList();
+    /** Like in {@link Imperat#autoCompleteWithTooltips}, a repeated value keeps the first tooltip there is for it. */
+    private static Collection<Suggestion> withoutEmptyOrRepeated(@Nullable List<Suggestion> suggestions) {
+        Map<String, Suggestion> byValue = new LinkedHashMap<>();
+        for (Suggestion suggestion : suggestions == null ? List.<Suggestion>of() : suggestions) {
+            if (suggestion != null && !suggestion.value().isEmpty()) {
+                byValue.merge(suggestion.value(), suggestion, (first, second) -> first.hasTooltip() ? first : second);
+            }
+        }
+        return byValue.values();
     }
 
     /**
@@ -684,7 +702,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private static Suggestions suggestionsAt(String input, int start, List<Suggestion> completions) {
         SuggestionsBuilder builder = new SuggestionsBuilder(input, start);
-        withoutEmpty(completions).forEach(completion -> suggest(builder, completion, null));
+        withoutEmptyOrRepeated(completions).forEach(completion -> suggest(builder, completion, null));
         return builder.build();
     }
 
