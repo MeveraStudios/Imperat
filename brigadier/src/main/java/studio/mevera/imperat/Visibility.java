@@ -14,6 +14,9 @@ import java.util.function.Predicate;
  *
  * <p>The answers only go by the permissions and the types of the sources, so they are cautious: what cannot be proven is
  * not claimed.</p>
+ *
+ * <p>They are final once the tree is built. If a permission changes afterwards, {@link #test} knows, but which node asks the
+ * server stays as it was until the command is registered again.</p>
  */
 final class Visibility implements Predicate<Object> {
 

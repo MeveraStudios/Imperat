@@ -1228,8 +1228,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         @Override
         public CommandNode<BS> createSwitch(String name) {
             var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
-            // The <flag> node beside it suggests every flag.
-            return builder(name, type, null).build();
+            // The <flag> node beside it suggests every flag. An argument may have the same name, and ask the server.
+            var silentType = silentArgumentType(type);
+            return builder(name, silentType == null ? type : silentType, null).build();
         }
 
         @Override

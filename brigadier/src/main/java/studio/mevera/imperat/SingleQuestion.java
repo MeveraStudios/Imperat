@@ -32,7 +32,8 @@ import java.util.function.UnaryOperator;
  *
  * <p>Two nodes are the same to the server, and are only sent once, if they have the same name, the same children and equal
  * types for the client. Whether they ask does not count. A node that does not ask thus gets another type, or else another
- * name. The same argument of another command could be one that asks.</p>
+ * name. The same argument of another command could be one that asks. Nodes that never had suggestions are not changed here,
+ * so whoever builds one gives it such a type.</p>
  */
 final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
 
@@ -124,25 +125,39 @@ final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
             return List.of(asking(node, node.getName(), visible, everything));
         }
         ArgumentType<?> type = silentType.apply(node.getType());
-        String otherName = anotherName(node.getName(), taken);
-        String silentName = type == null ? otherName : node.getName();
+        String silentName = type == null ? silentName(node.getName(), taken) : node.getName();
         ArgumentType<?> typeToSend = type == null ? node.getType() : type;
+        taken.add(silentName);
         if (Visibility.implies(visible, rivals)) {
-            taken.add(silentName);
             return List.of(copy(node, silentName, typeToSend, visible, null));
         }
-        taken.add(otherName);
+        String askingName = type == null ? node.getName() : anotherName(node.getName(), taken);
+        taken.add(askingName);
         Predicate<BS> seesRival = rivals.stream().reduce(Predicate::or).orElseThrow();
         return List.of(
                 copy(node, silentName, typeToSend, visible.and(seesRival), null),
-                asking(node, type == null ? node.getName() : otherName, visible.and(seesRival.negate()), everything)
+                asking(node, askingName, visible.and(seesRival.negate()), everything)
         );
     }
 
     /** The next number, also for a name that has one already because of another argument. */
     private static String anotherName(String name, Set<String> taken) {
-        String withoutNumber = name.replaceFirst("_\\d+$", "");
+        String withoutNumber = withoutNumber(name);
         return NodeLinker.firstFree(taken.contains(withoutNumber) ? withoutNumber : name, taken::contains);
+    }
+
+    /** A name like {@code mode-2}. Unlike {@code mode_2}, no argument that asks gets it, in this command or another one. */
+    private static String silentName(String name, Set<String> taken) {
+        String start = withoutNumber(name) + "-";
+        int number = 2;
+        while (taken.contains(start + number)) {
+            number++;
+        }
+        return start + number;
+    }
+
+    private static String withoutNumber(String name) {
+        return name.replaceFirst("_\\d+$", "");
     }
 
     private static <BS> CommandNode<BS> asking(

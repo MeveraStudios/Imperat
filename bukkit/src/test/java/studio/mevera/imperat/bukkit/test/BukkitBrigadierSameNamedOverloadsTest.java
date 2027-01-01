@@ -92,9 +92,9 @@ class BukkitBrigadierSameNamedOverloadsTest {
 
         assertEquals(List.of("value"), new BrigadierHarness(imperat, "same").hintsAfter(player, "same words"));
         assertEquals(List.of("value"), onModernPaper().hintsAfter(player, "same words"));
-        // A player who may only use the second overload gets it as value_2, because it has to ask the server then.
+        // The second one leaves its completions to the first. It would be value_2 if it asked the server itself.
         assertEquals(
-                List.of("value", "value_3"),
+                List.of("value", "value-2"),
                 BrigadierHarness.withNativeTypes(imperat, "same").hintsAfter(player, "same words").stream().sorted().toList()
         );
     }

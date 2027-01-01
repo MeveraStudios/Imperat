@@ -51,6 +51,7 @@ import studio.mevera.imperat.providers.SuggestionProvider;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
@@ -236,6 +237,80 @@ class BukkitBrigadierSingleQuestionTest {
         }
     }
 
+    /** The name that the node for switches has too. */
+    @RootCommand("toggle")
+    public static final class ToggleCommand {
+
+        @Execute
+        public void toggle(
+                BukkitCommandSource source,
+                @Named("switch") @Suggest({"lamp", "door"}) String name,
+                @Named("state") @Suggest({"on", "off"}) String state,
+                @Switch("silent") boolean silent
+        ) {
+        }
+    }
+
+    @RootCommand("dim")
+    public static final class DimCommand {
+
+        @Execute
+        public void dim(
+                BukkitCommandSource source,
+                @Named("switch") @Suggest({"lamp", "door"}) String name,
+                @Flag("delay") @Suggest("5") Integer delay,
+                @Switch("silent") boolean silent
+        ) {
+        }
+    }
+
+    @RootCommand("press")
+    public static final class PressCommand {
+
+        @Execute
+        public void press(BukkitCommandSource source, @Named("switch") @Suggest("lamp") String name, @Switch("one") boolean one) {
+        }
+    }
+
+    @RootCommand("play")
+    public static final class PlayCommand {
+
+        @Execute
+        public void play(
+                BukkitCommandSource source,
+                @Named("song") @Suggest("cat") String song,
+                @Switch("one") boolean one,
+                @Switch("two") boolean two
+        ) {
+        }
+    }
+
+    /** The second {@code text} gets a number because of the first one. */
+    @RootCommand("memo")
+    public static final class MemoCommand {
+
+        @Execute
+        public void number(BukkitCommandSource source, @Named("text") @Suggest("7") Integer number) {
+        }
+
+        @Execute
+        public void text(BukkitCommandSource source, @Greedy @Named("text") @Suggest("milk") String text) {
+        }
+    }
+
+    /** {@code text} gets a number because {@code world} asks. */
+    @RootCommand("shout")
+    public static final class ShoutCommand {
+
+        @Execute
+        public void world(BukkitCommandSource source, @Named("world") World world, @Named("times") Integer times) {
+        }
+
+        @Execute
+        public void text(BukkitCommandSource source, @Greedy @Named("text") @Suggest("hello") String text) {
+        }
+    }
+
     private record Seller() {
     }
 
@@ -344,6 +419,13 @@ class BukkitBrigadierSingleQuestionTest {
             return new BrigadierHarness(manager(imperat), imperat, command).root();
         }
 
+        /** The server sends all commands together, and joins equal nodes of different ones. */
+        RootCommandNode<PlayerMock> tree(BukkitImperat<BukkitCommandSource> imperat, List<String> commands) {
+            var root = new RootCommandNode<PlayerMock>();
+            commands.forEach(command -> tree(imperat, command).getChildren().forEach(root::addChild));
+            return root;
+        }
+
         AskingClient client(PlayerMock player, RootCommandNode<PlayerMock> tree) {
             return this == SINCE_26_4 ? AskingClient.withEqualTypes(player, tree) : AskingClient.of(player, tree);
         }
@@ -363,6 +445,10 @@ class BukkitBrigadierSingleQuestionTest {
         return Arrays.stream(Paper.values()).map(paper -> paper.client(player, paper.tree(imperat, command))).toList();
     }
 
+    private List<AskingClient> clientsOfPlayers(Paper paper, RootCommandNode<PlayerMock> tree) {
+        return players.stream().map(player -> paper.client(player, tree)).toList();
+    }
+
     private void showsWhatTheServerAnswers(String command, int words, String... vocabulary) {
         showsWhatTheServerAnswers(Set.of(), command, words, vocabulary);
     }
@@ -375,11 +461,17 @@ class BukkitBrigadierSingleQuestionTest {
     }
 
     private void showsWhatTheServerAnswers(Paper paper, Set<String> completedByClient, String command, List<String> lines) {
-        var tree = paper.tree(imperat, command);
+        showsWhatTheServerAnswers(paper, clientsOfPlayers(paper, paper.tree(imperat, command)), completedByClient, command, lines);
+    }
+
+    /** @param clients those of {@link #players}. They have {@code command}, and maybe others. */
+    private void showsWhatTheServerAnswers(
+            Paper paper, List<AskingClient> clients, Set<String> completedByClient, String command, List<String> lines
+    ) {
         var detailedTree = detailedTree(command);
-        for (PlayerMock player : players) {
+        for (AskingClient client : clients) {
+            PlayerMock player = players.get(clients.indexOf(client));
             var ideal = AskingClient.withRoomForAll(player, detailedTree);
-            var client = paper.client(player, tree);
             assertEquals(List.of(), client.positionsWithSeveralQuestions(), command);
             for (String line : lines) {
                 String situation = paper + " " + player.getName() + " '" + line + "'";
@@ -440,13 +532,17 @@ class BukkitBrigadierSingleQuestionTest {
 
     @Test
     void nativeTypesOfPaper() {
-        imperat.config().registerArgType(GameMode.class, PaperBukkitArgumentType.of(GameMode.class, PaperArgumentTypes.gameMode()));
-        imperat.config().registerArgType(World.class, PaperBukkitArgumentType.of(World.class, PaperArgumentTypes.world()));
+        registerNativeTypes();
         imperat.registerCommand(new NativeTypesCommand());
         showsWhatTheServerAnswers(
                 Set.of("adventure", "creative", "spectator", "survival"),
                 "give", 3, "creative", "minecraft:overworld", "anna", "-silent", "all", "1"
         );
+    }
+
+    private void registerNativeTypes() {
+        imperat.config().registerArgType(GameMode.class, PaperBukkitArgumentType.of(GameMode.class, PaperArgumentTypes.gameMode()));
+        imperat.config().registerArgType(World.class, PaperBukkitArgumentType.of(World.class, PaperArgumentTypes.world()));
     }
 
     @Test
@@ -477,11 +573,47 @@ class BukkitBrigadierSingleQuestionTest {
         imperat.registerCommand(new DuoCommand());
         for (List<String> order : List.of(List.of("solo", "duo"), List.of("duo", "solo"))) {
             for (Paper paper : Paper.values()) {
-                var root = new RootCommandNode<PlayerMock>();
-                order.forEach(command -> paper.tree(imperat, command).getChildren().forEach(root::addChild));
-                AskingClient client = paper.client(players.get(0), root);
+                AskingClient client = paper.client(players.get(0), paper.tree(imperat, order));
                 assertEquals(List.of("anna"), client.complete("solo ").completions());
                 assertEquals(List.of("5", "anna"), client.complete("duo ").completions());
+            }
+        }
+    }
+
+    /** Both have a second {@code text}, for different reasons, and only one of them asks. */
+    @Test
+    void aNumberedArgumentOfAnotherCommand() {
+        registerNativeTypes();
+        imperat.registerCommand(new MemoCommand());
+        imperat.registerCommand(new ShoutCommand());
+        for (List<String> order : List.of(List.of("memo", "shout"), List.of("shout", "memo"))) {
+            for (Paper paper : Paper.values()) {
+                var clients = clientsOfPlayers(paper, paper.tree(imperat, order));
+                showsWhatTheServerAnswers(paper, clients, Set.of(), "memo", lines("memo ", 2, "7", "milk"));
+                showsWhatTheServerAnswers(
+                        paper, clients, Set.of("minecraft:overworld"), "shout", lines("shout ", 2, "hello", "minecraft:overworld", "1"));
+            }
+        }
+    }
+
+    /** The node for switches does not ask either, so it must not be the same as an argument that does. */
+    @Test
+    void anArgumentNamedLikeTheNodeForSwitches() {
+        imperat.registerCommand(new ToggleCommand());
+        imperat.registerCommand(new DimCommand());
+        showsWhatTheServerAnswers("toggle", 3, "lamp", "on", "-silent");
+        showsWhatTheServerAnswers("dim", 4, "lamp", "-delay", "5", "-silent");
+    }
+
+    @Test
+    void anArgumentOfAnotherCommandNamedLikeTheNodeForSwitches() {
+        imperat.registerCommand(new PressCommand());
+        imperat.registerCommand(new PlayCommand());
+        for (List<String> order : List.of(List.of("press", "play"), List.of("play", "press"))) {
+            for (Paper paper : Paper.values()) {
+                var clients = clientsOfPlayers(paper, paper.tree(imperat, order));
+                showsWhatTheServerAnswers(paper, clients, Set.of(), "press", lines("press ", 2, "lamp", "-one"));
+                showsWhatTheServerAnswers(paper, clients, Set.of(), "play", lines("play ", 3, "cat", "-one", "-two"));
             }
         }
     }
@@ -593,7 +725,7 @@ class BukkitBrigadierSingleQuestionTest {
     /** Commands of all shapes, in which everything may need a permission. */
     @Test
     void anyCommand() {
-        int built = 0;
+        List<String> built = new ArrayList<>();
         for (int seed = 0; seed < 200; seed++) {
             Command<BukkitCommandSource> command = anyCommand("any" + seed, new Random(seed));
             try {
@@ -601,11 +733,18 @@ class BukkitBrigadierSingleQuestionTest {
             } catch (AmbiguousCommandException ignored) {
                 continue;
             }
-            built++;
+            built.add(command.getName());
             showsWhatTheServerAnswers(command.getName(), 2, "word", "1", "-one", "-two", "sub");
             showsWhatTheServerAnswers(Paper.BEFORE_26_4, Set.of(), command.getName(), lines(command.getName() + " ", 2, "\"a b\"", "word"));
         }
-        assertTrue(built > 100, "only " + built + " of the commands are possible");
+        assertTrue(built.size() > 100, "only " + built.size() + " of the commands are possible");
+
+        for (Paper paper : Paper.values()) {
+            var clients = clientsOfPlayers(paper, paper.tree(imperat, built));
+            for (String command : built) {
+                showsWhatTheServerAnswers(paper, clients, Set.of(), command, lines(command + " ", 2, "word", "-one", "-two"));
+            }
+        }
     }
 
     private Command<BukkitCommandSource> anyCommand(String name, Random random) {
@@ -625,9 +764,12 @@ class BukkitBrigadierSingleQuestionTest {
         List<ArgumentBuilder<BukkitCommandSource, ?>> arguments = new ArrayList<>();
         int required = random.nextInt(3);
         int count = required + random.nextInt(3);
+        // Some of them are called like the nodes for flags.
+        List<String> names = new ArrayList<>(List.of("a", "b", "c", "switch", "flag", "flag_2"));
+        Collections.shuffle(names, random);
         for (int index = 0; index < count; index++) {
             boolean optional = index >= required;
-            String name = "abc".charAt(random.nextInt(3)) + "" + index;
+            String name = names.get(index);
             ArgumentBuilder<BukkitCommandSource, ?> argument = switch (random.nextInt(index == count - 1 ? 5 : 4)) {
                 case 0 -> optional ? Argument.optionalInt(name) : Argument.requiredInt(name);
                 case 1 -> optional
