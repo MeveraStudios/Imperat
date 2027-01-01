@@ -2,6 +2,7 @@ package studio.mevera.imperat.bukkit.test;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -10,6 +11,7 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -144,8 +146,9 @@ final class BrigadierHarness {
     }
 
     /**
-     * Adds two commands that run others: what {@code /execute} has for that, which is {@code run}, and {@code as} in
-     * front of it, and a plugin's {@code /sudo} without such a word.
+     * Adds commands that run others: what {@code /execute} has for that, which is {@code run}, and {@code as} in front
+     * of it, {@code /return run}, and a plugin's {@code /sudo} without such a word. {@code /execute everyone} stands for
+     * {@code /execute as @a}, which runs the command once for each player.
      */
     BrigadierHarness withExecute() {
         CommandNode<PlayerMock> execute = dispatcher.register(LiteralArgumentBuilder.<PlayerMock>literal("execute"));
@@ -154,6 +157,11 @@ final class BrigadierHarness {
                                  .then(RequiredArgumentBuilder.<PlayerMock, String>argument("targets", StringArgumentType.word())
                                                .redirect(execute))
                                  .build());
+        execute.addChild(LiteralArgumentBuilder.<PlayerMock>literal("everyone")
+                                 .fork(execute, context -> List.copyOf(context.getSource().getServer().getOnlinePlayers()))
+                                 .build());
+        dispatcher.register(LiteralArgumentBuilder.<PlayerMock>literal("return")
+                                    .then(LiteralArgumentBuilder.<PlayerMock>literal("run").redirect(dispatcher.getRoot())));
         dispatcher.register(LiteralArgumentBuilder.<PlayerMock>literal("sudo").redirect(dispatcher.getRoot()));
         return this;
     }
@@ -172,13 +180,22 @@ final class BrigadierHarness {
                        && parse.getContext().getLastChild().getCommand() != null;
     }
 
-    /** Runs the line, which Brigadier has to accept. */
+    /** Runs the line, which Brigadier has to accept. A slash in front is skipped, but stays in the line. */
     void run(PlayerMock player, String line) {
         try {
-            dispatcher.execute(line, player);
+            dispatcher.execute(behindSlash(line), player);
         } catch (CommandSyntaxException e) {
             throw new AssertionError(line, e);
         }
+    }
+
+    /** How a server reads a line that still has its slash. */
+    private static StringReader behindSlash(String line) {
+        StringReader reader = new StringReader(line);
+        if (line.startsWith("/")) {
+            reader.skip();
+        }
+        return reader;
     }
 
     /** The name of the node that consumes {@code token} when {@code line} is parsed. */
@@ -203,6 +220,11 @@ final class BrigadierHarness {
     /** Whether any node can take the word at the end of {@code line}. Without one a client does not ask for suggestions. */
     boolean expectsWordAtEnd(PlayerMock player, String line) {
         return !dispatcher.parse(line, player).getContext().findSuggestionContext(line.length()).parent.getChildren().isEmpty();
+    }
+
+    /** The suggestions with the text they replace. A slash in front of the line is skipped, but stays in the line. */
+    List<Suggestion> suggestions(PlayerMock player, String line) {
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(behindSlash(line), player)).join().getList();
     }
 
     List<String> suggest(PlayerMock player, String line) {
