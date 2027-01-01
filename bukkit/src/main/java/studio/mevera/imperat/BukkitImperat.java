@@ -99,19 +99,16 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
             registerUnknownCommandListener();
         }
 
-        // AsyncTabCompleteEvent listener — registered ONLY on the plain
-        // CommandMap backend, where Brigadier ISN'T producing native
-        // suggestions and the listener's flat Imperat-tree output is the
-        // only path to tab completion. On Brigadier-capable backends
-        // (modern Paper, legacy Paper, Commodore) this event also fires
-        // AFTER Brigadier populates completions; the listener's
-        // {@code event.setCompletions(...)} + {@code setHandled(true)}
-        // would overwrite native selector menus, filter keys, and other
-        // rich client-side autocomplete with our flat list. Gating on
-        // capability keeps the two paths mutually exclusive.
+        // Only on the plain CommandMap backend. On the Brigadier backends
+        // (modern Paper, legacy Paper, Commodore) Paper fires the event
+        // before it asks the Brigadier tree, so an answer would replace
+        // native selector menus, tooltips and other rich completions with
+        // our flat list. InternalBukkitCommand#tabComplete needs to know
+        // nothing about this choice: Paper does not call it for a handled
+        // event, and everywhere else it is asked as usual.
         if (Version.SUPPORTS_PAPER_ASYNC_TAB_COMPLETION
                     && backend.kind() == BukkitCapability.PLAIN_COMMAND_MAP) {
-            plugin.getServer().getPluginManager().registerEvents(new AsyncTabListener(this), plugin);
+            plugin.getServer().getPluginManager().registerEvents(new AsyncTabListener<>(this), plugin);
         }
 
         registerAutoCleanupListener();

@@ -181,6 +181,14 @@ final class SelfTest implements Listener {
             report.check("creation-after-startup-suggestions/" + route.name(),
                     () -> requireSuggestions(route, "smokemode s", List.of("spectator", "survival"), List.of("creative")));
         }
+        report.check("creation-after-startup-asynchronous-suggestions", () -> {
+            List<String> fromMainThread = server.suggest("smokemode s");
+            requireEquals(fromMainThread, AsynchronousSuggestions.of("/smokemode s"));
+            requireEquals(fromMainThread, AsynchronousSuggestions.of("/imperatsmoke:smokemode s"));
+        });
+        // The client completes these, and the server the rest. An answer here would take the place of both.
+        report.check("no-asynchronous-suggestions-beside-brigadier",
+                () -> requireEquals(null, AsynchronousSuggestions.of("/smoke give apple -amount ")));
     }
 
     private void reloadData() {

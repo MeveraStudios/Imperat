@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
+import java.util.List;
 import java.util.Set;
 
 class VersionTest {
@@ -63,6 +64,25 @@ class VersionTest {
         assertTrue(check(version, "isOver", 1, 21, 11));
         assertFalse(check(version, "isBelow", 1, 21, 4));
         assertTrue(check(version, "isBelow", 26, 4, 0));
+    }
+
+    /** Reads the version numbers, which therefore have to be known first. */
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            1.12.2-R0.1-SNAPSHOT,  true,  false
+            1.13-R0.1-SNAPSHOT,    true,  true
+            1.21.4-R0.1-SNAPSHOT,  true,  true
+            26.4.build.12-alpha,   true,  true
+            1.12.2-R0.1-SNAPSHOT,  false, false
+            1.21.4-R0.1-SNAPSHOT,  false, false
+            """)
+    void knowsTheAsynchronousTabCompletionOfPaper(String bukkitVersion, boolean hasEvent, boolean expected) throws Exception {
+        SimulatedServer.start(bukkitVersion, Set.of());
+        Set<String> missingClasses = hasEvent ? Set.of() : Set.of("com.destroystokyo.paper.event.server.AsyncTabCompleteEvent");
+        Class<?> version = SimulatedServer.without(missingClasses, List.of("studio.mevera.imperat."))
+                                   .loadClass("studio.mevera.imperat.Version");
+
+        assertEquals(expected, version.getField("SUPPORTS_PAPER_ASYNC_TAB_COMPLETION").getBoolean(null));
     }
 
     private static Class<?> versionOn(String bukkitVersion) throws ClassNotFoundException {
