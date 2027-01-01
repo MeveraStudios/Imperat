@@ -1,6 +1,7 @@
 repositories {
     mavenCentral()
     maven { url = uri("https://jitpack.io") }
+    maven { url = uri("https://libraries.minecraft.net") }
 }
 
 tasks.withType<JavaCompile> {
@@ -15,6 +16,8 @@ dependencies {
 
     testImplementation(project(":core"))
     testImplementation("net.minestom:minestom:2026.01.08-1.21.11")
+    // What the client reads commands with, see TestClient
+    testImplementation("com.mojang:brigadier:1.0.18")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testImplementation("org.assertj:assertj-core:3.24.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
