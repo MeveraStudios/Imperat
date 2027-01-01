@@ -240,6 +240,13 @@ final class NativeArgumentTypesTest {
             "style nope, Undefined color",
             "point 1 2, Invalid number of values",
             "key a:b:c, Invalid resource location",
+            "item a:b:c, Invalid resource location",
+            "particle a:b:c, Invalid resource location",
+            "entities @e[type=a:b:c], Invalid resource location",
+            "item stone[custom_data=, Unexpected end of input",
+            "nbt [, Unexpected end of input",
+            "nbt {a:, Unexpected end of input",
+            "nbt-compound {a:, Unexpected end of input",
             "time 5s, Minestom's TimeUnit has no values; use java.time.Duration instead"
     })
     void explainsWhyAValueIsRefused(String input, String reason) {

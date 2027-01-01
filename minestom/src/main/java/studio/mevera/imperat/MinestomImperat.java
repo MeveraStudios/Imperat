@@ -69,6 +69,13 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
         return (S) mapper.wrap(platform);
     }
 
+    /** Until late 2026, Minestom ended the input with a NUL character when nothing of the next argument was typed yet. */
+    @Override
+    public CompletableFuture<List<String>> autoComplete(@NotNull S source, @NotNull String fullCommandLine) {
+        String typed = fullCommandLine.endsWith("\0") ? fullCommandLine.substring(0, fullCommandLine.length() - 1) : fullCommandLine;
+        return super.autoComplete(source, typed);
+    }
+
     @Override
     protected void publishToPlatform(@NotNull Command<S> command) {
         // Minestom refuses a name it already knows.
@@ -127,6 +134,11 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
     }
 
     CompletableFuture<List<String>> complete(CommandSender sender, String line) {
-        return autoComplete(wrapSender(sender), withoutSlash(line));
+        S source = wrapSender(sender);
+        Command<S> command = getCommand(nameOf(line));
+        if (command == null || !config().getPermissionChecker().hasPermission(source, command)) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return autoComplete(source, withoutSlash(line));
     }
 }

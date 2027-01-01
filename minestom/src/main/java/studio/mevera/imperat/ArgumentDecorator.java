@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import net.kyori.adventure.key.InvalidKeyException;
 import net.minestom.server.command.ArgumentParserType;
 import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.builder.arguments.Argument;
@@ -22,6 +23,8 @@ import java.util.Set;
  * itself. {@code ArgumentDecoratorTest} fails if a Minestom version adds a method that is not passed on here.</p>
  */
 final class ArgumentDecorator<T> extends Argument<T> {
+
+    private static final int INVALID_INPUT = 1;
 
     /**
      * The parsers that the client has no completions for. They are names because Minestom has replaced {@code STRING}
@@ -63,7 +66,20 @@ final class ArgumentDecorator<T> extends Argument<T> {
 
     @Override
     public @NotNull T parse(@NotNull CommandSender sender, @NotNull String input) throws ArgumentSyntaxException {
-        return argument.parse(sender, input);
+        return parse(argument, sender, input);
+    }
+
+    /** Minestom only expects syntax exceptions from a parser, but some of its own let others through. */
+    static <T> T parse(Argument<T> argument, CommandSender sender, String input) throws ArgumentSyntaxException {
+        try {
+            return argument.parse(sender, input);
+        } catch (InvalidKeyException notAKey) {
+            // from items, particles and entity types, such as "a:b:c"
+            throw new ArgumentSyntaxException("Invalid resource location", input, INVALID_INPUT);
+        } catch (StringIndexOutOfBoundsException endsTooEarly) {
+            // from NBT and the components of items, such as "{a:"
+            throw new ArgumentSyntaxException("Unexpected end of input", input, INVALID_INPUT);
+        }
     }
 
     @Override

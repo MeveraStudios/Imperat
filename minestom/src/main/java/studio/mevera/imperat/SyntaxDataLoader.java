@@ -233,13 +233,11 @@ final class SyntaxDataLoader {
     /** Minestom only answers a player like this if it can read the words before, see {@link MinestomImperat}. */
     static SuggestionCallback loadCompletions(MinestomImperat<?> imperat) {
         return (sender, context, suggestion) -> {
-            String line = context.getInput();
-            if (line.endsWith("\0")) {
-                // Older versions put this behind a space, where nothing has been typed yet.
-                line = line.substring(0, line.length() - 1);
+            if (context.getInput().endsWith("\0")) {
+                // Older versions count the character that they put behind a space, where nothing has been typed yet.
                 suggestion.setLength(0);
             }
-            for (String completion : imperat.complete(sender, line).join()) {
+            for (String completion : imperat.complete(sender, context.getInput()).join()) {
                 suggestion.addEntry(new SuggestionEntry(completion));
             }
         };

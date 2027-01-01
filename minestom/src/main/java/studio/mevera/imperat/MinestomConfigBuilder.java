@@ -29,6 +29,7 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
         this.permissionChecker((src, perm) -> perm == null || src.isConsole());
         registerDefaultSourceProviders();
         addThrowableHandlers();
+        registerMinestomResponses();
         registerContextResolvers();
     }
 
@@ -68,6 +69,19 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
                 UnknownPlayerException.class,
                 (exception, context) -> context.source().error("A player with the name '" + exception.getName() + "' is not online.")
         );
+    }
+
+    private void registerMinestomResponses() {
+        this.visit(ImperatConfig::getResponseRegistry, responseRegistry -> {
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.ONLY_PLAYER,
+                    () -> "Only players can do this!"
+            );
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.ONLY_CONSOLE,
+                    () -> "Only console can do this!"
+            );
+        });
     }
 
     @Override

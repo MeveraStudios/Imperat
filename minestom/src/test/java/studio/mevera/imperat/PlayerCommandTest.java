@@ -2,7 +2,6 @@ package studio.mevera.imperat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import net.kyori.adventure.text.Component;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.command.ConsoleSender;
 import net.minestom.server.command.builder.Command;
@@ -11,7 +10,6 @@ import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.listener.TabCompleteListener;
-import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +55,8 @@ final class PlayerCommandTest {
     @BeforeEach
     void startImperat() {
         imperat = MinestomImperat.builder(MinecraftServer.process())
-                          .permissionChecker((source, permission) -> permission == null || source.isConsole() || permission.equals("warp.use"))
+                          .permissionChecker((source, permission) -> permission == null || source.isConsole()
+                                  || source.name().equals("Ann") && permission.equals("warp.use"))
                           .build();
         imperat.registerCommand(warp);
     }
@@ -134,8 +133,12 @@ final class PlayerCommandTest {
     @Test
     void aPlayerLearnsNothingAboutWhatHeMayNotUse() {
         assertThat(client.tree()).contains("warp{").doesNotContain("secret");
-        assertThat(client.completions("/warp secret ")).isEmpty();
-        assertThat(client.askServer("/warp secret ")).isEmpty();
+        assertThat(client.completions("/warp se")).containsExactly("set");
+
+        // Not even if his client asks without a node that tells it to.
+        TestClient stranger = new TestClient("Eve");
+        assertThat(stranger.tree()).doesNotContain("warp");
+        assertThat(stranger.askServer("/warp set ")).isEmpty();
     }
 
     @Test
@@ -207,7 +210,7 @@ final class PlayerCommandTest {
         assertThat(warp.calls).singleElement().hasToString(expected);
 
         warp.calls.clear();
-        MinecraftServer.getCommandManager().executeServerCommand(input);
+        MinecraftServer.getCommandManager().execute(MinecraftServer.getCommandManager().getConsoleSender(), input);
         assertThat(warp.calls).singleElement().hasToString(expected);
     }
 
