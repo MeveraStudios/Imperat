@@ -73,7 +73,7 @@ final class JdaSlashCommandListener implements EventListener {
                 continue;
             }
 
-            String value = mapOption(option);
+            String value = mapOption(option, invocation.limits().get(optionName));
             values.put(optionName, value);
             if (flag == null) {
                 positionals.add(value);
@@ -92,11 +92,11 @@ final class JdaSlashCommandListener implements EventListener {
         return NamedArgumentInput.of(invocation.path(), values, typedLine);
     }
 
-    private String mapOption(OptionMapping option) {
+    private String mapOption(OptionMapping option, OptionLimits limits) {
         return switch (option.getType()) {
             case BOOLEAN -> Boolean.toString(option.getAsBoolean());
-            case INTEGER -> Long.toString(option.getAsLong());
-            case NUMBER -> Double.toString(option.getAsDouble());
+            case INTEGER -> limits.asDeclared(Long.toString(option.getAsLong()));
+            case NUMBER -> limits.asDeclared(Double.toString(option.getAsDouble()));
             case USER -> option.getAsUser().getId();
             case ROLE -> option.getAsRole().getId();
             case CHANNEL -> option.getAsChannel().getId();
