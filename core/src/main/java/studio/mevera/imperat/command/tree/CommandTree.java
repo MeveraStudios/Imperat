@@ -5,6 +5,7 @@ import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.command.tree.help.HelpEntry;
 import studio.mevera.imperat.command.tree.help.HelpQuery;
 import studio.mevera.imperat.command.tree.help.HelpResult;
@@ -119,6 +120,23 @@ public interface CommandTree<S extends CommandSource> {
     }
 
     /**
+     * Generates the suggestions of {@link #tabCompleteAsync(SuggestionContext, Predicate)} with their tooltips.
+     *
+     * <p>A tree that does not implement this method generates them without tooltips.</p>
+     *
+     * @param context  the suggestion context
+     * @param included tells which arguments and subcommands to suggest, besides the flags
+     * @return the tab-completion suggestions, which fail like those of {@link #tabCompleteAsync(SuggestionContext)}
+     * @since 4.5.0
+     */
+    default @NotNull CompletableFuture<List<Suggestion>> tabCompleteWithTooltips(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return tabCompleteAsync(context, included).thenApply(Suggestion::fromValues);
+    }
+
+    /**
      * Returns the full list of tab-completion candidates without applying any prefix filter.
      * Intended for use by custom {@link studio.mevera.imperat.command.suggestions.AutoCompleter}
      * implementations that apply their own filtering strategy (e.g. fuzzy matching).
@@ -142,6 +160,22 @@ public interface CommandTree<S extends CommandSource> {
             @NotNull SuggestionContext<S> context
     ) {
         return CompletableFuture.completedFuture(tabCompleteRaw(context));
+    }
+
+    /**
+     * Returns the candidates of {@link #tabCompleteRawAsync} with their tooltips, for an
+     * {@link studio.mevera.imperat.command.suggestions.AutoCompleter} that shows them.
+     *
+     * <p>A tree that does not implement this method returns them without tooltips.</p>
+     *
+     * @param context the suggestion context
+     * @return the unfiltered list of candidates, never null
+     * @since 4.5.0
+     */
+    default @NotNull CompletableFuture<List<Suggestion>> tabCompleteRawWithTooltips(
+            @NotNull SuggestionContext<S> context
+    ) {
+        return tabCompleteRawAsync(context).thenApply(Suggestion::fromValues);
     }
 
     /**

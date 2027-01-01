@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.DefaultValueProvider;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
@@ -161,20 +162,20 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
     ) implements DelegatingSuggestionProvider<S> {
 
         @Override
-        public List<String> provide(SuggestionContext<S> context, Argument<S> argument) {
-            return join(inherited.provide(context, argument), added.provide(context, argument));
+        public List<Suggestion> provideSuggestions(SuggestionContext<S> context, Argument<S> argument) {
+            return join(inherited.provideSuggestions(context, argument), added.provideSuggestions(context, argument));
         }
 
         @Override
-        public @NotNull CompletableFuture<List<String>> provideWith(
+        public @NotNull CompletableFuture<List<Suggestion>> provideWith(
                 Query<S> query, SuggestionContext<S> context, Argument<S> argument
         ) {
             return query.ask(inherited, context, argument)
                            .thenCombine(query.ask(added, context, argument), JoinedSuggestions::join);
         }
 
-        private static List<String> join(@Nullable List<String> inherited, List<String> added) {
-            List<String> joined = new ArrayList<>(inherited == null ? List.of() : inherited);
+        private static List<Suggestion> join(@Nullable List<Suggestion> inherited, List<Suggestion> added) {
+            List<Suggestion> joined = new ArrayList<>(inherited == null ? List.of() : inherited);
             joined.addAll(added);
             return joined;
         }

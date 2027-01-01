@@ -14,6 +14,8 @@ import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Runs the nodes in the server's Brigadier dispatcher directly, without the command map and the events around it.
@@ -61,9 +63,19 @@ final class BrigadierRoute implements CommandRoute {
 
     @Override
     public @NotNull List<String> suggest(@NotNull String line) {
+        return suggestions(line).stream().map(Suggestion::getText).toList();
+    }
+
+    /** What the client shows beside each completion of {@code line} that has a tooltip. */
+    @NotNull Map<String, String> tooltips(@NotNull String line) {
+        return suggestions(line).stream().filter(suggestion -> suggestion.getTooltip() != null)
+                       .collect(Collectors.toMap(Suggestion::getText, suggestion -> suggestion.getTooltip().getString()));
+    }
+
+    private List<Suggestion> suggestions(String line) {
         CommandDispatcher<CommandSourceStack> dispatcher = dispatcherFor(line);
         ParseResults<CommandSourceStack> parsed = dispatcher.parse(line, console());
-        return dispatcher.getCompletionSuggestions(parsed).join().getList().stream().map(Suggestion::getText).toList();
+        return dispatcher.getCompletionSuggestions(parsed).join().getList();
     }
 
     /**

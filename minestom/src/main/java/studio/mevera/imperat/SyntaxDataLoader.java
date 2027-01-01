@@ -237,8 +237,8 @@ final class SyntaxDataLoader {
                 // Older versions count the character that they put behind a space, where nothing has been typed yet.
                 suggestion.setLength(0);
             }
-            for (String completion : imperat.complete(sender, context.getInput()).join()) {
-                suggestion.addEntry(new SuggestionEntry(completion));
+            for (var completion : imperat.complete(sender, context.getInput()).join()) {
+                suggestion.addEntry(new SuggestionEntry(completion.value(), MinestomImperat.tooltipOf(completion)));
             }
         };
     }

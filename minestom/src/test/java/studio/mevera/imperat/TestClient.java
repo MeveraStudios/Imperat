@@ -3,6 +3,8 @@ package studio.mevera.imperat;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.LiteralMessage;
+import com.mojang.brigadier.Message;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.BoolArgumentType;
@@ -44,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -196,6 +199,12 @@ final class TestClient {
         return ask(line).getList().stream().map(Suggestion::getText).toList();
     }
 
+    /** What the client shows beside the completions that have a tooltip, by completion. */
+    Map<String, String> tooltips(String line) {
+        return ask(line).getList().stream().filter(suggestion -> suggestion.getTooltip() != null)
+                       .collect(Collectors.toMap(Suggestion::getText, suggestion -> suggestion.getTooltip().getString()));
+    }
+
     /** Runs {@code action} as soon as the server has dealt with a question. */
     void whenAsked(Runnable action) {
         afterQuestion = action;
@@ -222,7 +231,11 @@ final class TestClient {
         assertThat(answer.transactionId()).isEqualTo(7);
         StringRange range = new StringRange(answer.start(), answer.start() + answer.length());
         assertThat(range.getEnd()).as("end of the completed text").isEqualTo(line.length());
-        return new Suggestions(range, answer.matches().stream().map(match -> new Suggestion(range, match.match())).toList());
+        return new Suggestions(range, answer.matches().stream().map(match -> new Suggestion(range, match.match(), tooltipOf(match))).toList());
+    }
+
+    private static Message tooltipOf(TabCompletePacket.Match match) {
+        return match.tooltip() == null ? null : new LiteralMessage(((TextComponent) match.tooltip()).content());
     }
 
     /** One look at the completions. A client waits for one answer at a time, and cancels the question before. */

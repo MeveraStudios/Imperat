@@ -3,6 +3,7 @@ package studio.mevera.imperat.providers;
 import org.jetbrains.annotations.ApiStatus;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -14,6 +15,8 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Represents a suggestion providing interface
  * for an argument/parameter
+ *
+ * <p>To show a tooltip beside each suggestion, implement {@link TooltipSuggestionProvider} instead.</p>
  *
  * @param <S> the command-sender valueType
  * @see Argument
@@ -38,6 +41,21 @@ public interface SuggestionProvider<S extends CommandSource> {
         };
     }
 
+    /**
+     * Turns a lambda into a provider that explains what it suggests, for methods that take any provider:
+     *
+     * <pre>{@code
+     * Argument.<BukkitCommandSource>requiredText("kit").suggest(SuggestionProvider.withTooltips(
+     *         (context, argument) -> List.of(Suggestion.of("archer", "A bow and 64 arrows"), Suggestion.of("miner"))));
+     * }</pre>
+     *
+     * @param provider the provider
+     * @return the same provider
+     * @since 4.5.0
+     */
+    static <S extends CommandSource> SuggestionProvider<S> withTooltips(TooltipSuggestionProvider<S> provider) {
+        return provider;
+    }
 
     /**
      * Provides the suggestions right away, on the thread that completes the command.
@@ -69,5 +87,42 @@ public interface SuggestionProvider<S extends CommandSource> {
      */
     default CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> parameter) {
         return CompletableFuture.supplyAsync(() -> provide(context, parameter));
+    }
+
+    /**
+     * Provides the suggestions of {@link #provide} together with their tooltips. This is what Imperat asks for, unless
+     * the provider answers asynchronously. By default, no suggestion has a tooltip.
+     *
+     * <p>A provider with tooltips should implement {@link TooltipSuggestionProvider}, where this is the only method to
+     * implement. One that overrides {@link #provideAsynchronously} and wants to have tooltips needs to override
+     * {@link #provideSuggestionsAsynchronously}, because Imperat does not ask this method then.</p>
+     *
+     * @param context  the context for suggestions
+     * @param argument the argument of the value to complete
+     * @return the suggestions for the current argument
+     * @since 4.5.0
+     */
+    default List<Suggestion> provideSuggestions(SuggestionContext<S> context, Argument<S> argument) {
+        return Suggestion.fromValues(provide(context, argument));
+    }
+
+    /**
+     * Provides the suggestions with their tooltips later. What {@link #provideAsynchronously} says about threads and
+     * failures applies here as well. If both methods are overridden, Imperat only asks this one.
+     *
+     * <p>By default, these are the suggestions of {@link #provideAsynchronously} if the provider overrides it, and
+     * otherwise this runs {@link #provideSuggestions} on another thread.</p>
+     *
+     * @param context  the context for suggestions
+     * @param argument the argument of the value to complete
+     * @return the future suggestions for the current argument
+     * @since 4.5.0
+     */
+    default CompletableFuture<List<Suggestion>> provideSuggestionsAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
+        if (!ProviderOverrides.of(this).strings()) {
+            return CompletableFuture.supplyAsync(() -> provideSuggestions(context, argument));
+        }
+        CompletableFuture<List<String>> answer = provideAsynchronously(context, argument);
+        return answer == null ? CompletableFuture.completedFuture(List.of()) : answer.thenApply(Suggestion::fromValues);
     }
 }

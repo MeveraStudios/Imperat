@@ -7,6 +7,7 @@ import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.command.tree.help.HelpQuery;
 import studio.mevera.imperat.command.tree.help.HelpResult;
 import studio.mevera.imperat.command.tree.walk.ClosestPathwayFinder;
@@ -240,6 +241,14 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     }
 
     @Override
+    public @NotNull CompletableFuture<List<Suggestion>> tabCompleteWithTooltips(
+            @NotNull SuggestionContext<S> context,
+            @NotNull Predicate<? super Argument<S>> included
+    ) {
+        return suggester.tabCompleteWithTooltips(context, included);
+    }
+
+    @Override
     public @NotNull List<String> tabCompleteRaw(@NotNull SuggestionContext<S> context) {
         return suggester.tabCompleteRaw(context);
     }
@@ -247,6 +256,11 @@ public final class SuperCommandTree<S extends CommandSource> implements CommandT
     @Override
     public @NotNull CompletableFuture<List<String>> tabCompleteRawAsync(@NotNull SuggestionContext<S> context) {
         return suggester.tabCompleteRawAsync(context);
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<Suggestion>> tabCompleteRawWithTooltips(@NotNull SuggestionContext<S> context) {
+        return suggester.tabCompleteRawWithTooltips(context);
     }
 
     @Override

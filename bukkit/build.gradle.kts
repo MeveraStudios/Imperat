@@ -46,6 +46,8 @@ dependencies {
     // Brigadier integration. Class-loaded at runtime only after detection,
     // so plugins on legacy Spigot do NOT need paper-api on their classpath.
     compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    // A supertype in that API, which came with Adventure before version 5.
+    compileOnly("net.kyori:examination-api:1.3.0")
     compileOnly("org.spigotmc:spigot:1.13.2-R0.1-SNAPSHOT")
 
     compileOnly(kyoriPlatform(KyoriModule["BUKKIT"]!!))
@@ -56,6 +58,7 @@ dependencies {
     testImplementation(project(":brigadier"))
     testImplementation("com.mojang:brigadier:1.0.18")
     testImplementation("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
+    testImplementation("net.kyori:examination-api:1.3.0")
     testImplementation(kyoriPlatform(KyoriModule["BUKKIT"]!!))
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")

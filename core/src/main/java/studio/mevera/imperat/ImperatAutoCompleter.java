@@ -3,6 +3,7 @@ package studio.mevera.imperat;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
@@ -10,6 +11,7 @@ import studio.mevera.imperat.context.SuggestionContext;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 
 final class ImperatAutoCompleter<S extends CommandSource> {
 
@@ -22,6 +24,18 @@ final class ImperatAutoCompleter<S extends CommandSource> {
     }
 
     CompletableFuture<List<String>> autoComplete(@NotNull S source, @NotNull String fullCommandLine) {
+        return complete(source, fullCommandLine, AutoCompleter::autoComplete);
+    }
+
+    CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(@NotNull S source, @NotNull String fullCommandLine) {
+        return complete(source, fullCommandLine, AutoCompleter::autoCompleteWithTooltips);
+    }
+
+    private <T> CompletableFuture<List<T>> complete(
+            S source,
+            String fullCommandLine,
+            BiFunction<AutoCompleter<S>, SuggestionContext<S>, CompletableFuture<List<T>>> completion
+    ) {
         int firstSpace = fullCommandLine.indexOf(' ');
         if (firstSpace == -1) {
             return CompletableFuture.completedFuture(Collections.emptyList());
@@ -48,8 +62,7 @@ final class ImperatAutoCompleter<S extends CommandSource> {
                                                .createSuggestionContext(
                                                        imperat, source, command, cmdName, argumentInput
                                                );
-        return command.autoCompleter()
-                       .autoComplete(context)
+        return completion.apply(command.autoCompleter(), context)
                        .exceptionally((ex) -> {
                            config.handleExecutionError(ex, context, AutoCompleter.class, "autoComplete(dispatcher, sender, args)");
                            return Collections.emptyList();

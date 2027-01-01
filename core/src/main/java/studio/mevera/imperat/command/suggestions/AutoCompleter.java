@@ -36,7 +36,7 @@ public abstract class AutoCompleter<S extends CommandSource> {
      * Starts a completion of Imperat's own completers on another thread. That thread walks the command tree and asks
      * the providers, and is free again before those that answer asynchronously have done so.
      */
-    static CompletableFuture<List<String>> startAsync(Supplier<CompletableFuture<List<String>>> completion) {
+    static CompletableFuture<List<Suggestion>> startAsync(Supplier<CompletableFuture<List<Suggestion>>> completion) {
         return CompletableFuture.supplyAsync(completion).thenCompose(Function.identity());
     }
 
@@ -96,4 +96,21 @@ public abstract class AutoCompleter<S extends CommandSource> {
     public abstract CompletableFuture<List<String>> autoComplete(
             SuggestionContext<S> context
     );
+
+    /**
+     * Like {@link #autoComplete(SuggestionContext)}, but with the tooltips of the suggestions. Platforms that show
+     * tooltips ask this method.
+     *
+     * <p>By default, these are the results of {@link #autoComplete(SuggestionContext)} without tooltips. An implementation
+     * that overrides this method should suggest the same values in both, for example by leaving the other one with
+     * {@code autoCompleteWithTooltips(context).thenApply(Suggestion::toValues)}.</p>
+     *
+     * @param context the context for suggestions
+     * @return the auto-completed results
+     * @see studio.mevera.imperat.command.tree.CommandTree#tabCompleteWithTooltips
+     * @since 4.5.0
+     */
+    public CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(SuggestionContext<S> context) {
+        return autoComplete(context).thenApply(Suggestion::fromValues);
+    }
 }
