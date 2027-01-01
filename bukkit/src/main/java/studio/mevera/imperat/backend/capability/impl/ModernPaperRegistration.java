@@ -46,14 +46,15 @@ import java.util.logging.Logger;
  * <h2>Bootstrappers</h2>
  * Paper fires the event twice for every new dispatcher: for the handlers of bootstrappers before it reads the
  * functions of the data packs, and for those of plugins when the dispatcher is in use. Commands from a bootstrapper
- * are registered by the first event. The second one, which {@link #bindPlugin} hooks, adds what has changed since then.
+ * are registered by the first event. The second one, which {@link #bindPlugin} hooks, keeps the nodes of those commands,
+ * except for what was registered, registered again or unregistered since then.
  *
  * @since 4.0.0
  */
 public final class ModernPaperRegistration<S extends BukkitCommandSource> implements RegistrationCapability<S> {
 
     /** Read by the event on the server thread while any thread may register commands. */
-    private final List<Command<S>> commands = new CopyOnWriteArrayList<>();
+    private final List<Registration<S>> commands = new CopyOnWriteArrayList<>();
     private AdventureProvider<CommandSender> adventureProvider;
     private ModernPaperBrigadierManager<S> brigadierManager;
     private Logger logger;
@@ -61,9 +62,22 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
     /** {@code null} until there is a plugin. */
     private volatile @Nullable PaperCommandTree commandTree;
     /** What the event for bootstrappers has added to the tree that the next event for plugins completes. */
-    private volatile List<Command<S>> registeredByBootstrap = List.of();
+    private volatile List<Registration<S>> registeredByBootstrap = List.of();
     @SuppressWarnings("rawtypes")
     private CommandSourceMapper mapper;
+
+    /**
+     * One call of {@link #registerCommand}. Only equal to itself: a command that is registered again after a change gets a
+     * new one, and the nodes of the old one are outdated.
+     */
+    private static final class Registration<S extends BukkitCommandSource> {
+
+        private final Command<S> command;
+
+        private Registration(Command<S> command) {
+            this.command = command;
+        }
+    }
 
     /** Reflective instantiation entrypoint — wiring happens in {@link #initialize}. */
     public ModernPaperRegistration() {
@@ -143,19 +157,22 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     private void completeTree(PaperCommandTree tree, Commands registrar) {
         tree.publishedBy(registrar);
-        List<Command<S>> present = registeredByBootstrap;
+        List<Registration<S>> present = registeredByBootstrap;
         registeredByBootstrap = List.of();
-        present.stream().filter(command -> !isRegistered(command)).forEach(tree::remove);
-        registerAll(registrar, commands.stream().filter(command -> !contains(present, command)).toList());
+        List<Registration<S>> current = List.copyOf(commands);
+        // Also those that were registered again: Paper would keep their old aliases.
+        present.stream().filter(registration -> !current.contains(registration)).forEach(outdated -> tree.remove(outdated.command));
+        registerAll(registrar, current.stream().filter(registration -> !present.contains(registration)).toList());
     }
 
-    /** @return the commands that are in the tree now */
-    private List<Command<S>> registerAll(Commands registrar, List<Command<S>> commands) {
-        List<Command<S>> registered = new ArrayList<>();
-        for (Command<S> command : commands) {
+    /** @return those whose command is in the tree now */
+    private List<Registration<S>> registerAll(Commands registrar, List<Registration<S>> registrations) {
+        List<Registration<S>> registered = new ArrayList<>();
+        for (Registration<S> registration : registrations) {
+            Command<S> command = registration.command;
             try {
                 brigadierManager.register(registrar, command);
-                registered.add(command);
+                registered.add(registration);
             } catch (Throwable e) {
                 // Whatever leaves an event handler stops the server while it starts, and breaks off a data reload.
                 if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
@@ -175,10 +192,13 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
             // A bootstrapper cannot create the types yet. A wrong one is logged when the server asks for the commands.
             brigadierManager.check(command);
         }
+        // Remembered first, so that the next event registers it whatever happens now.
+        Registration<S> registration = new Registration<>(command);
         boolean again = isRegistered(command);
-        if (!again) {
-            // Remembered first, so that the next event registers it whatever happens now.
-            commands.add(command);
+        if (again) {
+            commands.replaceAll(other -> other.command == command ? registration : other);
+        } else {
+            commands.add(registration);
         }
         if (tree != null && tree.isPublished()) {
             tree.onServerThread(() -> registerInRunningServer(tree, command, again));
@@ -206,16 +226,12 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     /** By identity: another command of the same name may have taken its place. */
     private boolean isRegistered(Command<S> command) {
-        return contains(commands, command);
-    }
-
-    private static <S extends BukkitCommandSource> boolean contains(List<Command<S>> commands, Command<S> command) {
-        return commands.stream().anyMatch(other -> other == command);
+        return commands.stream().anyMatch(registration -> registration.command == command);
     }
 
     @Override
     public void unregisterCommand(@NotNull Command<S> command) {
-        commands.removeIf(queued -> queued.getName().equalsIgnoreCase(command.getName()));
+        commands.removeIf(registration -> registration.command.getName().equalsIgnoreCase(command.getName()));
         PaperCommandTree tree = commandTree;
         if (tree != null && tree.isPublished()) {
             tree.updatePlayers();

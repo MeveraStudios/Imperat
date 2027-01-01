@@ -46,6 +46,12 @@ import studio.mevera.imperat.providers.CommandSourceMapper;
  * run after {@link BukkitImperat#bindPlugin}, so they can use the server and take the {@code Plugin} as a parameter. The
  * constructors and dependencies of a command class cannot: they are resolved when the command is registered.
  *
+ * <h2>More commands in the plugin</h2>
+ * {@code onEnable()} can register more commands, and extend those of the bootstrapper, for example with another class that
+ * uses the same {@code @PathwayCommand} root. After changing a {@code Command} by hand, call
+ * {@link BukkitImperat#updateCommand}: commands that are not registered again stay as they were. Functions are read before
+ * that, so one that needs such an addition only loads with the next {@code /minecraft:reload}.
+ *
  * <h2>Limits of a bootstrapper</h2>
  * <ul>
  *   <li>Neither {@code Bukkit} nor the registries of the server can be used in {@code bootstrap(BootstrapContext)}. That

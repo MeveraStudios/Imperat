@@ -3,6 +3,7 @@ package studio.mevera.imperat.bukkit.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -39,6 +40,8 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.command.brigadier.PaperCommandsMock;
 import org.mockbukkit.mockbukkit.plugin.lifecycle.event.LifecycleEventManagerMock;
@@ -49,10 +52,15 @@ import studio.mevera.imperat.ImperatBootstrap;
 import studio.mevera.imperat.adventure.AdventureProvider;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
+import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
 import studio.mevera.imperat.backend.modern.argument.PaperBukkitArgumentType;
+import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandPathway;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -87,6 +95,12 @@ class PaperBootstrapTest {
         @SubCommand("item")
         public void item(BukkitCommandSource source, @Named("item") ItemStack item) {
             calls.add("item " + item.getType());
+        }
+
+        @SubCommand("reset")
+        @Permission("warp.reset")
+        public void reset(BukkitCommandSource source, @Optional @Named("warp") String warp) {
+            calls.add("reset " + warp);
         }
     }
 
@@ -302,12 +316,13 @@ class PaperBootstrapTest {
     }
 
     /** Functions are read with the first event, and the line has to fit. Nobody runs it yet. */
-    @Test
-    void aFunctionOfADataPackCanUseTheCommand() {
+    @ParameterizedTest
+    @ValueSource(strings = {"warp to 5", "warp reset", "warp reset spawn"})
+    void aFunctionOfADataPackCanUseTheCommand(String line) {
         bootstrap();
         loadData();
 
-        var parsed = dispatcher().parse("warp to 5", sentBy(NullCommandSender.INSTANCE));
+        var parsed = dispatcher().parse(line, sentBy(NullCommandSender.INSTANCE));
 
         assertTrue(parsed.getExceptions().isEmpty(), () -> parsed.getExceptions().toString());
         assertTrue(!parsed.getReader().canRead() && parsed.getContext().getCommand() != null);
@@ -330,7 +345,7 @@ class PaperBootstrapTest {
     void theCommandCompletes() {
         start(bootstrap());
 
-        assertEquals(List.of("item", "mode", "to"), complete("warp "));
+        assertEquals(List.of("item", "mode", "reset", "to"), complete("warp "));
         assertEquals(List.of("spectator", "survival"), complete("warp mode s"));
         assertEquals(List.of("minecraft:stone"), complete("w item m"));
     }
@@ -472,6 +487,159 @@ class PaperBootstrapTest {
 
         assertEquals(List.of("BootstrappedPlugin 1", "BootstrappedPlugin 2"), replacement.calls);
         assertEquals(List.of(), warp.calls);
+    }
+
+    public static class CreateTown {
+
+        static final List<String> CALLS = new ArrayList<>();
+
+        @PathwayCommand("town create <name>")
+        public void create(BukkitCommandSource source, @Named("name") String name) {
+            CALLS.add("create " + name);
+        }
+    }
+
+    public static class DeleteTown {
+
+        @PathwayCommand("town delete <name>")
+        public void delete(BukkitCommandSource source, @Named("name") String name) {
+            CreateTown.CALLS.add("delete " + name);
+        }
+    }
+
+    /** What needs the services of the plugin has to wait for it, and may belong to a command that does not. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void thePluginCanExtendACommand(boolean afterBinding) throws CommandSyntaxException {
+        CreateTown.CALLS.clear();
+        var imperat = bootstrap();
+        imperat.registerCommand(new CreateTown());
+        loadData();
+        var unchanged = dispatcher().getRoot().getChild("warp");
+        createServer();
+        enablePlugin(plugin -> {
+            if (afterBinding) {
+                imperat.bindPlugin(plugin);
+                imperat.registerCommand(new DeleteTown());
+            } else {
+                imperat.registerCommand(new DeleteTown());
+                imperat.bindPlugin(plugin);
+            }
+        });
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.INITIAL);
+
+        run("town create x");
+        run("town delete x");
+        run(NAMESPACE + "town delete y");
+        server.reloadData();
+        run("town delete z");
+
+        assertEquals(List.of("create x", "delete x", "delete y", "delete z"), CreateTown.CALLS);
+        assertNotSame(unchanged, server.node("warp"), "the data reload starts with an empty tree");
+    }
+
+    /** With every label: Paper does not replace an alias that the plugin already has. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void thePluginCanUpdateACommand(boolean afterBinding) {
+        var imperat = bootstrap();
+        imperat.registerCommand(new Home());
+        loadData();
+        var unchanged = dispatcher().getRoot().getChild("home");
+        createServer();
+        enablePlugin(plugin -> {
+            if (afterBinding) {
+                imperat.bindPlugin(plugin);
+            }
+            imperat.getCommand("warp").addAliases("journey");
+            extend(imperat, "warp", "late");
+            if (!afterBinding) {
+                imperat.bindPlugin(plugin);
+            }
+        });
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.INITIAL);
+
+        assertRegistered("warp", "w", "journey", "home", "h");
+        for (String label : List.of("warp", "w", "journey", NAMESPACE + "warp", NAMESPACE + "w")) {
+            assertNotNull(server.node(label).getChild("late"), "/" + label);
+            assertNotNull(server.node(label).getChild("to"), "/" + label);
+        }
+        assertSame(unchanged, server.node("home"));
+    }
+
+    /** The first event of a data reload comes before the tree is in use, the second one after that. */
+    @Test
+    void aCommandCanBeUpdatedDuringADataReload() {
+        var imperat = bootstrap();
+        start(imperat);
+
+        PaperServerMock.fireBootstrapCommandsEvent(registrar, ReloadableRegistrarEvent.Cause.RELOAD);
+        registrar.invalidate();
+        extend(imperat, "warp", "late");
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.RELOAD);
+
+        assertNotNull(server.node("warp").getChild("late"));
+        assertNotNull(server.node("w").getChild("late"));
+    }
+
+    @Test
+    void anUpdatedCommandCanStillBeUnregistered() {
+        var imperat = bootstrap();
+        loadData();
+        createServer();
+        enablePlugin(plugin -> {
+            extend(imperat, "warp", "late");
+            imperat.unregisterCommand("warp");
+            imperat.bindPlugin(plugin);
+        });
+
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.INITIAL);
+
+        assertGone("warp", "w");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theSameCommandCanBeRemovedAndAddedAgain(boolean afterBinding) {
+        var imperat = bootstrap();
+        loadData();
+        createServer();
+        enablePlugin(plugin -> {
+            if (afterBinding) {
+                imperat.bindPlugin(plugin);
+            }
+            var command = imperat.getCommand("warp");
+            imperat.unregisterCommand("warp");
+            addSubCommand(imperat, command, "late");
+            imperat.registerSimpleCommand(command);
+            if (!afterBinding) {
+                imperat.bindPlugin(plugin);
+            }
+        });
+
+        server.fireCommandsEvent(ReloadableRegistrarEvent.Cause.INITIAL);
+
+        assertRegistered("warp", "w");
+        assertNotNull(server.node("warp").getChild("late"));
+        assertNotNull(server.node("w").getChild("late"));
+    }
+
+    private static void extend(BukkitImperat<BukkitCommandSource> imperat, String name, String subCommand) {
+        var command = imperat.getCommand(name);
+        addSubCommand(imperat, command, subCommand);
+        imperat.updateCommand(command);
+    }
+
+    private static void addSubCommand(BukkitImperat<BukkitCommandSource> imperat, Command<BukkitCommandSource> command, String name) {
+        command.addSubCommand(Command.create(imperat, name).pathway(CommandPathway.<BukkitCommandSource>builder().execute((source, context) -> {
+        })).build(), "");
+    }
+
+    @Test
+    void aSenderForNobodyNeedsTheServer() {
+        var refusal = assertThrows(IllegalStateException.class, bootstrap()::createDummySender);
+
+        assertTrue(refusal.getMessage().contains("no server yet"), refusal.getMessage());
     }
 
     @Test

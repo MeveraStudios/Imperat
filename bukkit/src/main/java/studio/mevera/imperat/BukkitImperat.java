@@ -294,9 +294,14 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return brigadierTypes;
     }
 
+    /** @throws IllegalStateException in the bootstrapper of a plugin, where there is no console yet */
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public S createDummySender() {
+        if (Bukkit.getServer() == null) {
+            throw new IllegalStateException("There is no server yet whose console could be the sender: "
+                                                    + "the bootstrapper of a plugin runs before it exists.");
+        }
         BukkitCommandSource platform = new BukkitCommandSource(Bukkit.getConsoleSender(), adventureProvider);
         // Lift via the user's mapper so a dummy sender produced for
         // tree-only phases (parse-without-source, suggestion previews,
