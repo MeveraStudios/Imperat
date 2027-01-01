@@ -62,6 +62,7 @@ class SmokeCommandTest {
         assertEquals(List.of("maintenance"), suggest(Bukkit.getConsoleSender(), "smoke m"));
         assertEquals(List.of("future"), suggest(Bukkit.getConsoleSender(), "smoke f"));
         assertEquals(List.of("status"), suggest(Bukkit.getConsoleSender(), "smokefly "));
+        assertEquals(List.of("-brief"), suggest(Bukkit.getConsoleSender(), "smokefly status "));
 
         Player player = server.addPlayer("Steve");
         assertEquals(List.of("fly", "future"), suggest(player, "smoke f"));

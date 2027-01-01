@@ -151,6 +151,12 @@ final class SelfTest implements Listener {
         report.check("sender-type-hides-argument-beside-subcommand", () -> {
             requireEquals(true, brigadier.showsSubcommand("smokefly", "status"));
             requireEquals(false, brigadier.showsSubcommand("smokefly", "speed"));
+            requireEquals(List.of("status"), brigadier.suggest("smokefly "));
+        });
+        report.check("sender-type-keeps-flags-of-subcommand", () -> {
+            var console = imperat.wrapSender(Bukkit.getConsoleSender());
+            requireEquals(List.of("-brief"), imperat.autoComplete(console, "smokefly status ").join());
+            requireEquals(List.of("-brief"), brigadier.suggest("smokefly status "));
         });
     }
 

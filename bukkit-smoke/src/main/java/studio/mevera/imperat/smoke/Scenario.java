@@ -42,6 +42,7 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("permission-granted", "smoke secret", "secret"),
             new Scenario("only-for-the-console", "smoke maintenance", "maintenance"),
             new Scenario("beside-an-argument-for-players", "smokefly status", "fly status"),
+            new Scenario("flag-beside-an-argument-for-players", "smokefly status -brief", "fly status brief"),
             new Scenario("handler-returns-failed-future", "smoke future", "future failed: expected")
     );
 

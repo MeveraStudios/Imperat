@@ -9,6 +9,7 @@ import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.Switch;
 
 /** Only players can run the command itself, but everyone can run its subcommand. */
 @RootCommand("smokefly")
@@ -27,7 +28,7 @@ public final class FlyCommand {
     }
 
     @SubCommand("status")
-    public void status(BukkitCommandSource source) {
-        answers.answer(source, "fly status");
+    public void status(BukkitCommandSource source, @Switch("brief") boolean brief) {
+        answers.answer(source, brief ? "fly status brief" : "fly status");
     }
 }
