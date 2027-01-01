@@ -44,6 +44,7 @@ import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -96,16 +97,19 @@ final class TestClient {
         return nodes;
     }
 
-    /** The tree as text, for example {@code home{set{<name?>}}}. The question mark stands for asking the server. */
+    /**
+     * The tree as text, for example {@code home{set{<name?>}}}. The question mark stands for asking the server. Siblings are
+     * in alphabetical order: Java may list the methods of a command class in another order with every run.
+     */
     String tree() {
         List<Node> nodes = commands();
         return tree(nodes, nodes.stream().filter(node -> (node.flags & 3) == 0).findFirst().orElseThrow());
     }
 
     private static String tree(List<Node> nodes, Node node) {
-        return node.children.stream().map(child -> {
-            String below = tree(nodes, nodes.get(child));
-            return nodes.get(child) + (below.isEmpty() ? "" : "{" + below + "}");
+        return node.children.stream().map(nodes::get).sorted(Comparator.comparing(Node::toString)).map(child -> {
+            String below = tree(nodes, child);
+            return child + (below.isEmpty() ? "" : "{" + below + "}");
         }).collect(Collectors.joining(", "));
     }
 
