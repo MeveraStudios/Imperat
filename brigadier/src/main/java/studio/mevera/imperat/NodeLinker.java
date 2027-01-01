@@ -17,6 +17,7 @@ import studio.mevera.imperat.context.CommandSource;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -49,6 +50,7 @@ final class NodeLinker<S extends CommandSource, BS> {
     private static final ArgumentType<Integer> NO_INPUT = IntegerArgumentType.integer(1, 0);
 
     private final ArgumentType<?> anyWord;
+    private final Set<ArgumentType<?>> lenientTypes = Collections.newSetFromMap(new IdentityHashMap<>());
     private final boolean leadOnTogether;
     private final Map<CommandNode<BS>, Set<ScopePosition<S>>> positions = new IdentityHashMap<>();
     /** Joined nodes by their two origins, so that parents keep sharing the result. */
@@ -64,6 +66,14 @@ final class NodeLinker<S extends CommandSource, BS> {
     NodeLinker(ArgumentType<?> anyWord, boolean leadOnTogether) {
         this.anyWord = anyWord;
         this.leadOnTogether = leadOnTogether;
+    }
+
+    /**
+     * Tells that the server takes any input for {@code type}, this very object, while clients only take what fits the type
+     * that they get for it.
+     */
+    void takesMoreThanClientsKnow(ArgumentType<?> type) {
+        lenientTypes.add(type);
     }
 
     /** Every node after which the arguments, subcommands and flags of some scopes may be typed. */
@@ -112,6 +122,11 @@ final class NodeLinker<S extends CommandSource, BS> {
         return node instanceof ArgumentCommandNode<BS, ?> argument && takesAnyWord(argument.getType());
     }
 
+    private boolean serverTakesAnyInput(CommandNode<BS> node) {
+        return node instanceof ArgumentCommandNode<BS, ?> argument
+                       && (takesAnyWord(argument.getType()) || lenientTypes.contains(argument.getType()));
+    }
+
     /**
      * The {@code arguments}, which are siblings, in the order in which Brigadier shall try them.
      *
@@ -122,9 +137,12 @@ final class NodeLinker<S extends CommandSource, BS> {
      *
      * <p>The other ones of that kind are never followed then. A server sends a node once for every way that leads to it, so
      * they would double the command with every argument. That is why they are only hints, and lead nowhere.</p>
+     *
+     * <p>Arguments that take any input on the server alone come next, for the same reason: if there is none that takes any
+     * word, the server follows the first of them. Clients may still follow another one of them, so none is only a hint.</p>
      */
     private List<CommandNode<BS>> leadOnTogether(List<CommandNode<BS>> arguments) {
-        if (!leadOnTogether || arguments.size() < 2 || arguments.stream().noneMatch(this::takesAnyWord)) {
+        if (!leadOnTogether || arguments.size() < 2 || arguments.stream().noneMatch(this::serverTakesAnyInput)) {
             return arguments;
         }
         List<Integer> key = arguments.stream().map(argument -> ids.computeIfAbsent(argument, ignored -> ids.size())).toList();
@@ -132,7 +150,9 @@ final class NodeLinker<S extends CommandSource, BS> {
         if (known != null) {
             return known;
         }
-        List<CommandNode<BS>> ordered = arguments.stream().sorted(Comparator.comparing(argument -> !takesAnyWord(argument))).toList();
+        List<CommandNode<BS>> ordered = arguments.stream().sorted(
+                Comparator.<CommandNode<BS>, Boolean>comparing(argument -> !takesAnyWord(argument))
+                        .thenComparing(argument -> !serverTakesAnyInput(argument))).toList();
         List<CommandNode<BS>> result = new ArrayList<>();
         CommandNode<BS> first = leadOnFor(ordered.get(0), ordered.subList(1, ordered.size()));
         result.add(first);
@@ -140,11 +160,12 @@ final class NodeLinker<S extends CommandSource, BS> {
         for (int i = 1; i < ordered.size(); i++) {
             CommandNode<BS> argument = ordered.get(i);
             CommandNode<BS> leading = argument;
-            if (takesAnyWord(argument)) {
-                boolean isHint = Visibility.implies(argument.getRequirement(), before);
-                leading = isHint
-                                  ? copy(argument, argument.getRequirement(), List.of(), Set.of())
-                                  : leadOnFor(argument, ordered.subList(i + 1, ordered.size()));
+            if (serverTakesAnyInput(argument)) {
+                if (!Visibility.implies(argument.getRequirement(), before)) {
+                    leading = leadOnFor(argument, ordered.subList(i + 1, ordered.size()));
+                } else if (takesAnyWord(argument)) {
+                    leading = copy(argument, argument.getRequirement(), List.of(), Set.of());
+                }
                 before.add(argument.getRequirement());
             }
             result.add(withDeadEnd(leading, nameOfNext(argument, first)));

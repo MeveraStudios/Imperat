@@ -260,7 +260,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // filler nodes after the head; the deepest node owns the executor
         // and continuations so children/optionals/flags only surface after
         // the user has typed all N tokens.
-        RegisteredType registered = registeredTypeOf(rootCommand, main, cache);
+        RegisteredType registered = registeredTypeAt(rootCommand, parentScope, optionalIndex, main, cache);
         SortedSet<Integer> tokenCounts = nodeCountsOf(main, registered);
         if (tokenCounts.last() > 1) {
             return chainMultiTokenNode(rootCommand, parentScope, projected, registered, tokenCounts, cache);
@@ -268,7 +268,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         boolean isGreedy = isGreedyArgument(main);
 
-        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected, registered);
+        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected, registered, cache);
         executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
             suggestIfUsable(
@@ -388,13 +388,13 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         Visibility visibility = visibilityOfRequired(rootCommand, projected);
 
         String headName = partNames != null ? partNames[0] : main.getName();
-        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main, registered));
+        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main, registered, cache));
         head.requires((Predicate<BS>) visibility);
         suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main, registered));
         executor(rootCommand, head);
 
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
-                rootCommand, main, registered, tokenCount, visibility, partNames
+                rootCommand, main, registered, tokenCount, visibility, partNames, cache
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, projected, 0, cache);
         return buildTokenChain(head, fillers, tokenCounts, continuations, new ScopePosition<>(projected, 0), cache);
@@ -428,7 +428,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             @Nullable RegisteredType registered,
             int tokenCount,
             Visibility visibility,
-            @Nullable String[] partNames
+            @Nullable String[] partNames,
+            BuildCache<S, BS> cache
     ) {
         List<ArgumentBuilder<BS, ?>> fillers = new java.util.ArrayList<>(Math.max(0, tokenCount - 1));
         for (int i = 1; i < tokenCount; i++) {
@@ -436,7 +437,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                                         ? partNames[i]
                                         : argument.getName() + "_part" + (i + 1);
             com.mojang.brigadier.arguments.ArgumentType<?> type =
-                    registered != null ? typeOfNode(argument, registered, token -> false) : getStringArgType(argument);
+                    registered != null ? typeOfNode(argument, registered, token -> false, cache) : getStringArgType(argument);
             RequiredArgumentBuilder<BS, ?> filler = RequiredArgumentBuilder.argument(fillerName, type);
             filler.requires((Predicate<BS>) visibility);
             suggestIfUsable(filler, valueSuggestions(rootCommand, argument, registered));
@@ -489,13 +490,14 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
             ProjectedNode<S> projected,
-            @Nullable RegisteredType registered
+            @Nullable RegisteredType registered,
+            BuildCache<S, BS> cache
     ) {
         Argument<S> argument = projected.mainArgument();
         ArgumentBuilder<BS, ?> builder = argument.isCommand()
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
                                                  : RequiredArgumentBuilder.argument(
-                                                         argument.getName(), positionalType(parentScope, argument, registered));
+                                                         argument.getName(), positionalType(parentScope, argument, registered, cache));
 
         builder.requires(argument.isCommand()
                                  ? onSource(nodeVisibility(rootCommand, projected))::test
@@ -992,7 +994,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             BuildCache<S, BS> cache
     ) {
         Argument<S> optional = scope.optionalArguments().get(optionalIndex);
-        RegisteredType registered = registeredTypeOf(rootCommand, optional, cache);
+        RegisteredType registered = registeredTypeAt(rootCommand, scope, optionalIndex, optional, cache);
         SortedSet<Integer> tokenCounts = nodeCountsOf(optional, registered);
         int tokenCount = tokenCounts.last();
         String[] partNames = tokenCount > 1
@@ -1007,7 +1009,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // when the format doesn't split evenly.
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
-                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional, registered));
+                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional, registered, cache));
         optionalBuilder.requires((Predicate<BS>) visibility);
         suggestIfUsable(
                 optionalBuilder,
@@ -1023,7 +1025,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // attaches to the deepest filler so the next optional / sibling
         // arrives only after all N tokens.
         List<ArgumentBuilder<BS, ?>> fillers = createStringTokenFillers(
-                rootCommand, optional, registered, tokenCount, visibility, partNames
+                rootCommand, optional, registered, tokenCount, visibility, partNames, cache
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, scope, optionalIndex + 1, cache);
         return buildTokenChain(
@@ -1442,15 +1444,37 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private com.mojang.brigadier.arguments.ArgumentType<?> positionalType(
             ProjectedNode<S> scope,
             Argument<S> argument,
-            @Nullable RegisteredType registered
+            @Nullable RegisteredType registered,
+            BuildCache<S, ?> cache
     ) {
         boolean besideFlags = emitsFlagNodes(scope);
         Predicate<String> reserved =
                 token -> besideFlags && Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty();
         if (registered != null) {
-            return typeOfNode(argument, registered, reserved);
+            return typeOfNode(argument, registered, reserved, cache);
         }
         return besideFlags ? getArgumentType(argument, reserved) : getArgumentType(argument);
+    }
+
+    /**
+     * The registered type for one of the {@linkplain #createContinuations continuations} of {@code scope}. None that reads
+     * several words if there is another argument beside it: the server only follows one of them, so it could not complete the
+     * next word of this value or what follows the other one.
+     */
+    private @Nullable RegisteredType registeredTypeAt(
+            Command<S> command,
+            ProjectedNode<S> scope,
+            int optionalIndex,
+            Argument<S> argument,
+            BuildCache<S, ?> cache
+    ) {
+        RegisteredType registered = registeredTypeOf(command, argument, cache);
+        if (registered == null || !registered.readsWholeValue() || mostWordsOf(argument) == 1) {
+            return registered;
+        }
+        long arguments = scope.children().stream().filter(child -> !child.mainArgument().isCommand()).count()
+                                 + (optionalIndex < scope.optionalArguments().size() ? 1 : 0);
+        return arguments > 1 ? null : registered;
     }
 
     /**
@@ -1504,26 +1528,31 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private com.mojang.brigadier.arguments.ArgumentType<?> typeOfNode(
             Argument<S> argument,
             RegisteredType registered,
-            Predicate<String> reserved
+            Predicate<String> reserved,
+            BuildCache<S, ?> cache
     ) {
-        if (!registered.readsWholeValue()) {
-            return describedAs(registered.clientType(), new PermissiveStringArgumentType(reserved));
+        com.mojang.brigadier.arguments.ArgumentType<String> reader;
+        if (registered.readsWholeValue()) {
+            int fewestWords = tokenCountsOf(argument).first();
+            reader = new WholeValueArgumentType(registered.clientType(), fewestWords, mostWordsOf(argument), reserved);
+        } else {
+            reader = new PermissiveStringArgumentType(reserved);
         }
-        SortedSet<Integer> words = tokenCountsOf(argument);
-        int mostWords = hasVariableTokenCount(argument) ? Integer.MAX_VALUE : words.last();
-        return describedAs(
-                registered.clientType(),
-                new WholeValueArgumentType(registered.clientType(), words.first(), mostWords, reserved)
-        );
+        var type = describedAs(registered.clientType(), reader);
+        cache.linker.takesMoreThanClientsKnow(type);
+        return type;
     }
 
-    private boolean hasVariableTokenCount(Argument<S> argument) {
+    /** How many words a value may have, or {@link Integer#MAX_VALUE} if that is not known. */
+    private int mostWordsOf(Argument<S> argument) {
+        boolean varies;
         try {
-            return argument.type().hasVariableTokenCount(argument, dispatcher.config());
+            varies = argument.type().hasVariableTokenCount(argument, dispatcher.config());
         } catch (RuntimeException ignored) {
             // As in tokenCountsOf.
-            return false;
+            varies = false;
         }
+        return varies ? Integer.MAX_VALUE : tokenCountsOf(argument).last();
     }
 
     /**

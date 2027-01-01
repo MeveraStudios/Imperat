@@ -197,7 +197,8 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
      *   Imperat has for Bukkit's classes. Greedy arguments, the values of flags and the alternatives of an
      *   {@code Either} stay text.</li>
      *   <li><b>Values of several words:</b> a type of Brigadier itself describes each of the words, and one of Minecraft,
-     *   such as {@code ArgumentTypes.blockPosition()}, all of them together.</li>
+     *   such as {@code ArgumentTypes.blockPosition()}, all of them together. Where another usage of the command has an
+     *   argument at the same place, a value of several words stays text instead of getting a type of Minecraft.</li>
      *   <li><b>Flags beside the argument:</b> the server never takes them for its value. A client may, if the type fits,
      *   as with {@code word()}, and then colors the flag like a value. It also takes any word for a flag, so it does not
      *   mark a wrong value where a flag may be typed.</li>

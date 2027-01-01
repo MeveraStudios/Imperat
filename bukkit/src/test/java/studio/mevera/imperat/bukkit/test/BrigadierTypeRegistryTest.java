@@ -286,6 +286,52 @@ class BrigadierTypeRegistryTest {
         }
     }
 
+    /** Overloads of different length, whose first arguments have different names. */
+    @RootCommand("buy")
+    public static final class BuyCommand {
+
+        @Execute
+        public void percent(BukkitCommandSource source, @Named("percent") double percent, @Named("item") @Suggest("apple") String item) {
+        }
+
+        @Execute
+        public void mode(
+                BukkitCommandSource source, @Named("mode") GameMode mode, @Named("amount") @Suggest("64") int amount,
+                @Named("when") @Suggest("now") String when
+        ) {
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source, @Named("name") String name, @Named("amount") @Suggest("64") int amount,
+                @Named("when") @Suggest("now") String when
+        ) {
+        }
+    }
+
+    /** Usages that only differ in their last argument. */
+    @RootCommand("go")
+    public static final class GoCommand {
+
+        @Execute
+        public void corner(BukkitCommandSource source, @Named("corner") Corner corner) {
+            RECEIVED.add(corner);
+        }
+
+        @Execute
+        public void name(BukkitCommandSource source, @Named("name") @Suggest("Steve") String name) {
+            RECEIVED.add(name);
+        }
+
+        @SubCommand("optional")
+        public void optional(
+                BukkitCommandSource source, @Named("corner") @studio.mevera.imperat.annotations.types.Optional Corner corner,
+                @Named("item") @studio.mevera.imperat.annotations.types.Optional @Suggest("apple") String item
+        ) {
+            RECEIVED.add(corner);
+        }
+    }
+
     @RootCommand("broken")
     public static final class BrokenCommand {
 
@@ -650,6 +696,12 @@ class BrigadierTypeRegistryTest {
         assertEquals(List.of(new Corner(1, 2, 3), true), run(tree, "sell at 1 2 3 -silent"));
         assertTrue(tree.asClient().accepts(player, "sell at 1 2 3 -silent"));
         assertEquals(List.of("-silent"), tree.suggest(player, "sell at 1 2 3 "));
+        for (AskingClient client : List.of(AskingClient.of(player, tree.root()), AskingClient.since26_4(player, tree.root()))) {
+            assertEquals(List.of("-silent", "0", "64"), client.complete("sell at ").completions());
+            assertTrue(client.complete("sell at 1 ").completions().containsAll(List.of("0", "64")));
+            assertEquals(List.of("0", "64"), client.complete("sell at -silent 1 ").completions());
+            assertEquals(List.of("-silent"), client.complete("sell at 1 2 3 ").completions());
+        }
     }
 
     /** All flags of a command share the node for their values. */
@@ -686,6 +738,61 @@ class BrigadierTypeRegistryTest {
         assertEquals(2, tree.command().getChildren().size());
         assertTrue(tree.asClient().accepts(player, "raise five survival creative"));
         assertRaiseRuns(tree);
+    }
+
+    private static List<UnaryOperator<BukkitConfigBuilder<BukkitCommandSource>>> typesOfOverloads() {
+        return List.of(
+                builder -> builder,
+                builder -> builder.brigadierType(double.class, argument -> IntegerArgumentType.integer(0, 100)),
+                builder -> builder.brigadierType(String.class, argument -> StringArgumentType.word()),
+                builder -> builder.brigadierType(double.class, argument -> IntegerArgumentType.integer(0, 100))
+                                   .brigadierType(String.class, argument -> StringArgumentType.word()),
+                builder -> builder.brigadierType(double.class, argument -> IntegerArgumentType.integer(0, 100))
+                                   .brigadierType(String.class, argument -> ArgumentTypes.namespacedKey()),
+                builder -> builder.brigadierType(GameMode.class, argument -> StringArgumentType.word())
+                                   .brigadierType(double.class, argument -> IntegerArgumentType.integer(0, 100))
+        );
+    }
+
+    /** The server follows the first argument that takes the word, which every registered type does there. */
+    @Test
+    void completionsGoOnBehindEveryOverload() {
+        for (int i = 0; i < typesOfOverloads().size(); i++) {
+            var tree = tree(new BuyCommand(), "buy", typesOfOverloads().get(i));
+            for (AskingClient client : List.of(AskingClient.of(player, tree.root()), AskingClient.since26_4(player, tree.root()))) {
+                assertEquals(List.of(), client.positionsWithSeveralQuestions());
+                for (String first : List.of("5", "five", "creative")) {
+                    List<String> completions = client.complete("buy " + first + " ").completions();
+                    assertTrue(completions.containsAll(List.of("apple", "64")), i + " " + first + " " + completions);
+                }
+                assertTrue(client.complete("buy five 64 ").completions().contains("now"), i + " five");
+                assertTrue(client.complete("buy 5 64 ").completions().contains("now"), i + " 5");
+            }
+        }
+    }
+
+    @Test
+    void aTypeOfMinecraftForOneWordIsUsedBesideAnotherArgument() {
+        var tree = tree(new BuyCommand(), "buy", builder -> builder.brigadierType(String.class, argument -> ArgumentTypes.namespacedKey()));
+
+        assertInstanceOf(ArgumentTypes.namespacedKey().getClass(), clientType(tree, "name"));
+    }
+
+    /** A server that follows one node for all words of a value cannot complete what the other usage has there. */
+    @Test
+    void aValueOfSeveralWordsStaysTextBesideAnotherArgument() {
+        var tree = tree(new GoCommand(), "go", cornerIsPosition());
+
+        assertInstanceOf(StringArgumentType.class, clientType(tree, "corner"));
+        for (AskingClient client : List.of(AskingClient.of(player, tree.root()), AskingClient.since26_4(player, tree.root()))) {
+            assertEquals(List.of("0", "64", "optional", "Steve"), client.complete("go ").completions());
+            assertEquals(List.of("0", "64"), client.complete("go 1 ").completions());
+            assertEquals(List.of("0", "64"), client.complete("go 1 2 ").completions());
+        }
+        assertEquals(List.of(new Corner(1, 2, 3)), run(tree, "go 1 2 3"));
+        assertEquals(List.of("Steve"), run(tree, "go Steve"));
+        assertInstanceOf(ArgumentTypes.blockPosition().getClass(), clientType(tree, "optional", "corner"));
+        assertEquals(List.of("apple"), AskingClient.of(player, tree.root()).complete("go optional 1 2 3 ").completions());
     }
 
     private void assertRaiseRuns(BrigadierHarness tree) {
