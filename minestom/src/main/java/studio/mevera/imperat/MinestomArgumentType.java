@@ -57,7 +57,7 @@ public final class MinestomArgumentType<T> extends ArgumentType<MinestomCommandS
             return (T) input;
         }
         try {
-            return (T) getMinestomType(argument.getName()).parse(context.source().origin(), input);
+            return (T) ArgumentDecorator.parse(getMinestomType(argument.getName()), context.source().origin(), input);
         } catch (ArgumentSyntaxException exception) {
             throw new ArgumentParseException(ResponseKey.INVALID_INPUT_NATIVE, input)
                     .withPlaceholder("message", exception.getMessage() == null ? "" : exception.getMessage());

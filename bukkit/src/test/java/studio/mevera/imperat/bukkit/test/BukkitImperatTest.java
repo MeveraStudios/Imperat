@@ -64,9 +64,8 @@ class BukkitImperatTest {
     // AsyncTabCompleteEvent listener path under MockBukkit's
     // MODERN_NATIVE_BRIGADIER capability. The listener is now strictly
     // gated to the PLAIN_COMMAND_MAP backend (so it doesn't overwrite
-    // Brigadier-native completions on real Paper), which means MockBukkit
-    // can't reproduce its event-driven completion path. Real-server
-    // smoke is the verification path for that flow.
+    // Brigadier-native completions on real Paper). See
+    // AsyncTabCompletionTest for its event-driven completion path.
 
 }
 

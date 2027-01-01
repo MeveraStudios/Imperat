@@ -4,14 +4,10 @@ import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.plugin.PluginContainer;
-import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
-import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
-import studio.mevera.imperat.responses.VelocityResponseKey;
-import studio.mevera.imperat.type.PlayerArgument;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,7 +27,6 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
         super(config);
         this.plugin = plugin;
         this.proxyServer = proxyServer;
-        registerDefaultResolvers();
     }
 
     public static <P> VelocityConfigBuilder<P, VelocityCommandSource> builder(@NotNull P plugin, @NotNull ProxyServer proxyServer) {
@@ -42,21 +37,6 @@ public final class VelocityImperat<P, S extends VelocityCommandSource> extends B
             @NotNull P plugin, @NotNull ProxyServer proxyServer, Class<S> sourceClass, CommandSourceMapper<VelocityCommandSource, S> mapper
     ) {
         return new VelocityConfigBuilder<>(plugin, proxyServer, sourceClass, mapper);
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private void registerDefaultResolvers() {
-        config.registerArgType(Player.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new PlayerArgument(proxyServer));
-
-        // Player as method param resolved via ContextArgumentProvider
-        // (gating-aware) — replaces the deleted SourceProvider chain.
-        config.registerContextArgumentProvider(Player.class, (ctx, p) -> {
-            VelocityCommandSource source = ctx.source();
-            if (source.isConsole()) {
-                throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER);
-            }
-            return source.asPlayer();
-        });
     }
 
     @Override

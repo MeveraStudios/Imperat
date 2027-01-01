@@ -9,6 +9,7 @@ import com.velocitypowered.api.proxy.config.ProxyConfig;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import com.velocitypowered.api.util.ProxyVersion;
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
@@ -19,6 +20,7 @@ import studio.mevera.imperat.responses.VelocityResponseKey;
 import studio.mevera.imperat.type.PlayerArgument;
 import studio.mevera.imperat.type.ServerInfoArgument;
 import studio.mevera.imperat.util.TypeWrap;
+import studio.mevera.imperat.util.priority.Priority;
 
 public class VelocityConfigBuilder<P, S extends VelocityCommandSource>
         extends ConfigBuilder<S, VelocityImperat<P, S>, VelocityConfigBuilder<P, S>> {
@@ -60,6 +62,13 @@ public class VelocityConfigBuilder<P, S extends VelocityCommandSource>
             );
         });
 
+        config.registerContextArgumentProvider(Player.class, (ctx, paramElement) -> {
+            VelocityCommandSource source = ctx.source();
+            if (source.isConsole()) {
+                throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER);
+            }
+            return source.asPlayer();
+        });
         config.registerContextArgumentProvider(ProxyConfig.class, (ctx, paramElement) -> proxyServer.getConfiguration());
         config.registerContextArgumentProvider(ProxyVersion.class, (ctx, paramElement) -> proxyServer.getVersion());
         config.registerContextArgumentProvider(ServerInfo.class, (ctx, paramElement) -> {
@@ -118,10 +127,15 @@ public class VelocityConfigBuilder<P, S extends VelocityCommandSource>
         );
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private void registerArgumentTypes() {
-        config.registerArgType(Player.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new PlayerArgument(proxyServer));
-        config.registerArgType(ServerInfo.class, (studio.mevera.imperat.command.arguments.type.ArgumentType) new ServerInfoArgument(proxyServer));
+        registerDefaultArgType(Player.class, new PlayerArgument(proxyServer));
+        registerDefaultArgType(ServerInfo.class, new ServerInfoArgument(proxyServer));
+    }
+
+    /** Below the priority of {@code argType}, so an argument type of the user always replaces it. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void registerDefaultArgType(Class<?> type, ArgumentType<?, ?> argumentType) {
+        config.getArgumentTypeRegistry().registerResolver(type, () -> (ArgumentType) argumentType, Priority.LOW.plus(1));
     }
 
     @Override

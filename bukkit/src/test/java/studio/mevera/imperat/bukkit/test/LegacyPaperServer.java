@@ -67,7 +67,7 @@ final class LegacyPaperServer implements AutoCloseable {
     }
 
     /** With an author, whom newer API versions name in a warning about the deprecated event. */
-    private static Plugin load(String pluginName) {
+    static Plugin load(String pluginName) {
         try {
             return MockBukkit.loadWith(PluginMock.class, new PluginDescriptionFile(new StringReader(
                     "name: " + pluginName + "\nversion: 1.0\nmain: " + PluginMock.class.getName() + "\nauthor: Tester")));
