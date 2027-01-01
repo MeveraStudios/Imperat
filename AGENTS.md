@@ -14,7 +14,7 @@ command definition, supporting multiple backends (Paper, Velocity, Bungee, Mines
 - **Annotation Processor (`processor/`)**: Optional for plugins. Reports commands that cannot be registered as compile errors. It knows the annotations
   only by name, so a change to what the parsers in `core/annotations/base/parsers` accept needs the same change there.
 - **Smoke Test (`bukkit-smoke/`)**: Unpublished plugin that runs commands on a real Paper server, for what MockBukkit cannot show. The workflow
-  `paper-smoke.yml` starts it on two Paper versions. For a server of your own, `./gradlew :bukkit-smoke:shadowJar` builds
+  `paper-smoke.yml` starts it on four Paper versions. For a server of your own, `./gradlew :bukkit-smoke:shadowJar` builds
   `bukkit-smoke/build/libs/ImperatSmoke.jar`; try `/smoke` there. Checks whose fix is still open are listed in `KnownFailures.java`.
 - **Command Definition**: Commands are defined as annotated Java classes using `@RootCommand`, `@SubCommand`, `@Execute`, `@Named`, `@Greedy`, etc.
   See `core/src/test/java/studio/mevera/imperat/tests/commands/complex/TestCommand.java` and `PartyCommand.java` for real-world patterns.
