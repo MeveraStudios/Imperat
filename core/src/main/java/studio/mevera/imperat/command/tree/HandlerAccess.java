@@ -202,6 +202,11 @@ public final class HandlerAccess<S extends CommandSource> {
         return handlers.stream().map(Handler::pathway).toList();
     }
 
+    /** Whether there is no handler, so that nothing is known about who can use the place. */
+    public boolean isEmpty() {
+        return handlers.isEmpty();
+    }
+
     /** Whether one of the handlers belongs to a pathway that {@code condition} holds for. */
     public boolean anyPathway(@NotNull Predicate<? super CommandPathway<S>> condition) {
         return handlers.stream().map(Handler::pathway).anyMatch(condition);

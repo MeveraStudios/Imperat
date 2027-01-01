@@ -46,7 +46,7 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     private PermissionsData permissionsData = PermissionsData.empty();
     private Description description = Description.of("N/A");
     private @NotNull CooldownHandler<S> cooldownHandler;
-    private CommandCoordinator<S> commandCoordinator;
+    private @Nullable CommandCoordinator<S> commandCoordinator;
     private final @Nullable MethodElement methodElement;
 
     /**
@@ -322,12 +322,12 @@ final class CommandPathwayImpl<S extends CommandSource> implements CommandPathwa
     }
 
     @Override
-    public CommandCoordinator<S> getCoordinator() {
+    public @Nullable CommandCoordinator<S> getCoordinator() {
         return commandCoordinator;
     }
 
     @Override
-    public void setCoordinator(CommandCoordinator<S> commandCoordinator) {
+    public void setCoordinator(@Nullable CommandCoordinator<S> commandCoordinator) {
         this.commandCoordinator = commandCoordinator;
     }
 
