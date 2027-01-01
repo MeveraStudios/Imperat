@@ -31,13 +31,15 @@ import java.lang.annotation.Target;
  * }
  * }</pre>
  *
- * <p>On a class it holds for every command the class declares, also in nested and external subcommand classes. In the
- * class of a command, that leaves out the other {@code @RootCommand}s inside it. The annotation that is nearest to the method decides. Without any,
- * it is up to {@link JdaConfigBuilder#privateReplies(boolean)}.</p>
+ * <p>On the class of a command it holds for that command with all its subcommands, also those in nested and external
+ * classes, but not for other commands that the class declares with {@code @RootCommand} or {@code @PathwayCommand}.
+ * On a class that is no command itself it holds for every command the class declares. The annotation that is nearest to
+ * the method decides. Without any, it is up to {@link JdaConfigBuilder#privateReplies(boolean)}.</p>
  *
  * <p><b>Slash commands.</b> Discord wants to know whether the answers are private before the options are read. So
  * overloads that are one and the same command to Discord, such as several {@code @Execute} methods of a class, all answer
- * privately as soon as one of them does.</p>
+ * privately as soon as one of them does. If a command runs another one with {@code imperat.execute(source, ...)},
+ * its own setting stays in force: <b>a private command answers publicly when a public slash command runs it.</b></p>
  *
  * <p><b>Text commands</b> have no private messages. There the answers go through the {@link JdaPrivateReplier}, by
  * default one "Show" button for each, and every overload is on its own. Errors and warnings stay visible.</p>

@@ -18,21 +18,19 @@ import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.placeholders.Placeholder;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 /** Which members Discord shows a command to. */
 @DisplayName("Default permissions")
@@ -71,7 +69,6 @@ final class DefaultPermissionsTest {
     @Test
     void discordIsToldThePermissions() {
         JDA jda = SlashInvoker.jda();
-        when(jda.updateCommands().addCommands(anyCollection()).submit()).thenReturn(CompletableFuture.completedFuture(List.of()));
         new SlashInvoker(JdaImperat.builder(jda)).register("purge", new Purge());
 
         String expected = Long.toString(Permission.MESSAGE_MANAGE.getRawValue());
@@ -131,6 +128,32 @@ final class DefaultPermissionsTest {
     }
 
     @Test
+    void aPathwayOfAnotherRootCommandHasItsOwnPermissions() {
+        invoker.register("kick", new Kick());
+
+        assertThat(permissionsOf("kick")).isEqualTo(DefaultMemberPermissions.enabledFor(Permission.KICK_MEMBERS));
+        assertThat(permissionsOf("report")).isEqualTo(DefaultMemberPermissions.ENABLED);
+        assertThat(permissionsOf("quickreport")).as("its shortcut").isEqualTo(DefaultMemberPermissions.ENABLED);
+    }
+
+    @Test
+    void aClassCanExtendACommandThatHasOtherPermissions() {
+        invoker.register("clear", new Container()).register("lister", new ChannelLister());
+
+        assertThat(permissionsOf("lister")).isEqualTo(DefaultMemberPermissions.enabledFor(Permission.ADMINISTRATOR));
+        assertThat(permissionsOf("channel")).isEqualTo(PURGERS);
+    }
+
+    @Test
+    void theClassOfACommandDecidesForItsPathwaysByAnyOfItsNames() {
+        var placeholder = Placeholder.builder("mute").resolver(id -> "mute").build();
+        var invoker = new SlashInvoker(JdaImperat.builder(SlashInvoker.jda()).placeholder(placeholder));
+        invoker.register("mute", new Mute());
+
+        assertThat(permissionsOf(invoker, "mute")).isEqualTo(PURGERS);
+    }
+
+    @Test
     void aShortcutIsHiddenLikeItsCommand() {
         invoker.register("mod", new Mod());
 
@@ -172,8 +195,8 @@ final class DefaultPermissionsTest {
     // ---------------------------------------------------------------- where Discord has no such setting
 
     static Stream<Object> misplaced() {
-        return Stream.of(new OnSubcommandMethod(), new OnSubcommandClass(), new OnExternalSubcommand(), new OnExecute(),
-                new OnLiteral(), new InconsistentParts());
+        return Stream.of(new OnSubcommandMethod(), new OnSubcommandClass(), new OnClassOfOtherSubcommand(),
+                new OnExternalSubcommand(), new OnExecute(), new OnLiteral(), new InconsistentParts());
     }
 
     @ParameterizedTest
@@ -238,6 +261,43 @@ final class DefaultPermissionsTest {
             @Shortcut("modban")
             public void ban(JdaCommandSource source, @Named("name") String name) {
             }
+        }
+    }
+
+    @RootCommand("kick")
+    @DefaultPermissions(Permission.KICK_MEMBERS)
+    public static final class Kick {
+
+        @Execute
+        public void kick(JdaCommandSource source) {
+        }
+
+        @PathwayCommand("report <name>")
+        @Shortcut("quickreport")
+        public void report(JdaCommandSource source, @Named("name") String name) {
+        }
+    }
+
+    @RootCommand("lister")
+    @DefaultPermissions(Permission.ADMINISTRATOR)
+    public static final class ChannelLister {
+
+        @Execute
+        public void lister(JdaCommandSource source) {
+        }
+
+        @PathwayCommand("channel list")
+        public void list(JdaCommandSource source) {
+        }
+    }
+
+    /** Has no pathways but those of {@code @PathwayCommand}. */
+    @RootCommand({"%mute%", "silence"})
+    @DefaultPermissions(Permission.MESSAGE_MANAGE)
+    public static final class Mute {
+
+        @PathwayCommand("silence member <name>")
+        public void member(JdaCommandSource source, @Named("name") String name) {
         }
     }
 
@@ -340,6 +400,19 @@ final class DefaultPermissionsTest {
 
             @SubCommand("deep")
             public void deep(JdaCommandSource source) {
+            }
+        }
+    }
+
+    @RootCommand("other")
+    public static final class OnClassOfOtherSubcommand {
+
+        @SubCommand("sub")
+        @DefaultPermissions(Permission.MESSAGE_MANAGE)
+        public static final class Sub {
+
+            @PathwayCommand("misplaced <name>")
+            public void member(JdaCommandSource source, @Named("name") String name) {
             }
         }
     }

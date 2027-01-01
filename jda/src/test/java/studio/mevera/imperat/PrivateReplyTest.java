@@ -193,6 +193,24 @@ final class PrivateReplyTest {
             assertThat(interaction.channel()).containsExactly(answer);
         }
 
+        @ParameterizedTest
+        @CsvSource({
+                "vault item list, private list",
+                "vault item add, public add",
+                "vault open, private open",
+                "report, public report",
+                "itemhelp, public itemhelp",
+        })
+        void theClassOfACommandDecidesForItsOwnPathwaysOnly(String path, String answer) {
+            assertThat(channelAfter(new Vault(), path, Map.of())).containsExactly(answer);
+        }
+
+        @ParameterizedTest
+        @CsvSource({"quickreport, public", "quickadd, public", "quickopen, private"})
+        void aShortcutIsAsPrivateAsItsPathway(String shortcut, String visibility) {
+            assertThat(channelAfter(new Vault(), shortcut, Map.of())).singleElement().asString().startsWith(visibility);
+        }
+
         @Test
         void onlyTheAnnotatedMethodOfAClassIsPrivate() {
             var invoker = new SlashInvoker().register("bank", new Bank());
@@ -363,6 +381,22 @@ final class PrivateReplyTest {
             assertThat(channel).containsExactly(answer);
         }
 
+        @ParameterizedTest
+        @CsvSource({
+                "!vault item list, private list",
+                "!vault item add, public add",
+                "!vault open, private open",
+                "!report, public report",
+        })
+        void theClassOfACommandDecidesForItsOwnPathwaysOnly(String input, String answer) {
+            var imperat = config().build();
+            imperat.registerCommand(new Vault());
+
+            dispatch(imperat, input);
+
+            assertThat(channel).containsExactly(answer);
+        }
+
         @Test
         void eachOverloadIsOnItsOwn() {
             var imperat = config().build();
@@ -455,6 +489,50 @@ final class PrivateReplyTest {
         @Execute
         public void external(JdaCommandSource source) {
             source.reply("external");
+        }
+    }
+
+    /** Declares pathways of several commands, each of which may be that of a class around it or not. */
+    @RootCommand("vault")
+    @PrivateReply
+    public static final class Vault {
+
+        @PathwayCommand("vault item list")
+        public void list(JdaCommandSource source) {
+            source.reply("list");
+        }
+
+        @PathwayCommand("report")
+        @Shortcut("quickreport")
+        public void report(JdaCommandSource source) {
+            source.reply("report");
+        }
+
+        @SubCommand("item")
+        @PrivateReply(false)
+        public static final class Item {
+
+            @PathwayCommand("vault item add")
+            @Shortcut("quickadd")
+            public void add(JdaCommandSource source) {
+                source.reply("add");
+            }
+
+            @PathwayCommand("vault open")
+            @Shortcut("quickopen")
+            public void open(JdaCommandSource source) {
+                source.reply("open");
+            }
+        }
+
+        @SubCommand("secrets")
+        @PrivateReply
+        public static final class Secrets {
+
+            @PathwayCommand("itemhelp")
+            public void help(JdaCommandSource source) {
+                source.reply("itemhelp");
+            }
         }
     }
 

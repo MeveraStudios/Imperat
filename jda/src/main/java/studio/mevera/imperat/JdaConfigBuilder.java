@@ -171,8 +171,9 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
      * {@link #privateReplies(boolean)}.
      *
      * @param privateReplies tells it for the full name Discord has for the command, such as {@code "ban"} or
-     *                       {@code "ticket staff add"}, also if it runs as a text command. The answer for one name must
-     *                       stay the same.
+     *                       {@code "ticket staff add"}, also if it runs as a text command. A {@code @Shortcut} is
+     *                       asked for by its own name, such as {@code "staffadd"}, and not by that of its command.
+     *                       The answer for one name must stay the same.
      * @return this builder
      * @since 4.5.0
      */

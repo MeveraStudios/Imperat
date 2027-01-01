@@ -528,7 +528,7 @@ public final class JdaCommandSource implements CommandSource {
     private void logVisibleAnswer(Throwable cause) {
         RestAction.getDefaultFailure().accept(new IllegalStateException(
                 "The \"thinking…\" response of /" + commandPath + " could not be deleted. The private answer that takes"
-                        + " its place is visible to everyone.", cause));
+                        + " its place may be visible to everyone.", cause));
     }
 
     /**

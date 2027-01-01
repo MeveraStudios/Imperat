@@ -21,8 +21,9 @@ import java.lang.annotation.Target;
  * }</pre>
  *
  * <p>Discord knows this setting for whole commands only. So it belongs on a root command: on its {@code @RootCommand}
- * class or method, or on the method of a {@code @PathwayCommand} without further literals. A class that is no command
- * itself can have it for all root commands it declares, and the annotation nearest to the command decides. A
+ * class or method, or on the method of a {@code @PathwayCommand} without further literals. On the class of a command it
+ * is for that command alone, and not for other root commands that the class declares. A class that is no command itself
+ * can have it for all root commands it declares, and the annotation nearest to the command decides. A
  * {@code @Shortcut} gets the permissions of the command it belongs to.</p>
  *
  * <p>On a subcommand or an {@code @Execute} method, the registration fails with an {@link IllegalStateException}, and
