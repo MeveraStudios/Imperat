@@ -88,7 +88,7 @@ public class PaperBukkitArgumentType<N, T> extends ArgumentType<BukkitCommandSou
 
         try {
             StringReader reader = new StringReader(joined);
-            N nativeValue = paperType.nativeType().parse(reader);
+            N nativeValue = NativeTypes.parse(paperType.nativeType(), reader, context.source());
 
             // Brigadier's {@code reader.getCursor()} is a CHARACTER index
             // in {@code joined}; Imperat's {@link Cursor#position()} is a

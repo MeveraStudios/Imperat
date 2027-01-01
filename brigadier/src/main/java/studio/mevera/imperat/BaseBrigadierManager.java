@@ -1623,8 +1623,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private <BS> SuggestionProvider<BS> valueSuggestions(Command<S> command, Argument<S> argument, @Nullable RegisteredType registered) {
         return registered != null && registered.suggestions()
-                       ? registered.type()::listSuggestions
+                       ? nativeSuggestionsOf(registered.type())
                        : createSuggestionProvider(command, argument);
+    }
+
+    /**
+     * What {@code type}, a type that a plugin has registered with its own suggestions, suggests. A platform whose types
+     * expect another source than the one of its commands can convert it here.
+     *
+     * @since 4.5.0
+     */
+    protected <BS> @NotNull SuggestionProvider<BS> nativeSuggestionsOf(com.mojang.brigadier.arguments.@NotNull ArgumentType<?> type) {
+        return type::listSuggestions;
     }
 
     /**

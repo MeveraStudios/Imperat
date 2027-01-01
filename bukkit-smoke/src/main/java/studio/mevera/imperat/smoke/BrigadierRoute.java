@@ -61,7 +61,7 @@ final class BrigadierRoute implements CommandRoute {
         CommandSourceStack source = console();
         answers.clear();
         try {
-            dispatcher.execute(line, source);
+            dispatcher.execute(ServerParsing.parse(dispatcher, line, source));
             return new Outcome(answers.last(), null);
         } catch (CommandSyntaxException e) {
             return new Outcome(answers.last(), e.getMessage());
@@ -81,7 +81,7 @@ final class BrigadierRoute implements CommandRoute {
 
     private List<Suggestion> suggestions(String line) {
         CommandDispatcher<CommandSourceStack> dispatcher = dispatcherFor(line);
-        ParseResults<CommandSourceStack> parsed = dispatcher.parse(line, console());
+        ParseResults<CommandSourceStack> parsed = ServerParsing.parse(dispatcher, line, console());
         return dispatcher.getCompletionSuggestions(parsed).join().getList();
     }
 

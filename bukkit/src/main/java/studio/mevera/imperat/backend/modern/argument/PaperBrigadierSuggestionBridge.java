@@ -102,7 +102,7 @@ public final class PaperBrigadierSuggestionBridge {
         CommandContext<CommandSourceStack> brigCtx = synthesiseContext(stack, input);
 
         try {
-            return nativeType.listSuggestions(brigCtx, builder)
+            return NativeTypes.suggest(nativeType, brigCtx, builder)
                            .thenApply(PaperBrigadierSuggestionBridge::textsOf)
                            .exceptionally(ex -> List.of());
         } catch (Throwable ex) {
