@@ -68,12 +68,14 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
     private void addThrowableHandlers() {
         config.setErrorHandler(
                 UnknownPlayerException.class,
-                (exception, context) -> context.source().error("A player with the name '" + exception.getName() + "' is not online.")
+                (exception, context) -> context.imperatConfig().getResponseRegistry().sendResponse(
+                        exception.getResponseKey(), context, exception.getPlaceholderDataProvider())
         );
     }
 
     private void registerMinestomResponses() {
         this.visit(ImperatConfig::getResponseRegistry, responseRegistry -> {
+            SyntaxDataLoader.registerDefaultResponses(responseRegistry);
             responseRegistry.registerResponse(
                     MinestomResponseKey.ONLY_PLAYER,
                     () -> "Only players can do this!"
@@ -82,6 +84,12 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
                     MinestomResponseKey.ONLY_CONSOLE,
                     () -> "Only console can do this!"
             );
+            responseRegistry.registerResponse(
+                    MinestomResponseKey.UNKNOWN_PLAYER,
+                    () -> "A player with the name '%input%' is not online.",
+                    "input"
+            );
+            responseRegistry.getResponse(MinestomResponseKey.UNKNOWN_PLAYER).markAsError();
         });
     }
 

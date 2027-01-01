@@ -172,6 +172,15 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addContextPlaceholders()
         );
 
+        // DuplicateFlagException: String flagName
+        registerResponse(
+                new Response(ResponseKey.DUPLICATE_FLAG,
+                        () -> "Flag '%flag%' was supplied more than once. Each flag may only appear once per command.")
+                        .addPlaceholder("flag")
+                        .addContextPlaceholders()
+                        .markAsError()
+        );
+
         // Complex validation exceptions
 
         // NumberOutOfRangeException: String originalInput, NumericArgument<?> parameter, Number value, NumericRange range
@@ -194,10 +203,32 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addPlaceholder("range")
         );
 
-        // Permission exceptions are now handled directly by PermissionDeniedException
+        // PermissionDeniedException: String label, CommandPathway<?> executingPathway, PermissionHolder permissionIssuer
+        registerResponse(
+                new Response(ResponseKey.PERMISSION_DENIED, () -> "You don't have permission to execute: '%usage%'%extra_msg%")
+                        .addPlaceholder("usage")
+                        .addPlaceholder("denied_by")
+                        .addPlaceholder("extra_msg")
+                        .addContextPlaceholders()
+                        .markAsError()
+        );
 
         // Command exceptions
-        // InvalidSyntaxException is now handled directly by InvalidSyntaxException
+
+        // InvalidSyntaxException: String invalidUsage, CommandPathway<?> closestUsage
+        registerResponse(
+                new Response(ResponseKey.INVALID_SYNTAX, () -> "Invalid command usage: '%invalid_usage%'")
+                        .addPlaceholder("invalid_usage")
+                        .addContextPlaceholders()
+                        .markAsError()
+        );
+
+        registerResponse(
+                new Response(ResponseKey.CLOSEST_USAGE, () -> "You probably meant '%closest_usage%'")
+                        .addPlaceholder("closest_usage")
+                        .addContextPlaceholders()
+                        .markAsError()
+        );
 
         // CooldownException: Duration cooldownDuration, Instant lastTimeExecuted, Duration remainingDuration
         registerResponse(
@@ -225,18 +256,34 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addContextPlaceholders()
         );
 
+        // Around the entries of TextHelpRenderer
+        registerResponse(
+                new Response(ResponseKey.HELP_HEADER, () -> "Help for %label%")
+                        .addPlaceholder("label")
+                        .addContextPlaceholders()
+        );
+
+        registerResponse(
+                new Response(ResponseKey.HELP_FOOTER, () -> "Displayed %count% help %entries%")
+                        .addPlaceholder("count")
+                        .addPlaceholder("entries")
+                        .addContextPlaceholders()
+        );
+
     }
 
     /**
      * A response that replaces another keeps that one's placeholders: whoever throws the key
-     * goes on providing them, whether or not the replacement uses them all.
+     * goes on providing them, whether or not the replacement uses them all. It is also sent in the same way.
      */
     @Override
     public void registerResponse(Response response) {
-        var replaced = responses.put(response.getKey().getKey(), response);
-        if (replaced != null) {
-            response.inheritPlaceholders(replaced);
-        }
+        responses.compute(response.getKey().getKey(), (key, replaced) -> {
+            if (replaced != null) {
+                response.inheritFrom(replaced);
+            }
+            return response;
+        });
     }
 
     @Override

@@ -39,6 +39,8 @@ import studio.mevera.imperat.providers.ContextArgumentProvider;
 import studio.mevera.imperat.providers.DependencySupplier;
 import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
+import studio.mevera.imperat.responses.ResponseContentResolver;
+import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.responses.ResponseRegistry;
 import studio.mevera.imperat.util.Preconditions;
 
@@ -111,6 +113,8 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     // --- Optional ------------------------------------------------------
     private @Nullable Object coroutineScope;
     private @Nullable CooldownStorage cooldownStorage;
+    /** Can be replaced while other threads run commands. */
+    private volatile @Nullable ResponseContentResolver<S> responseContentResolver;
 
     /**
      * Class token for the canonical source type. Required so that
@@ -151,6 +155,8 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
         this.argumentTypeRegistry = ArgumentTypeRegistry.createDefault();
         this.returnResolverRegistry = ReturnResolverRegistry.createDefault();
         this.responseRegistry = ResponseRegistry.createDefault();
+        this.responseRegistry.registerResponse(ResponseKey.UNHANDLED_EXCEPTION, this::getUnhandledExceptionMessage);
+        this.responseRegistry.getResponse(ResponseKey.UNHANDLED_EXCEPTION).markAsError();
         this.placeholderRegistry = PlaceholderRegistry.createDefault();
         // ErrorHandlerRegistry needs ResponseRegistry to be constructed first
         // because the default ResponseException handler reads from it.
@@ -308,6 +314,17 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     public void setCooldownStorage(@NotNull CooldownStorage cooldownStorage) {
         Preconditions.notNull(cooldownStorage, "cooldownStorage");
         this.cooldownStorage = cooldownStorage;
+    }
+
+    @Override
+    public @Nullable ResponseContentResolver<S> getResponseContentResolver() {
+        return responseContentResolver;
+    }
+
+    @Override
+    public void setResponseContentResolver(@NotNull ResponseContentResolver<S> resolver) {
+        Preconditions.notNull(resolver, "resolver");
+        this.responseContentResolver = resolver;
     }
 
     @Override

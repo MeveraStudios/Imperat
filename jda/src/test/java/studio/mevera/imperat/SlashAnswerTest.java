@@ -1,7 +1,9 @@
 package studio.mevera.imperat;
 
+import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageDeleteAction;
@@ -12,11 +14,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import studio.mevera.imperat.annotations.types.Context;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.exception.UnsupportedInvocationException;
+import studio.mevera.imperat.responses.JdaResponseKey;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
@@ -524,8 +530,34 @@ final class SlashAnswerTest {
         assertThat(channelAfter(invoker, "purge", "text only")).containsExactly("private ❌ only as text");
     }
 
+    @Test
+    void theModulesOwnErrorsCanBeTranslated() {
+        var translations = Map.of(
+                JdaResponseKey.NO_PERMISSION.getKey(), "Keine Rechte",
+                JdaResponseKey.ONLY_TEXT_COMMAND.getKey(), "Nur als Textbefehl",
+                JdaResponseKey.ONLY_GUILD.getKey(), "Nur auf einem Server");
+        var allowed = new AtomicBoolean(true);
+        var german = new AtomicBoolean();
+        var invoker = new SlashInvoker(JdaImperat.builder(SlashInvoker.jda())
+                                               .permissionChecker((source, permission) -> allowed.get())
+                                               .responseContentResolver((key, context, defaultText) ->
+                                                       german.get() && context.command().getName().equals("where")
+                                                               ? translations.get(key.getKey()) : null))
+                              .register("where", new Where());
+
+        assertThat(channelAfter(invoker, "where text", "")).containsExactly("private ❌ This command only works as a text command.");
+        assertThat(channelAfter(invoker, "where member", ""))
+                .containsExactly("private ❌ RootCommand is only available in the dedicated discord server, not DMs");
+        german.set(true);
+        assertThat(channelAfter(invoker, "where text", "")).containsExactly("private ❌ Nur als Textbefehl");
+        assertThat(channelAfter(invoker, "where member", "")).containsExactly("private ❌ Nur auf einem Server");
+        allowed.set(false);
+        assertThat(channelAfter(invoker, "where text", "")).containsExactly("private ❌ Keine Rechte");
+    }
+
     private static List<String> channelAfter(SlashInvoker invoker, String command, String how) {
         var interaction = new FakeInteraction();
+        when(interaction.event().getMember()).thenReturn(null); // a private chat
         invoker.invoke(interaction.event(), command, Map.of("how", text(how)));
         return interaction.channel();
     }
@@ -545,6 +577,21 @@ final class SlashAnswerTest {
                 case "text only" -> throw new UnsupportedInvocationException("only as text");
                 default -> source.reply("purged");
             }
+        }
+    }
+
+    @RootCommand("where")
+    @Permission("where")
+    public static final class Where {
+
+        @SubCommand("text")
+        public void text(JdaCommandSource source, @Context MessageReceivedEvent event) {
+            source.reply("text");
+        }
+
+        @SubCommand("member")
+        public void member(JdaCommandSource source, @Context Member member) {
+            source.reply("member");
         }
     }
 }

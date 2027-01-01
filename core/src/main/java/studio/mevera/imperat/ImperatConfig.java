@@ -25,6 +25,7 @@ import studio.mevera.imperat.placeholders.PlaceholderResolver;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 import studio.mevera.imperat.providers.ContextArgumentProvider;
 import studio.mevera.imperat.providers.DependencySupplier;
+import studio.mevera.imperat.responses.ResponseContentResolver;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
@@ -107,7 +108,8 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
      * Sets the generic message sent to the command source when no
      * exception handler claims a thrown throwable. The throwable's
      * stack trace is still printed to the console by the configured
-     * {@link ThrowablePrinter}.
+     * {@link ThrowablePrinter}. A response that is registered for
+     * {@link studio.mevera.imperat.responses.ResponseKey#UNHANDLED_EXCEPTION} replaces this message.
      *
      * @param message the generic error message
      */
@@ -464,6 +466,25 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
      */
     default void setSuggestionExecutor(@NotNull Executor suggestionExecutor) {
         throw new UnsupportedOperationException("This config has no suggestion executor");
+    }
+
+    /**
+     * @return what decides the text of every response, {@code null} while each has the text that is registered for it
+     * @since 4.5.0
+     */
+    default @Nullable ResponseContentResolver<S> getResponseContentResolver() {
+        return null;
+    }
+
+    /**
+     * Sets what decides the text of every response.
+     *
+     * @param resolver the resolver to use
+     * @see ConfigBuilder#responseContentResolver(ResponseContentResolver)
+     * @since 4.5.0
+     */
+    default void setResponseContentResolver(@NotNull ResponseContentResolver<S> resolver) {
+        throw new UnsupportedOperationException("This config has no response content resolver");
     }
 
     /**
