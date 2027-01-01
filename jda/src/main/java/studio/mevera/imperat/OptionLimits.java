@@ -35,16 +35,18 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
 
     /** @param type reads the value of the argument, which for a flag is not {@link Argument#type()} */
     static OptionLimits of(Argument<JdaCommandSource> argument, ArgumentType<JdaCommandSource, ?> type) {
-        Set<String> values = acceptedValues(argument, type);
+        double min = NONE.min;
+        double max = NONE.max;
         if (argument.isNumeric() && readsPlainNumber(type)) {
             NumericRange range = argument.asNumeric().getRange();
-            double min = range.hasMin() ? range.getMin() : Double.NEGATIVE_INFINITY;
-            double max = range.hasMax() ? range.getMax() : Double.POSITIVE_INFINITY;
-            if (min <= max) {
-                return new OptionLimits(values, min, max);
+            double lowest = range.hasMin() ? range.getMin() : NONE.min;
+            double highest = range.hasMax() ? range.getMax() : NONE.max;
+            if (lowest <= highest) {
+                min = lowest;
+                max = highest;
             }
         }
-        return new OptionLimits(values, NONE.min, NONE.max);
+        return new OptionLimits(acceptedValues(argument, type, NumericRange.of(min, max)), min, max);
     }
 
     /** The type that gets the entered text in the end, without what wraps or maps its value. */
@@ -60,12 +62,18 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
     private static boolean readsPlainNumber(ArgumentType<?, ?> type) {
         return type instanceof OptionalArgument<?, ?> optional
                        ? readsPlainNumber(optional.getValueType())
-                       : type instanceof NumberArgument<?, ?>;
+                       : isBuiltInNumber(type);
+    }
+
+    /** A number type of the bot may read other texts, such as {@code 10k}. */
+    static boolean isBuiltInNumber(ArgumentType<?, ?> type) {
+        return type instanceof NumberArgument<?, ?> && type.getClass().getEnclosingClass() == NumberArgument.class;
     }
 
     private static @Nullable Set<String> acceptedValues(
             Argument<JdaCommandSource> argument,
-            ArgumentType<JdaCommandSource, ?> type
+            ArgumentType<JdaCommandSource, ?> type,
+            NumericRange range
     ) {
         List<ConstrainedValueValidator<JdaCommandSource>> constraints = argument.getValidators().toList().stream()
                 .filter(ConstrainedValueValidator.class::isInstance)
@@ -83,11 +91,20 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
         }
 
         Set<String> values = candidates
-                .filter(value -> constraints.stream().allMatch(constraint -> constraint.allows(value)))
+                .filter(value -> constraints.stream().allMatch(constraint -> constraint.allows(value)) && isWithin(range, value))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         boolean arriveUnchanged = values.stream()
                 .allMatch(value -> value.equals(value.strip()) && value.equals(String.join(" ", type.tokenizeValue(argument, value))));
         return arriveUnchanged && !values.isEmpty() ? values : null;
+    }
+
+    /** @return {@code false} if the value is a number outside the range */
+    private static boolean isWithin(NumericRange range, String value) {
+        try {
+            return range.matches(Double.parseDouble(value));
+        } catch (NumberFormatException e) {
+            return true;
+        }
     }
 
     /** The limits of an option that stands for both arguments: it accepts whatever one of them accepts. */
@@ -109,14 +126,28 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
             return type;
         }
         boolean fits = values != null
-                               ? values.stream().allMatch(value -> toNumber(value, type) != null)
+                               ? valuesFit(type)
                                : min <= OptionData.MAX_POSITIVE_NUMBER && max >= OptionData.MIN_NEGATIVE_NUMBER;
         return fits ? type : OptionType.STRING;
     }
 
-    /** @param maxChoices an option with more choices than this gets none */
-    void applyTo(OptionData option, int maxChoices) {
-        if (values != null && values.size() <= maxChoices && addChoices(option)) {
+    /** @return whether an INTEGER option can carry every whole number that is accepted */
+    boolean fitIntoInteger() {
+        return values != null
+                       ? valuesFit(OptionType.INTEGER)
+                       : min >= OptionData.MIN_NEGATIVE_NUMBER && max <= OptionData.MAX_POSITIVE_NUMBER;
+    }
+
+    private boolean valuesFit(OptionType type) {
+        return values.stream().allMatch(value -> toNumber(value, type) != null);
+    }
+
+    /** @param maxLength an option whose choices have more text than this gets none */
+    void applyTo(OptionData option, int maxLength) {
+        if (values != null
+                    && values.size() <= OptionData.MAX_CHOICES
+                    && values.stream().mapToInt(String::length).sum() <= maxLength
+                    && addChoices(option)) {
             return;
         }
         if (option.getType() == OptionType.INTEGER) {

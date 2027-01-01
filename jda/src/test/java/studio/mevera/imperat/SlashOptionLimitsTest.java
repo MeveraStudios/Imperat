@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import net.dv8tion.jda.api.entities.User;
+import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
 import net.dv8tion.jda.api.interactions.commands.Command.Choice;
 import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
@@ -36,6 +37,7 @@ import studio.mevera.imperat.command.arguments.NumericRange;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
 import studio.mevera.imperat.command.arguments.type.EnumArgument;
+import studio.mevera.imperat.command.arguments.type.NumberArgument;
 import studio.mevera.imperat.command.arguments.type.SimpleArgumentType;
 import studio.mevera.imperat.command.arguments.validator.ConstrainedValueValidator;
 import studio.mevera.imperat.context.CommandContext;
@@ -257,6 +259,19 @@ final class SlashOptionLimitsTest {
         assertThat(names(optionOf(pathway().arguments(duration)))).containsExactly("1h", "2h");
     }
 
+    @Test
+    void valuesOutsideOfTheRangeAreNotOffered() {
+        var type = ArgumentTypes.<JdaCommandSource, Long>numeric(Long.class);
+
+        var option = rangedOption(type, NumericRange.max(10), "1", "5", "100", "100000000000000001");
+        assertThat(option.getType()).isEqualTo(OptionType.INTEGER);
+        assertThat(names(option)).containsExactly("1", "5");
+
+        assertThat(names(rangedOption(type, NumericRange.of(1, 5), "1", "5"))).containsExactly("1", "5");
+        assertThat(names(rangedOption(type, NumericRange.min(1e16), "1", "100000000000000001"))).containsExactly("100000000000000001");
+        assertThat(rangedOption(type, NumericRange.max(10), "11", "12").getChoices()).isEmpty();
+    }
+
     // ---------------------------------------------------------------- limits
 
     @RootCommand("give")
@@ -412,6 +427,141 @@ final class SlashOptionLimitsTest {
         assertThat(calls).containsExactly(List.of(java.util.Optional.of(3), java.util.Optional.of(true), true, 0.5));
     }
 
+    @RootCommand("lookup")
+    public final class Lookup {
+
+        @Execute
+        public void run(
+                JdaCommandSource source,
+                @Named("id") java.util.Optional<Long> id,
+                @Named("later") CompletableFuture<Long> later,
+                @Named("serial") java.util.Optional<BigInteger> serial,
+                @Named("at-least") @Range(min = 1) java.util.Optional<Long> atLeast,
+                @Named("later-limited") @Range(min = 1, max = 64) CompletableFuture<Long> laterLimited,
+                @Named("page") @Range(min = 1, max = 64) java.util.Optional<Long> page,
+                @Named("size") @Values({"16", "32"}) java.util.Optional<Long> size,
+                @Named("owner") @Values({"1", "100000000000000001"}) java.util.Optional<Long> owner
+        ) {
+            calls.add(List.of(id, later.join(), serial, page, size, owner));
+        }
+    }
+
+    @Test
+    void aWrappedNumberIsTextUnlessDiscordCanHoldAllItsValues() {
+        var options = options(new Lookup());
+
+        for (String name : List.of("id", "later", "serial", "at-least", "later-limited")) {
+            assertLimits(options.get(name), OptionType.STRING, null, null);
+        }
+        assertLimits(options.get("page"), OptionType.INTEGER, 1L, 64L);
+        assertThat(options.get("size").getType()).isEqualTo(OptionType.INTEGER);
+        assertThat(names(options.get("size"))).containsExactly("16", "32");
+        assertThat(options.get("owner").getType()).isEqualTo(OptionType.STRING);
+        assertThat(names(options.get("owner"))).containsExactly("1", "100000000000000001");
+    }
+
+    @Test
+    void aWrappedNumberMayBeAsLongAsADiscordId() {
+        invoker.register("lookup", new Lookup());
+
+        invoker.invoke("lookup", Map.of(
+                "id", SlashInvoker.text("123456789012345678"),
+                "later", SlashInvoker.text("123456789012345679"),
+                "serial", SlashInvoker.text("12345678901234567890123"),
+                "at-least", SlashInvoker.text("5"),
+                "later-limited", SlashInvoker.text("5"),
+                "page", SlashInvoker.integer(64),
+                "size", SlashInvoker.integer(32),
+                "owner", SlashInvoker.text("100000000000000001")));
+
+        assertThat(calls).containsExactly(List.of(
+                java.util.Optional.of(123456789012345678L),
+                123456789012345679L,
+                java.util.Optional.of(new BigInteger("12345678901234567890123")),
+                java.util.Optional.of(64L),
+                java.util.Optional.of(32L),
+                java.util.Optional.of(100000000000000001L)));
+    }
+
+    @Test
+    void aWrappedFlagMayBeAsLongAsADiscordId() {
+        for (Class<?> number : List.of(Long.class, BigInteger.class)) {
+            assertThat(optionOf(pathway().withFlags(FlagArgumentBuilder.ofFlag("value", wrapped(numericOf(number))))).getType())
+                    .as(number.getSimpleName()).isEqualTo(OptionType.STRING);
+        }
+        assertThat(optionOf(pathway().withFlags(FlagArgumentBuilder.ofFlag("value", wrapped(ArgumentTypes.numeric(Integer.class))))).getType())
+                .isEqualTo(OptionType.INTEGER);
+    }
+
+    /** Reads {@code 10k} as 10000. */
+    private static final class Thousands extends SimpleArgumentType<JdaCommandSource, Integer> {
+
+        @Override
+        public Integer parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull String input
+        ) {
+            return Integer.parseInt(input.replace("k", "000"));
+        }
+    }
+
+    /** The same, based on the framework's class for numbers. */
+    private static final class ThousandsNumber extends NumberArgument<JdaCommandSource, Integer> {
+
+        @Override
+        public Integer parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull String input
+        ) {
+            return Integer.parseInt(input.replace("k", "000"));
+        }
+
+        @Override
+        public String display() {
+            return "integer";
+        }
+
+        @Override
+        public Integer cast(double value) {
+            return (int) value;
+        }
+    }
+
+    /** Reads {@code on} and {@code off}. */
+    private static final class OnOff extends SimpleArgumentType<JdaCommandSource, Boolean> {
+
+        @Override
+        public Boolean parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull String input
+        ) {
+            return input.equals("on");
+        }
+    }
+
+    @Test
+    void aWrappedTypeOfTheBotReadsTextAsBefore() {
+        // Only that type knows what it reads, and a number option would not let "10k" through.
+        for (ArgumentType<JdaCommandSource, ?> custom : List.of(new Thousands(), new ThousandsNumber(), new OnOff())) {
+            var type = wrapped(custom);
+
+            assertThat(optionOf(pathway().arguments(Argument.required("value", type))).getType())
+                    .as(custom.getClass().getSimpleName()).isEqualTo(OptionType.STRING);
+            assertThat(optionOf(pathway().withFlags(FlagArgumentBuilder.ofFlag("value", type))).getType())
+                    .as(custom.getClass().getSimpleName()).isEqualTo(OptionType.STRING);
+        }
+        assertThat(optionOf(pathway().arguments(Argument.required("value", new Thousands()))).getType()).isEqualTo(OptionType.INTEGER);
+    }
+
+    @Test
+    void aRangeIsNotPublishedForANumberTypeOfTheBot() {
+        // The type may turn the entered number into another one, and the range checks that one.
+        assertLimits(rangedOption(new ThousandsNumber(), NumericRange.of(1, 5)), OptionType.INTEGER, null, null);
+    }
+
     @RootCommand("pay")
     public final class Pay {
 
@@ -501,6 +651,34 @@ final class SlashOptionLimitsTest {
         assertThat(optionOf(pathway().arguments(text(List.of("a"))), withFlag("y", any)).getChoices()).isEmpty();
     }
 
+    @Test
+    void flagsOfDifferentTypesShareATextOption() {
+        var number = FlagArgumentBuilder.<JdaCommandSource, Integer>ofFlag("value", ArgumentTypes.numeric(Integer.class));
+        var id = FlagArgumentBuilder.ofFlag("value", wrapped(ArgumentTypes.numeric(Long.class)));
+        var channel = FlagArgumentBuilder.<JdaCommandSource, TextChannel>ofFlag("value", new AnyTextChannel());
+        var toggle = FlagArgumentBuilder.<JdaCommandSource, Boolean>ofSwitch("value");
+
+        assertThat(optionOf(withFlag("x", number), withFlag("y", id)).getType()).isEqualTo(OptionType.STRING);
+        assertThat(optionOf(withFlag("x", id), withFlag("y", number)).getType()).isEqualTo(OptionType.STRING);
+        assertThat(optionOf(withFlag("x", channel), withFlag("y", number)).getType()).isEqualTo(OptionType.STRING);
+        assertThat(optionOf(withFlag("x", number), withFlag("y", number)).getType()).isEqualTo(OptionType.INTEGER);
+        assertThat(optionOf(pathway().arguments(Argument.requiredInt("value")), withFlag("y", id)).getType()).isEqualTo(OptionType.STRING);
+        assertThat(optionOf(withFlag("x", toggle), withFlag("y", number)).getType()).as("a switch first").isEqualTo(OptionType.BOOLEAN);
+        assertThat(optionOf(withFlag("x", number), withFlag("y", toggle)).getType()).as("a switch last").isEqualTo(OptionType.INTEGER);
+    }
+
+    private static final class AnyTextChannel extends SimpleArgumentType<JdaCommandSource, TextChannel> {
+
+        @Override
+        public TextChannel parse(
+                @NotNull CommandContext<JdaCommandSource> context,
+                @NotNull Argument<JdaCommandSource> argument,
+                @NotNull String input
+        ) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     // ---------------------------------------------------------------- the whole command
 
     @ParameterizedTest
@@ -520,6 +698,24 @@ final class SlashOptionLimitsTest {
         assertThat(subs).hasSize(subcommands).allSatisfy(sub -> {
             assertThat(sub.getOptions().get(0).getChoices()).hasSize(fits ? 20 : 0);
             assertThat(names(sub.getOptions().get(1))).containsExactly("on", "off");
+        });
+    }
+
+    @Test
+    void theListWithTheMostTextIsLeftOutFirst() {
+        var command = Command.create(invoker.imperat(), "big");
+        var fewLongValues = IntStream.range(0, 5).mapToObj(i -> i + "x".repeat(99)).toList();
+        for (int i = 0; i < 10; i++) {
+            command.subCommand(Command.create(invoker.imperat(), "sub" + i)
+                    .pathway(pathway().arguments(text("long", fewLongValues), text("many", numbered(20))))
+                    .build());
+        }
+
+        var subs = new SlashCommandMapper().mapCommand(command.build()).commandData().getSubcommands();
+
+        assertThat(subs).hasSize(10).allSatisfy(sub -> {
+            assertThat(sub.getOptions().get(0).getChoices()).isEmpty();
+            assertThat(sub.getOptions().get(1).getChoices()).hasSize(20);
         });
     }
 
@@ -619,8 +815,22 @@ final class SlashOptionLimitsTest {
         return NumericArgumentDecorator.decorate(Argument.required("value", ArgumentTypes.<JdaCommandSource, N>numeric(number)).build(), range);
     }
 
-    private OptionData rangedOption(ArgumentType<JdaCommandSource, ?> type, NumericRange range) {
-        return optionOf(pathway().arguments(NumericArgumentDecorator.decorate(Argument.required("value", type).build(), range)));
+    private OptionData rangedOption(ArgumentType<JdaCommandSource, ?> type, NumericRange range, String... values) {
+        var argument = Argument.required("value", type);
+        if (values.length > 0) {
+            argument.validate(new ConstrainedValueValidator<>(new LinkedHashSet<>(List.of(values)), true));
+        }
+        return optionOf(pathway().arguments(NumericArgumentDecorator.decorate(argument.build(), range)));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static ArgumentType<JdaCommandSource, ?> numericOf(Class<?> number) {
+        return ArgumentTypes.numeric((Class) number);
+    }
+
+    private static <T> ArgumentType<JdaCommandSource, java.util.Optional<T>> wrapped(ArgumentType<JdaCommandSource, T> type) {
+        return ArgumentTypes.optional(new TypeWrap<java.util.Optional<T>>() {
+        }, type);
     }
 
     /** The option that two overloads share. The further argument only keeps their syntaxes apart. */
@@ -631,7 +841,7 @@ final class SlashOptionLimitsTest {
     }
 
     private static CommandPathway.Builder<JdaCommandSource> withFlag(
-            String argument, FlagArgumentBuilder<JdaCommandSource, String> flag
+            String argument, FlagArgumentBuilder<JdaCommandSource, ?> flag
     ) {
         return pathway().arguments(Argument.requiredText(argument)).withFlags(flag);
     }
