@@ -240,6 +240,8 @@ final class NativeArgumentTypesTest {
             "style nope, Undefined color",
             "point 1 2, Invalid number of values",
             "key a:b:c, Invalid resource location",
+            "item a:b:c, Invalid resource location",
+            "particle a:b:c, Invalid resource location",
             "time 5s, Minestom's TimeUnit has no values; use java.time.Duration instead"
     })
     void explainsWhyAValueIsRefused(String input, String reason) {

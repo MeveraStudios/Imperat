@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import net.kyori.adventure.key.InvalidKeyException;
 import net.minestom.server.command.ArgumentParserType;
 import net.minestom.server.command.CommandSender;
 import net.minestom.server.command.builder.arguments.Argument;
@@ -9,6 +10,8 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 final class ArgumentDecorator<T> extends Argument<T> {
+
+    private static final int INVALID_INPUT = 1;
 
     private final studio.mevera.imperat.command.arguments.Argument<MinestomCommandSource> imperatArg;
     private final Argument<T> argument;
@@ -22,7 +25,12 @@ final class ArgumentDecorator<T> extends Argument<T> {
 
     @Override
     public @NotNull T parse(@NotNull CommandSender sender, @NotNull String input) throws ArgumentSyntaxException {
-        return argument.parse(sender, input);
+        try {
+            return argument.parse(sender, input);
+        } catch (InvalidKeyException notAKey) {
+            // Minestom only expects syntax exceptions here, but its item and particle arguments let this one through.
+            throw new ArgumentSyntaxException("Invalid resource location", input, INVALID_INPUT);
+        }
     }
 
     @Override
