@@ -51,7 +51,8 @@ public interface SourceProvider<S extends CommandSource, R> {
     /**
      * Whether {@link #provide} may succeed for {@code source}. A command is hidden from those who cannot use any of its
      * handlers, both in tab completion and in the command tree of the client. Executing it still asks
-     * {@link #provide}, which tells the source what is wrong.
+     * {@link #provide}, which tells the source what is wrong. That happens at once, without the question of
+     * {@link studio.mevera.imperat.annotations.types.Confirm @Confirm}.
      *
      * <p>Answer {@code false} only if {@link #provide} is certain to throw for this source, now and later: nothing asks
      * again when something changes. This is asked often, for every player who joins and on any thread, so it has to be
@@ -78,8 +79,8 @@ public interface SourceProvider<S extends CommandSource, R> {
      * }))
      * }</pre>
      *
-     * @param sources  which sources can use it, see {@link #canProvide}. This only decides what they are offered:
-     *                 {@code provider} is asked for the others too, and has to refuse them itself
+     * @param sources  which sources can use it, see {@link #canProvide}. This does not refuse the others:
+     *                 {@code provider} is asked for them too, and has to throw
      * @param provider produces the derived view
      * @param <S>      the canonical source type
      * @param <R>      the derived view type

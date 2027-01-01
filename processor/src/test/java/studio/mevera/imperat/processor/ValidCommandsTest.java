@@ -51,6 +51,12 @@ class ValidCommandsTest {
                         @SubCommand(value = "give", attachTo = "<name>")
                         public void give(TestCommandSource source, @Default("1") int amount, @InheritedArg String name) {}
                         """)),
+                Arguments.of("commands to confirm", root("""
+                        @Confirm @SubCommand("one") public void one(TestCommandSource source) {}
+                        @Confirm(Long.MAX_VALUE) @SubCommand("two") public void two(TestCommandSource source) {}
+                        @Confirm(value = 1, unit = TimeUnit.NANOSECONDS, permission = "three")
+                        @SubCommand("three") public void three(TestCommandSource source) {}
+                        """)),
                 Arguments.of("placeholders", root("""
                         @SubCommand({"%give%", "g"}) @Shortcut("%quick%")
                         public void give(TestCommandSource source, @Named("%item%") String item) {}

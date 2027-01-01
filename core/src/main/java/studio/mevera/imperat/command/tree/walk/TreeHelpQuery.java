@@ -124,6 +124,7 @@ public final class TreeHelpQuery<S extends CommandSource> {
                        .description(pathway.getDescription())
                        .coordinator(pathway.getCoordinator())
                        .cooldownHandler(pathway.getCooldownHandler())
+                       .confirmation(pathway.getConfirmation())
                        .build(rootCommand);
         helpPathway.setPermissionData(requiredPermissions(ownerCommand, pathway));
         return helpPathway;

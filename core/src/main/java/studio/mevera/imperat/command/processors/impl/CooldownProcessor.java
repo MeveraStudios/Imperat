@@ -39,22 +39,42 @@ public final class CooldownProcessor<S extends CommandSource> implements Command
         }
 
         var blocking = handler.tryAcquire(source);
-        if (blocking.isEmpty()) {
+        if (blocking.isPresent()) {
+            throw stillCoolingDown(cooldown, blocking.get());
+        }
+    }
+
+    /**
+     * Fails like {@link #process} if the source has to wait, but does not start a cooldown.
+     *
+     * @param context the context
+     * @throws CommandException the response for a source that has to wait
+     */
+    static <S extends CommandSource> void rejectDuringCooldown(ExecutionContext<S> context) throws CommandException {
+        var handler = context.getDetectedPathway().getCooldownHandler();
+        var cooldown = handler.getUsageCooldown().orElse(null);
+        if (cooldown == null || canBypass(context, cooldown) || !handler.hasCooldown(context.source())) {
             return;
         }
-        var lastTimeExecuted = blocking.get();
+        var blocking = handler.getLastTimeExecuted(context.source());
+        if (blocking.isPresent()) {
+            throw stillCoolingDown(cooldown, blocking.get());
+        }
+    }
+
+    private static ResponseException stillCoolingDown(CooldownRecord cooldown, Instant lastTimeExecuted) {
         var cooldownDuration = cooldown.toDuration();
         var remaining = cooldownDuration.minus(Duration.between(lastTimeExecuted, Instant.now()));
         var remainingDuration = remaining.isNegative() ? Duration.ZERO : remaining;
 
-        throw ResponseException.of(ResponseKey.COOLDOWN)
+        return ResponseException.of(ResponseKey.COOLDOWN)
                       .withPlaceholder("seconds", String.valueOf(remainingDuration.toSeconds()))
                       .withPlaceholder("remaining_duration", remainingDuration.toString())
                       .withPlaceholder("cooldown_duration", cooldownDuration.toString())
                       .withPlaceholder("last_executed", lastTimeExecuted.toString());
     }
 
-    private boolean canBypass(ExecutionContext<S> context, CooldownRecord cooldown) {
+    private static <S extends CommandSource> boolean canBypass(ExecutionContext<S> context, CooldownRecord cooldown) {
         String permission = cooldown.permission();
         return permission != null
                        && !permission.isEmpty()

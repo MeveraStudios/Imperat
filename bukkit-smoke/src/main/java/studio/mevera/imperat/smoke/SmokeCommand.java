@@ -5,6 +5,7 @@ import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.entity.Player;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.annotations.types.Confirm;
 import studio.mevera.imperat.annotations.types.Description;
 import studio.mevera.imperat.annotations.types.ExceptionHandler;
 import studio.mevera.imperat.annotations.types.Execute;
@@ -136,6 +137,13 @@ public final class SmokeCommand {
     @Permission(SECRET_PERMISSION)
     public void secret(BukkitCommandSource source) {
         answers.answer(source, "secret");
+    }
+
+    /** Runs when it is entered for the second time. */
+    @SubCommand("reset")
+    @Confirm
+    public void reset(BukkitCommandSource source, @Named("arena") String arena, @Switch("force") boolean force) {
+        answers.answer(source, "reset arena=" + arena + " force=" + force);
     }
 
     @SubCommand("fly")

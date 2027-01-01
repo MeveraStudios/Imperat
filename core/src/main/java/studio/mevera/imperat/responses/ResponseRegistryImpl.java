@@ -240,6 +240,15 @@ final class ResponseRegistryImpl implements ResponseRegistry {
                         .addPlaceholder("last_executed")
         );
 
+        registerResponse(
+                new Response(ResponseKey.CONFIRMATION_REQUIRED,
+                        () -> "Are you sure? Run '%command_line%' again within %seconds% second(s) to confirm.")
+                        .addContextPlaceholders()
+                        .addPlaceholder("command_line")
+                        .addPlaceholder("seconds")
+                        .markAsWarning()
+        );
+
         // Help exceptions
 
         // NoHelpException: no specific data, but we extract from context
