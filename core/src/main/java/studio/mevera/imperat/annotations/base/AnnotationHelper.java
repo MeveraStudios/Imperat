@@ -92,15 +92,15 @@ public final class AnnotationHelper {
                     Switch switchAnnotation = actualParameter.getAnnotation(Switch.class);
 
                     if (flag != null) {
-                        paramsInstances[i] = context.getFlagValue(flag.value()[0]);
+                        paramsInstances[i] = context.getFlagValue(actualParameter.getName());
                     } else if (switchAnnotation != null) {
-                        var switchParsedValue = context.getFlagValue(switchAnnotation.value()[0]);
+                        var switchParsedValue = context.getFlagValue(actualParameter.getName());
                         if (switchParsedValue == null) {
                             throw new IllegalStateException(
                                     ("In class '%s', In method '%s', The parameter '%s' is annotated with @Switch but the switch '%s' is not "
                                              + "present in the command context")
                                             .formatted(method.getParent().getName(), method.getName(), actualParameter.getName(),
-                                                    switchAnnotation.value()[0])
+                                                    actualParameter.getName())
                             );
                         }
                         paramsInstances[i] = switchParsedValue;
