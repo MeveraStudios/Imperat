@@ -56,7 +56,7 @@ final class JdaSlashCommandListener implements EventListener {
             return;
         }
 
-        imperat.execute(imperat.config().getContextFactory().createContext(
+        imperat.executeReceived(imperat.config().getContextFactory().createContext(
                 imperat, source, command, event.getName(), readOptions(event, invocation)));
     }
 
