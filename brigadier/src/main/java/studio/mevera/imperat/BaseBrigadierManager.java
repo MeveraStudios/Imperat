@@ -477,7 +477,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
     createFlagSuggestionProvider(Command<S> command, Predicate<String> accepted) {
         return (context, builder) -> {
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
             return suggestFromTree(command, ctx, alignedBuilder, argument -> false, accepted);
@@ -546,7 +546,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
     createFlagValueDelegateProvider(Command<S> command) {
         return (context, builder) -> {
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
             return suggestFromTree(command, ctx, alignedBuilder, argument -> true, suggestion -> true);
@@ -568,12 +568,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
     createGreedyDelegateProvider(Command<S> command, Set<Argument<S>> beside, @Nullable Argument<S> greedyOptional) {
         return (context, builder) -> {
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, null);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
             boolean optionalCompletesOtherText = greedyOptional != null && !Objects.equals(
                     arg.value(),
-                    createSuggestionContext(command, context.getSource(), context.getInput(), builder, greedyOptional)
+                    createSuggestionContext(command, context, builder, greedyOptional)
                             .getArgToComplete().value()
             );
             return suggestFromTree(
@@ -603,7 +603,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     protected @NotNull <BS> SuggestionProvider<BS> createRestOfLineSuggestionProvider(@NotNull Command<S> command) {
         return (context, builder) -> {
             String input = context.getInput();
-            int commandStart = startOfCommand(context);
+            int commandStart = startOfCommand(command, context);
             String line = input.substring(commandStart);
             S source = wrapCommandSource(context.getSource());
 
@@ -638,17 +638,6 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             dispatcher.config().handleExecutionError(error, context, AutoCompleter.class, "autoComplete(context)");
             return List.of();
         });
-    }
-
-    /** Where the line of the command starts, behind the slash or behind what {@code /execute} has before it. */
-    private static int startOfCommand(CommandContext<?> context) {
-        int start = 0;
-        for (CommandContext<?> part = context; part != null; part = part.getChild()) {
-            if (part.getRootNode() instanceof RootCommandNode) {
-                start = part.getRange().getStart();
-            }
-        }
-        return start;
     }
 
     /**
@@ -1221,7 +1210,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (context.getInput().indexOf('=') < 0) {
                 return suggestions.getSuggestions(context, builder);
             }
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, argument);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, argument);
             return isInlineFlag(ctx.getArgToComplete().value())
                            ? builder.buildFuture()
                            : suggestions.getSuggestions(context, builder);
@@ -1249,7 +1238,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 // The other arguments beside the text suggest their first word themselves.
                 boolean besideArguments = canStartAtCursor(starts, typed);
                 boolean insideText = !besideArguments && !starts.isEmpty();
-                SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), null, null);
+                // Imperat reads the flags and what follows them word by word, so this is only about the last word.
+                SuggestionsBuilder lastWord = builder.createOffset(context.getInput().lastIndexOf(' ') + 1);
+                SuggestionContext<S> ctx = createSuggestionContext(command, context, lastWord, null);
                 answers.add(suggestFromTree(
                         command,
                         ctx,
@@ -1297,7 +1288,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     ) {
 
         return (context, builder) -> {
-            SuggestionContext<S> ctx = createSuggestionContext(command, context.getSource(), context.getInput(), builder, parameter);
+            SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, parameter);
             CompletionArg arg = ctx.getArgToComplete();
 
             String paramFormat = parameter.format();
@@ -1364,7 +1355,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * none while the last flag still needs its value. A flag directly in front of the cursor may yet become another word.
      */
     private Set<Integer> valueStarts(Command<S> command, CommandContext<?> context, String typed) {
-        String line = normalizeInput(context.getInput().substring(startOfCommand(context)));
+        String line = context.getInput().substring(startOfCommand(command, context));
         List<CommandPathway<S>> pathways = pathwaysOf(resolveActiveScope(command, line).command());
         Set<Integer> starts = new TreeSet<>();
         // The numbers of the tokens that only have complete flags before them.
@@ -1415,16 +1406,17 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private @NotNull SuggestionContext<S> createSuggestionContext(
             Command<S> command,
-            Object rawSource,
-            String rawInput,
-            @Nullable SuggestionsBuilder builder,
+            CommandContext<?> context,
+            SuggestionsBuilder builder,
             @Nullable Argument<S> parameter
     ) {
+        int commandStart = startOfCommand(command, context);
+        String input = context.getInput().substring(commandStart);
+        int nodeStart = builder.getStart() - commandStart;
         if (parameter == null) {
-            parameter = findActiveGreedyArgument(command, rawInput, builder);
+            parameter = findActiveGreedyArgument(command, input, nodeStart);
         }
-        S source = wrapCommandSource(rawSource);
-        String input = normalizeInput(rawInput);
+        S source = wrapCommandSource(context.getSource());
         int firstSpaceIndex = input.indexOf(' ');
         String label = firstSpaceIndex == -1 ? input : input.substring(0, firstSpaceIndex);
         boolean endsWithSpace = !input.isEmpty() && Character.isWhitespace(input.charAt(input.length() - 1));
@@ -1438,15 +1430,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // filtering, value completion, inline assignment) only fire when
         // the input is tokenized the way the core autocompleter tokenizes.
         boolean flagShapedTail = lastTokenIsFlagShaped(input);
-        if (!flagShapedTail && parameter != null && builder != null && (parameter.isGreedy() || parameter.type().isGreedy(parameter))) {
-            String originalRawInput = builder.getInput();
-            String normalizedOriginal = normalizeInput(originalRawInput);
-            int leadingOffset = originalRawInput.length() - normalizedOriginal.length();
-            int greedyStartInInput = builder.getStart() - leadingOffset;
-            if (greedyStartInInput >= argumentsStart && greedyStartInInput <= input.length()) {
-                String preceding = input.substring(argumentsStart, greedyStartInInput);
+        if (!flagShapedTail && parameter != null && (parameter.isGreedy() || parameter.type().isGreedy(parameter))) {
+            if (nodeStart >= argumentsStart && nodeStart <= input.length()) {
+                String preceding = input.substring(argumentsStart, nodeStart);
                 args = ArgumentInput.parse(preceding);
-                String greedyValue = input.substring(greedyStartInInput);
+                String greedyValue = input.substring(nodeStart);
                 args.add(greedyValue);
             } else {
                 int argumentsEnd = endsWithSpace ? input.length() - 1 : input.length();
@@ -1536,33 +1524,35 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return input.substring(0, end);
     }
 
-    private String normalizeInput(String input) {
-        while (input.startsWith("/")) {
-            input = input.substring(1);
-        }
-        return input;
-    }
-
     private void executor(Command<S> rootCommand, ArgumentBuilder<?, ?> builder) {
         builder.executes((context) -> {
             S sender = this.wrapCommandSource(context.getSource());
-            dispatcher.execute(sender, ownPartOfLine(rootCommand, context));
+            // Behind a redirect, such as the one of /execute as Steve run, the input is still the whole line.
+            String ownPartOfLine = context.getInput().substring(startOfCommand(rootCommand, context), context.getRange().getEnd());
+            dispatcher.execute(sender, ownPartOfLine);
             return com.mojang.brigadier.Command.SINGLE_SUCCESS;
         });
     }
 
     /**
-     * The part of the line that belongs to {@code rootCommand}, without what a command such as
-     * {@code /execute as Steve run} has before it.
+     * Where the part of the line starts that belongs to {@code rootCommand}: at its label, behind the slash or behind
+     * what a command such as {@code /execute as Steve run} has before it.
      *
-     * <p>Every redirect starts a new context. A context at the root of the dispatcher starts with the label of the
-     * command. One behind the value of a flag starts there, so the label is looked for in the text before it.</p>
+     * <p>Every redirect starts a new context. The last one at the root of the dispatcher starts with the label of the
+     * command. A suggestion provider gets all contexts of the line, but a command only gets the last one. If that starts
+     * behind the value of a flag, or behind a label that leads to the node of another, the label is looked for in the
+     * text before it.</p>
      */
-    private String ownPartOfLine(Command<S> rootCommand, CommandContext<?> context) {
-        String line = context.getInput();
-        int contextStart = context.getRange().getStart();
-        int start = context.getRootNode() instanceof RootCommandNode ? contextStart : findLabel(rootCommand, line, contextStart);
-        return line.substring(start, context.getRange().getEnd());
+    private int startOfCommand(Command<S> rootCommand, CommandContext<?> context) {
+        CommandContext<?> atRoot = null;
+        for (CommandContext<?> part = context; part != null; part = part.getChild()) {
+            if (part.getRootNode() instanceof RootCommandNode) {
+                atRoot = part;
+            }
+        }
+        return atRoot != null
+                       ? atRoot.getRange().getStart()
+                       : findLabel(rootCommand, context.getInput(), context.getRange().getStart());
     }
 
     /**
@@ -1574,7 +1564,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private int findLabel(Command<S> rootCommand, String line, int contextStart) {
         int firstMatch = 0;
         boolean opensCommand = true;
-        for (int start = 0; start < contextStart; start = line.indexOf(' ', start) + 1) {
+        for (int start = line.startsWith("/") ? 1 : 0; start < contextStart; start = line.indexOf(' ', start) + 1) {
             String word = line.substring(start, line.indexOf(' ', start));
             if (isLabelOf(rootCommand, word)) {
                 if (opensCommand) {
@@ -1640,13 +1630,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private @Nullable Argument<S> findActiveGreedyArgument(
             Command<S> command,
-            String rawInput,
-            @Nullable SuggestionsBuilder builder
+            String input,
+            int nodeStart
     ) {
-        if (builder == null) {
-            return null;
-        }
-        String input = normalizeInput(rawInput);
         ActiveScope<S> scope = resolveActiveScope(command, input);
         Command<S> activeCommand = scope.command();
         int activeArgsStart = scope.argsStart();
@@ -1679,16 +1665,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return null;
         }
 
-        String normalizedOriginal = normalizeInput(builder.getInput());
-        int leadingOffset = builder.getInput().length() - normalizedOriginal.length();
-        int nodeStartInInput = builder.getStart() - leadingOffset;
-
-        if (nodeStartInInput < activeArgsStart) {
+        if (nodeStart < activeArgsStart) {
             return null;
         }
 
         boolean precedingIsValueFlag = false;
-        int lastPos = nodeStartInInput - 1;
+        int lastPos = nodeStart - 1;
         while (lastPos >= activeArgsStart && Character.isWhitespace(input.charAt(lastPos))) {
             lastPos--;
         }
@@ -1706,7 +1688,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return null;
         }
 
-        String precedingSection = input.substring(activeArgsStart, Math.min(nodeStartInInput, input.length()));
+        String precedingSection = input.substring(activeArgsStart, Math.min(nodeStart, input.length()));
         ArgumentInput precedingArgs = ArgumentInput.parse(precedingSection);
         int actualPositionalCount = 0;
         for (int i = 0; i < precedingArgs.size(); i++) {
@@ -1723,8 +1705,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * Walks whitespace tokens of {@code input} (already {@link #normalizeInput
-     * normalized}) against the command tree's literal children — aliases
+     * Walks whitespace tokens of {@code input} (which starts at the label of the
+     * command) against the command tree's literal children — aliases
      * included via {@link Command#hasName} — returning the deepest command
      * reached plus the char offset where its arguments begin.
      *

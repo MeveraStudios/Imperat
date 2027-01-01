@@ -57,11 +57,12 @@ final class SelfTest implements Listener {
         for (CommandRoute route : routes) {
             Scenario.SMOKE.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
             checkScenario(route, locationScenario(), "location");
-            checkSuggestions(route);
+            checkSuggestions(route, "", "");
         }
         checkScenario(brigadier, Scenario.GREEDY_SPACES, Scenario.GREEDY_SPACES.name());
         // The other route has no commands but the one in the line, so it does not know /execute.
         Scenario.EXECUTE_RUN.forEach(scenario -> checkScenario(server, scenario, scenario.name()));
+        checkSuggestions(server, "execute run ", "-behind-execute-run");
         checkProviderSuggestions();
         checkPermission();
         checkArgumentNamedSwitch();
@@ -79,17 +80,18 @@ final class SelfTest implements Listener {
         return new Scenario("location", "smoke location " + world + ";1;2.5;-3", "location " + world + " 1.0 2.5 -3.0");
     }
 
-    private void checkSuggestions(CommandRoute route) {
-        report.check("suggest-subcommands/" + route.name(),
-                () -> requireSuggestions(route, "smoke p", List.of("ping", "player"), List.of("give")));
-        report.check("suggest-flags/" + route.name(),
-                () -> requireSuggestions(route, "smoke give apple bob -", List.of("-amount", "-silent"), List.of()));
-        report.check("suggest-flag-value/" + route.name(),
-                () -> requireSuggestions(route, "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
-        report.check("suggest-multi-token-flag-value/" + route.name(),
-                () -> requireSuggestions(route, "smoke drop apple -at 1 -2 ", List.of("0", "100"), List.of("-at")));
-        report.check("suggest-flags-beside-optional-greedy/" + route.name(),
-                () -> requireSuggestions(route, "smoke say -", List.of("-silent"), List.of()));
+    /** @param before what the line has in front of {@link SmokeCommand} */
+    private void checkSuggestions(CommandRoute route, String before, String nameSuffix) {
+        report.check("suggest-subcommands" + nameSuffix + "/" + route.name(),
+                () -> requireSuggestions(route, before + "smoke p", List.of("ping", "player"), List.of("give")));
+        report.check("suggest-flags" + nameSuffix + "/" + route.name(),
+                () -> requireSuggestions(route, before + "smoke give apple bob -", List.of("-amount", "-silent"), List.of()));
+        report.check("suggest-flag-value" + nameSuffix + "/" + route.name(),
+                () -> requireSuggestions(route, before + "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
+        report.check("suggest-multi-token-flag-value" + nameSuffix + "/" + route.name(),
+                () -> requireSuggestions(route, before + "smoke drop apple -at 1 -2 ", List.of("0", "100"), List.of("-at")));
+        report.check("suggest-flags-beside-optional-greedy" + nameSuffix + "/" + route.name(),
+                () -> requireSuggestions(route, before + "smoke say -", List.of("-silent"), List.of()));
     }
 
     private void checkProviderSuggestions() {

@@ -8,6 +8,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,6 +129,15 @@ class BukkitBrigadierOptionalGreedyFlagsTest {
         }
     }
 
+    /** A location takes the rest of the line, but it is typed as one word, and its node takes no more than that. */
+    @RootCommand("home")
+    public static final class HomeCommand {
+
+        @Execute
+        public void home(BukkitCommandSource source, @Optional @Named("where") Location where, @Switch("silent") boolean silent) {
+        }
+    }
+
     private TestImperatPlugin plugin;
     private BukkitImperat<BukkitCommandSource> imperat;
     private PlayerMock player;
@@ -137,7 +147,7 @@ class BukkitBrigadierOptionalGreedyFlagsTest {
         var server = MockBukkit.mock();
         plugin = MockBukkit.load(TestImperatPlugin.class);
         imperat = plugin.getImperat();
-        imperat.registerCommands(new OptionalGreedyCmd(), new MailCommand(), new NoteCommand(), new KickCommand(), new StaffCommand(), new JoinedCommand());
+        imperat.registerCommands(new OptionalGreedyCmd(), new MailCommand(), new NoteCommand(), new KickCommand(), new StaffCommand(), new JoinedCommand(), new HomeCommand());
         player = server.addPlayer("Steve");
     }
 
@@ -265,6 +275,27 @@ class BukkitBrigadierOptionalGreedyFlagsTest {
         assertTrue(harness.accepts(player, "joined survival -silent -days 5"));
         assertEquals(List.of("-days", "-silent"), harness.suggest(player, "joined survival -"));
         assertEquals(List.of("5", "50"), harness.suggest(player, "joined survival -days "));
+    }
+
+    @Test
+    void aNodeThatTakesOneWordLeavesTheFlagsToTheirNodes() {
+        for (var harness : everyKindOf("home")) {
+            assertEquals(List.of("where", "switch", "flag"), harness.hintsAfter(player, "home"));
+            assertTrue(harness.accepts(player, "home -silent"));
+            assertTrue(harness.accepts(player, "home world;1;2;3 -silent"));
+        }
+    }
+
+    @Test
+    void executeRunDoesNotMatter() {
+        for (var harness : everyKindOf("ban")) {
+            harness.withExecute();
+            assertEquals(List.of("-days", "-silent", "hacking", "spam and eggs"), harness.suggest(player, "execute run ban bob "));
+            assertEquals(List.of("hacking"), harness.suggest(player, "execute run ban bob -silent h"));
+            assertEquals(List.of("5", "50"), harness.suggest(player, "execute as Alex run ban bob -days "));
+            harness.run(player, "execute as Alex run ban bob -silent spam and eggs");
+            assertEquals("player=bob reason=spam and eggs days=null silent=true", player.nextMessage());
+        }
     }
 
     @Test

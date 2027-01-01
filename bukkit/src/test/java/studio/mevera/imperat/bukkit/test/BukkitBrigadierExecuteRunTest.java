@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -20,6 +21,7 @@ import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Switch;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -30,6 +32,7 @@ class BukkitBrigadierExecuteRunTest {
 
     @RootCommand({"money", "cash"})
     public static class Money {
+        private final List<String> sources = new ArrayList<>();
         private String lastCall;
 
         @Execute
@@ -46,6 +49,7 @@ class BukkitBrigadierExecuteRunTest {
                 @Flag({"reason", "r"}) String reason,
                 @Switch({"silent", "s"}) boolean silent
         ) {
+            sources.add(source.name());
             lastCall = "give " + player + " " + amount + " " + currency + " " + reason + " " + silent;
         }
 
@@ -57,11 +61,12 @@ class BukkitBrigadierExecuteRunTest {
 
     private final Money money = new Money();
     private BrigadierHarness dispatcher;
+    private ServerMock server;
     private PlayerMock player;
 
     @BeforeEach
     void setUp() {
-        ServerMock server = MockBukkit.mock();
+        server = MockBukkit.mock();
         TestImperatPlugin plugin = MockBukkit.load(TestImperatPlugin.class);
         BukkitImperat<BukkitCommandSource> imperat = BukkitImperat.builder(plugin).build();
         imperat.registerCommand(money);
@@ -101,8 +106,16 @@ class BukkitBrigadierExecuteRunTest {
                 "execute as money run ",
                 "execute as run run ",
                 "execute as money as run run execute as money run ",
+                "execute everyone run ",
+                "return run ",
+                "return run execute as money run ",
+                "execute as Alex run return run ",
                 "sudo ",
-                "execute as Alex run sudo "
+                "execute as Alex run sudo ",
+                "/",
+                "/execute run ",
+                "/execute as money run ",
+                "/return run "
         )) {
             for (String label : List.of("money", "cash", "shop:money", "shop:cash")) {
                 String line = (prefix + label + " " + arguments).trim();
@@ -111,5 +124,15 @@ class BukkitBrigadierExecuteRunTest {
                 assertEquals(expected, money.lastCall, line);
             }
         }
+    }
+
+    @Test
+    void aForkRunsTheCommandOnceForEachSource() {
+        server.addPlayer("Alex");
+
+        dispatcher.run(player, "execute everyone run money give Alex 5 -r money coins");
+
+        assertEquals(List.of("Steve", "Alex"), money.sources);
+        assertEquals("give Alex 5 coins money false", money.lastCall);
     }
 }
