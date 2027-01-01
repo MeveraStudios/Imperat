@@ -92,6 +92,12 @@ final class SlashInvoker {
         return option;
     }
 
+    static OptionMapping number(double value) {
+        var option = option(OptionType.NUMBER);
+        Mockito.when(option.getAsDouble()).thenReturn(value);
+        return option;
+    }
+
     private static OptionMapping option(OptionType type) {
         var option = Mockito.mock(OptionMapping.class);
         Mockito.when(option.getType()).thenReturn(type);
