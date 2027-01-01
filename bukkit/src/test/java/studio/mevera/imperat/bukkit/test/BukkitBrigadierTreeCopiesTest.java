@@ -43,6 +43,9 @@ import studio.mevera.imperat.bukkit.test.commands.GreedyWithSwitchBrigadierCmd;
 import studio.mevera.imperat.bukkit.test.commands.MessageBrigadierCmd;
 import studio.mevera.imperat.bukkit.test.commands.MessageSelectorBrigadierCmd;
 import studio.mevera.imperat.bukkit.test.commands.MultiTokenBrigadierCmd;
+import studio.mevera.imperat.bukkit.test.commands.MultiTokenFlagCmd;
+import studio.mevera.imperat.bukkit.test.commands.MultiTokenSubcommandFlagCmd;
+import studio.mevera.imperat.bukkit.test.commands.OptionalGreedyCmd;
 import studio.mevera.imperat.bukkit.test.commands.QuadCoord;
 import studio.mevera.imperat.bukkit.test.commands.QuadCoordArgumentType;
 import studio.mevera.imperat.bukkit.test.commands.RealMessageBrigadierCmd;
@@ -106,7 +109,13 @@ class BukkitBrigadierTreeCopiesTest {
                 Arguments.of("kit", new SubcommandFlagsCmd(), List.of(amount, "-silent"), List.of("give apple", "give apple bob")),
                 Arguments.of("toggle", new RootFlagsCmd(), List.of("-delay 5|-delay=5", "-silent"), List.of("lamp")),
                 Arguments.of("levels", new LevelsCmd(), List.of(amount, "-silent", "-reason x", "-force"),
-                        List.of("", "user", "user bob", "user rank admin", "user rank admin 5"))
+                        List.of("", "user", "user bob", "user rank admin", "user rank admin 5")),
+                Arguments.of("ban", new OptionalGreedyCmd(), List.of("-days 5|-days=5", "-silent"),
+                        List.of("bob", "bob spam", "bob spam and eggs")),
+                Arguments.of("spawn", new MultiTokenFlagCmd(), List.of("-at 1 2 3 4", "-to home|-to 1 2 3 4", "-silent"),
+                        List.of("zombie", "zombie 5")),
+                Arguments.of("area", new MultiTokenSubcommandFlagCmd(), List.of("-corner 1 2 3 4", "-silent"),
+                        List.of("", "make", "make a"))
         );
     }
 
@@ -304,10 +313,12 @@ class BukkitBrigadierTreeCopiesTest {
             "three,  206",
             "four,   1382",
             "levels, 1301",
+            "ban,    14",
+            "spawn,  196",
     })
     void staysSmall(String name, int mostPaths) {
         imperat.registerCommands(new SwitchAndFlagCmd(), new RootFlagsCmd(), new SubcommandFlagsCmd());
-        imperat.registerCommands(new ThreeCmd(), new FourCmd(), new LevelsCmd());
+        imperat.registerCommands(new ThreeCmd(), new FourCmd(), new LevelsCmd(), new OptionalGreedyCmd(), new MultiTokenFlagCmd());
         var paths = new int[1];
         forEachPath(new BrigadierHarness(imperat, name).command(), node -> paths[0]++);
 
