@@ -30,8 +30,9 @@ import java.util.concurrent.TimeUnit;
  * {@link studio.mevera.imperat.exception.ResponseException ResponseException} of that key as its error.</p>
  *
  * <p>Every source has to confirm, also the console. Sources are told apart by their
- * {@linkplain studio.mevera.imperat.context.CommandSource#uuid() uuid}. What waits for a confirmation is only kept in
- * memory.</p>
+ * {@linkplain studio.mevera.imperat.context.CommandSource#uuid() uuid}. So the console and the command blocks of a Bukkit
+ * server can confirm for each other, and a Discord member can confirm in another server than the one where they were asked.
+ * What waits for a confirmation is only kept in memory.</p>
  *
  * @see studio.mevera.imperat.command.CommandPathway.Builder#confirm(long, TimeUnit)
  * @since 4.5.0

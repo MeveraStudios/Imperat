@@ -137,14 +137,14 @@ final class CommandsPacketTest {
     void aLiteralMayStandBetweenArguments() {
         imperat.registerCommand(new CopyCommand());
 
-        assertThat(client.tree()).contains("copy{<from?>{to{<target?>}, into{<target?>}}}");
+        assertThat(client.tree()).contains("copy{<from?>{into{<target?>}, to{<target?>}}}");
     }
 
     @Test
     void aSubcommandFollowsTheArgumentItIsAttachedTo() {
         imperat.registerCommand(new RankCommand());
 
-        assertThat(client.tree()).isEqualTo("rank{<player?>{give{<rank?>{<flags?>}, <flags>}, g{<rank?>{<flags?>}, <flags>}}}");
+        assertThat(client.tree()).isEqualTo("rank{<player?>{g{<flags>, <rank?>{<flags?>}}, give{<flags>, <rank?>{<flags?>}}}}");
     }
 
     /** One of several arguments asks the server, because the client gives up the question of one for that of the next. */
@@ -153,7 +153,7 @@ final class CommandsPacketTest {
         imperat.registerCommand(new FlagCommand());
 
         assertThat(client.tree()).contains(
-                "give{<item>{<flags?>}, <flags?>}", "count{<number?>{<flags?>}, <flags>}", "say{<text?>}", "list{<flags?>}");
+                "give{<flags?>, <item>{<flags?>}}", "count{<flags>, <number?>{<flags?>}}", "say{<text?>}", "list{<flags?>}");
     }
 
     /** Minestom fails if an argument is called like something before it, and the client if it is called like something beside it. */
@@ -161,7 +161,7 @@ final class CommandsPacketTest {
     void namesAreNotRepeated() {
         imperat.registerCommand(new RepeatCommand());
 
-        assertThat(client.tree()).isEqualTo("repeat{list, item{<item_2?>{<repeat?>}}, <list_2?>}");
+        assertThat(client.tree()).isEqualTo("repeat{<list_2?>, item{<item_2?>{<repeat?>}}, list}");
     }
 
     enum Direction {
