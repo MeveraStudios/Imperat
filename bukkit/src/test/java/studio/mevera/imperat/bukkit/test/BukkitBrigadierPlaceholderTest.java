@@ -251,7 +251,7 @@ class BukkitBrigadierPlaceholderTest {
                 Arguments.of("pair ", List.of("5", "50", "<name>")),
                 Arguments.of("say  ", List.of("-silent", "-volume", "[text...]")),
                 Arguments.of("say -silent ", List.of("-volume", "[text...]")),
-                Arguments.of("say -volume 5 ", List.of("[text...]")),
+                Arguments.of("say -volume 5 ", List.of("-silent", "Player0")),
                 Arguments.of("say -volume=5 ", List.of("-silent", "[text...]"))
         );
     }

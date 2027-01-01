@@ -86,6 +86,10 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(route, "smoke give apple bob -", List.of("-amount", "-silent"), List.of()));
         report.check("suggest-flag-value/" + route.name(),
                 () -> requireSuggestions(route, "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
+        report.check("suggest-multi-token-flag-value/" + route.name(),
+                () -> requireSuggestions(route, "smoke drop apple -at 1 -2 ", List.of("0", "100"), List.of("-at")));
+        report.check("suggest-flags-beside-optional-greedy/" + route.name(),
+                () -> requireSuggestions(route, "smoke say -", List.of("-silent"), List.of()));
     }
 
     private void checkProviderSuggestions() {
