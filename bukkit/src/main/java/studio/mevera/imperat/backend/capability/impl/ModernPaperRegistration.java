@@ -102,6 +102,7 @@ public final class ModernPaperRegistration<S extends BukkitCommandSource> implem
 
     @Override
     public void registerCommand(@NotNull Command<S> command) {
+        brigadierManager.check(command);
         boolean again = isRegistered(command);
         if (!again) {
             // Remembered first, so that the next event registers it whatever happens now.

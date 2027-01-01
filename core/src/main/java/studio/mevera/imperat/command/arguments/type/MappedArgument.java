@@ -81,6 +81,15 @@ public final class MappedArgument<S extends CommandSource, T, R> extends Argumen
                        || original instanceof MappedArgument<?, ?, ?> mapped && mapped.hasOwnSuggestions();
     }
 
+    /**
+     * The type that this one was derived from. That may be a derived type too, unlike {@link #unmapped()}.
+     *
+     * @since 4.5.0
+     */
+    public @NotNull ArgumentType<S, T> getOriginalType() {
+        return original;
+    }
+
     /** A {@code null} from the original type is not mapped, it stays {@code null}. */
     @Override
     public R parse(@NotNull CommandContext<S> context, @NotNull Argument<S> argument, @NotNull Cursor<S> cursor) throws CommandException {

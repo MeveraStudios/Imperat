@@ -20,8 +20,8 @@ final class VelocityBrigadierManager<S extends VelocityCommandSource> extends Ba
 
     private final VelocityImperat<?, S> imperat;
 
-    VelocityBrigadierManager(VelocityImperat<?, S> imperat) {
-        super(imperat);
+    VelocityBrigadierManager(VelocityImperat<?, S> imperat, BrigadierTypeRegistry<S> registeredTypes) {
+        super(imperat, registeredTypes);
         this.imperat = imperat;
     }
 

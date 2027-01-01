@@ -75,6 +75,7 @@ final class SelfTest implements Listener {
         checkOneQuestion("smoke");
         checkOneQuestion("smokefly");
         checkArgumentNamedSwitch();
+        checkRegisteredTypes();
         checkLateRegistration();
         checkCreationAfterStartup();
         reloadData();
@@ -224,6 +225,27 @@ final class SelfTest implements Listener {
             Scenario.TOGGLE.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
         }
         checkOneQuestion(ToggleCommand.NAME);
+    }
+
+    private void checkRegisteredTypes() {
+        report.check("registered-types-registration", () -> imperat.registerCommand(new TypesCommand(answers)));
+        for (CommandRoute route : routes) {
+            Scenario.TYPES.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
+        }
+        report.check("registered-type-keeps-suggestions", () -> {
+            requireEquals(List.of("0", "64"), brigadier.suggest("smoketypes spot "));
+            requireEquals(List.of("0", "64"), brigadier.suggest("smoketypes spot 1 ~ "));
+            requireEquals(List.of("home"), brigadier.suggest("smoketypes spot 1 ~ -3 "));
+            requireEquals(List.of("home"), brigadier.suggest("smoketypes percent 150 "));
+        });
+        report.check("registered-type-keeps-suggestions-of-other-usage", () -> {
+            requireSuggestions(brigadier, "smoketypes send bob letter ", List.of("7"), List.of("letter"));
+            requireSuggestions(brigadier, "smoketypes send 5 1 ~ ", List.of("0", "64"), List.of());
+            requireSuggestions(brigadier, "smoketypes send 5 1 ~ -3 ", List.of("home"), List.of());
+        });
+        report.check("registered-type-with-native-suggestions-suggests",
+                () -> requireSuggestions(brigadier, "smoketypes targets @", List.of("@a", "@e"), List.of()));
+        checkOneQuestion(TypesCommand.NAME);
     }
 
     private void checkLateRegistration() {
