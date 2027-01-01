@@ -1,8 +1,11 @@
 package studio.mevera.imperat.smoke;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
+import studio.mevera.imperat.BrigadierTypeFactory;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 
@@ -40,6 +43,13 @@ public final class ImperatSmokePlugin extends JavaPlugin {
         BukkitImperat<BukkitCommandSource> imperat = BukkitImperat.builder(plugin)
                                                              .argType(Offset.class, new OffsetArgumentType())
                                                              .argType(Warp.class, Warp.TYPE)
+                                                             .argType(Percent.class, Percent.TYPE)
+                                                             .argType(Spot.class, new SpotArgumentType())
+                                                             .argType(Targets.class, Targets.TYPE)
+                                                             .brigadierType(Percent.class, argument -> IntegerArgumentType.integer(0, 100))
+                                                             .brigadierType(Spot.class, argument -> ArgumentTypes.blockPosition())
+                                                             .brigadierType(Targets.class, BrigadierTypeFactory.withNativeSuggestions(
+                                                                     argument -> ArgumentTypes.entities()))
                                                              .build();
         imperat.registerCommand(new SmokeCommand(imperat, answers));
         imperat.registerCommand(new FlyCommand(answers));

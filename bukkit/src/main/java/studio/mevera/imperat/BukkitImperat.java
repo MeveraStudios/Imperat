@@ -7,6 +7,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.command.UnknownCommandEvent;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.adventure.AdventureProvider;
@@ -66,17 +67,20 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
 
     private final Plugin plugin;
     private final AdventureProvider<CommandSender> adventureProvider;
+    private final BrigadierTypeRegistry<S> brigadierTypes;
     private final RegistrationCapability<S> backend;
 
     @SuppressWarnings("unchecked") BukkitImperat(
             Plugin plugin,
             AdventureProvider<CommandSender> adventureProvider,
             ImperatConfig<S> config,
+            BrigadierTypeRegistry<S> brigadierTypes,
             boolean rewriteUnknownCommandMessage
     ) {
         super(config);
         this.plugin = plugin;
         this.adventureProvider = adventureProvider;
+        this.brigadierTypes = brigadierTypes;
 
         ImperatDebugger.setLogger(plugin.getLogger());
 
@@ -225,6 +229,16 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
      */
     public BukkitCapability capability() {
         return backend.kind();
+    }
+
+    /**
+     * What {@link BukkitConfigBuilder#brigadierType} has registered, for the backend.
+     *
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public @NotNull BrigadierTypeRegistry<S> brigadierTypes() {
+        return brigadierTypes;
     }
 
     @Override
