@@ -265,6 +265,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                     if (!extracted.isEmpty()) {
                         String inline = Patterns.inlineFlagValue(peek);
                         List<String> valueTokens;
+                        int valueStart = inline != null ? -1 : inputStream.getRawIndex() + 1;
                         if (inline != null) {
                             // `--name=value` / `-n=value` form: the value is
                             // already in the flag token, no stream drain needed.
@@ -279,7 +280,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                             }
                             parseResultMap.put(
                                     key,
-                                    this.parseFlagArgument(extractedFlag, peek, valueTokens, inputStream)
+                                    this.parseFlagArgument(extractedFlag, peek, valueTokens, valueStart, inputStream)
                             );
                         }
                         continue;
@@ -331,6 +332,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             FlagArgument<S> flag,
             String rawFlagInput,
             @NotNull List<String> valueTokens,
+            int valueStart,
             RawInputStream<S> inputStream
     ) {
         if (flag.isSwitch()) {
@@ -350,7 +352,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             var parsed = inputStream.flagValueSpans().parse(
                     inputType,
                     flag,
-                    FlagValueDrain.cursor(inputStream.getContext(), valueTokens)
+                    FlagValueDrain.cursor(inputStream, valueStart, valueTokens)
             );
             return ParseResult.parsed(flag, joined, parsed.value(), parsed.attempt());
         } catch (Throwable error) {
@@ -617,6 +619,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
             }
             String inline = Patterns.inlineFlagValue(rawFlagInput);
             List<String> valueTokens;
+            int valueStart = inline != null ? -1 : inputStream.getRawIndex() + 1;
             if (inline != null) {
                 valueTokens = List.of(inline);
             } else {
@@ -629,7 +632,7 @@ public sealed class Node<S extends CommandSource> implements Prioritizable permi
                 }
                 flagSink.put(
                         key,
-                        this.parseFlagArgument(extractedFlag, rawFlagInput, valueTokens, inputStream)
+                        this.parseFlagArgument(extractedFlag, rawFlagInput, valueTokens, valueStart, inputStream)
                 );
             }
             return true;
