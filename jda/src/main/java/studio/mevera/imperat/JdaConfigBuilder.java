@@ -7,7 +7,11 @@ import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
+import net.dv8tion.jda.api.interactions.commands.DefaultMemberPermissions;
 import org.jetbrains.annotations.NotNull;
+import studio.mevera.imperat.annotations.types.DefaultPermissions;
+import studio.mevera.imperat.annotations.types.PrivateReply;
+import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.NoDMSException;
@@ -19,11 +23,18 @@ import studio.mevera.imperat.type.RoleArgument;
 import studio.mevera.imperat.type.UserArgument;
 import studio.mevera.imperat.util.TypeWrap;
 
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
 public class JdaConfigBuilder<S extends JdaCommandSource>
         extends ConfigBuilder<S, JdaImperat<S>, JdaConfigBuilder<S>> {
 
     private final JDA jda;
     private JdaTextCommands textCommands;
+    private Function<? super String, DefaultMemberPermissions> defaultPermissions =
+            JdaCommandSettings.NONE.defaultPermissions();
+    private Predicate<? super String> privateReplies = JdaCommandSettings.NONE.privateReplies();
 
     JdaConfigBuilder(@NotNull JDA jda, Class<S> sourceClass, CommandSourceMapper<JdaCommandSource, S> mapper) {
         super(sourceClass);
@@ -115,9 +126,67 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
         return this;
     }
 
+    /**
+     * The Discord permissions a member needs to see a slash command, for commands without
+     * {@link DefaultPermissions @DefaultPermissions}, such as those built with {@link Command#create}:
+     *
+     * <pre>{@code
+     * .defaultPermissions(name -> switch (name) {
+     *     case "purge" -> DefaultMemberPermissions.enabledFor(Permission.MESSAGE_MANAGE);
+     *     case "setup" -> DefaultMemberPermissions.DISABLED; // administrators only
+     *     default -> null;
+     * })
+     * }</pre>
+     *
+     * <p>What {@link DefaultPermissions} says about the effect of this setting holds here as well.</p>
+     *
+     * @param defaultPermissions gives the permissions for the name of a root command, or {@code null} to show it to
+     *                           everyone. It is asked again whenever the commands are sent to Discord, and must
+     *                           not throw: Discord would get none of the commands then.
+     * @return this builder
+     * @since 4.5.0
+     */
+    public JdaConfigBuilder<S> defaultPermissions(
+            @NotNull Function<? super String, DefaultMemberPermissions> defaultPermissions
+    ) {
+        this.defaultPermissions = Objects.requireNonNull(defaultPermissions, "defaultPermissions");
+        return this;
+    }
+
+    /**
+     * Whether commands without {@link PrivateReply @PrivateReply} show their answers only to the member who runs them.
+     * Default {@code false}.
+     *
+     * @param privateReplies whether they reply privately
+     * @return this builder
+     * @see #privateReplies(Predicate)
+     * @since 4.5.0
+     */
+    public JdaConfigBuilder<S> privateReplies(boolean privateReplies) {
+        return privateReplies(path -> privateReplies);
+    }
+
+    /**
+     * Which of the commands without {@link PrivateReply @PrivateReply}, such as those built with
+     * {@link Command#create}, show their answers only to the member who runs them. Replaces
+     * {@link #privateReplies(boolean)}.
+     *
+     * @param privateReplies tells it for the full name Discord has for the command, such as {@code "ban"} or
+     *                       {@code "ticket staff add"}, also if it runs as a text command. A {@code @Shortcut} is
+     *                       asked for by its own name, such as {@code "staffadd"}, and not by that of its command.
+     *                       The answer for one name must stay the same. It must not throw: Discord would get none
+     *                       of the commands then.
+     * @return this builder
+     * @since 4.5.0
+     */
+    public JdaConfigBuilder<S> privateReplies(@NotNull Predicate<? super String> privateReplies) {
+        this.privateReplies = Objects.requireNonNull(privateReplies, "privateReplies");
+        return this;
+    }
+
     @Override
     public @NotNull JdaImperat<S> build() {
         materializeDeferredDefaults();
-        return new JdaImperat<>(jda, config, textCommands);
+        return new JdaImperat<>(jda, config, textCommands, new JdaCommandSettings(defaultPermissions, privateReplies));
     }
 }
