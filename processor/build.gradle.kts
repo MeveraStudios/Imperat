@@ -39,8 +39,3 @@ tasks.test {
     inputs.dir(coreTestSources).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("imperat.core.test.sources", coreTestSources.asFile.path)
 }
-
-// There is no release to compare with before 4.5.0 is the baseline, see gradle/api-compatibility.gradle.kts.
-tasks.named("checkApiCompatibility") {
-    enabled = false
-}
