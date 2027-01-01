@@ -375,6 +375,26 @@ final class SlashAnswerTest {
     }
 
     @Test
+    void aMessageIsAsPrivateAsTheCommandMadeItsHook() {
+        source.sendPrivately(MessageCreateData.fromContent("first"));
+        source.slashEvent().getHook().setEphemeral(true);
+        source.send(MessageCreateData.fromContent("second"));
+        source.slashEvent().getHook().setEphemeral(false);
+        source.send(MessageCreateData.fromContent("third"));
+
+        assertThat(interaction.channel()).containsExactly("private first", "private second", "public third");
+    }
+
+    @Test
+    void aPlainReplyIsPublicWhateverTheHookIsSetTo() {
+        source.reply("first");
+        source.slashEvent().getHook().setEphemeral(true);
+        source.reply("second");
+
+        assertThat(interaction.channel()).containsExactly("public first", "public second");
+    }
+
+    @Test
     void anErrorAfterTheCommandDeletedTheOriginalIsPrivate() {
         interaction.event().getHook().deleteOriginal().queue();
 

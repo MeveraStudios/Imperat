@@ -16,6 +16,7 @@ import net.dv8tion.jda.api.interactions.commands.OptionMapping;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.requests.ErrorResponse;
 import net.dv8tion.jda.api.requests.RestAction;
+import net.dv8tion.jda.api.requests.restaction.WebhookMessageCreateAction;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -340,6 +341,9 @@ public final class JdaCommandSource implements CommandSource {
      * {@linkplain #repliesPrivately() private replies}. A slash command's first answer replaces its
      * "thinking…" response; a text command's answer replies to the member's message.
      *
+     * <p>If a slash command called {@link InteractionHook#setEphemeral(boolean)} with {@code true} on its event's hook,
+     * only the member sees its later messages.</p>
+     *
      * @return a future with the message. It is {@code null} for the private answer to a text command, which goes
      * through the {@link JdaPrivateReplier}.
      */
@@ -376,7 +380,10 @@ public final class JdaCommandSource implements CommandSource {
         return privateReplier.send(event, data);
     }
 
-    /** Answers with plain text, as visible as {@link #send}. */
+    /**
+     * Answers with plain text where everyone can see it, or only the member if the command has
+     * {@linkplain #repliesPrivately() private replies}.
+     */
     @Override
     public void reply(String message) {
         MessageCreateData data = MessageCreateData.fromContent(message);
@@ -480,7 +487,11 @@ public final class JdaCommandSource implements CommandSource {
 
     private Submitted<Message> submitForMessage(MessageCreateData data) {
         if (slash.isAcknowledged()) {
-            return Submitted.of(slash.getHook().sendMessage(data).setEphemeral(repliesPrivately).submit());
+            WebhookMessageCreateAction<Message> answer = slash.getHook().sendMessage(data);
+            if (repliesPrivately) { // otherwise it is as private as the command made its hook
+                answer.setEphemeral(true);
+            }
+            return Submitted.of(answer.submit());
         }
         CompletableFuture<InteractionHook> response = slash.reply(data).setEphemeral(repliesPrivately).submit();
         return new Submitted<>(response, response.thenCompose(hook -> hook.retrieveOriginal().submit()));

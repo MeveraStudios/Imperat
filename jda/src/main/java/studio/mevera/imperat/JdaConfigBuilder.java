@@ -141,7 +141,8 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
      * <p>What {@link DefaultPermissions} says about the effect of this setting holds here as well.</p>
      *
      * @param defaultPermissions gives the permissions for the name of a root command, or {@code null} to show it to
-     *                           everyone. It is asked again whenever the commands are sent to Discord.
+     *                           everyone. It is asked again whenever the commands are sent to Discord, and must
+     *                           not throw: Discord would get none of the commands then.
      * @return this builder
      * @since 4.5.0
      */
@@ -173,7 +174,8 @@ public class JdaConfigBuilder<S extends JdaCommandSource>
      * @param privateReplies tells it for the full name Discord has for the command, such as {@code "ban"} or
      *                       {@code "ticket staff add"}, also if it runs as a text command. A {@code @Shortcut} is
      *                       asked for by its own name, such as {@code "staffadd"}, and not by that of its command.
-     *                       The answer for one name must stay the same.
+     *                       The answer for one name must stay the same. It must not throw: Discord would get none
+     *                       of the commands then.
      * @return this builder
      * @since 4.5.0
      */

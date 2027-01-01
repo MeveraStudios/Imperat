@@ -151,6 +151,16 @@ final class PrivateReplyTest {
         }
 
         @Test
+        void answersOfTheSourceStayPrivateWhateverTheHookIsSetTo() {
+            assertThat(channelAfter(source -> {
+                source.reply("one");
+                source.slashEvent().getHook().setEphemeral(false);
+                source.send(message("two"));
+                source.reply("three");
+            })).containsExactly("private one", "private two", "private three");
+        }
+
+        @Test
         void theSourceTellsIt() {
             var told = new ArrayList<Boolean>();
 
