@@ -46,26 +46,34 @@ final class AskingClient {
     record Window(List<String> completions, int questions) {
     }
 
-    private AskingClient(PlayerMock player, RootCommandNode<PlayerMock> serverTree, RootCommandNode<PlayerMock> sent, int room) {
+    /** @param ids how the server finds a node again that it has written already */
+    private AskingClient(
+            PlayerMock player,
+            RootCommandNode<PlayerMock> serverTree,
+            RootCommandNode<PlayerMock> sent,
+            Map<CommandNode<PlayerMock>, Integer> ids,
+            int room
+    ) {
         this.player = player;
         this.room = room;
         serverTree.getChildren().forEach(server.getRoot()::addChild);
-        this.client = new CommandDispatcher<>(new Packet(sent).read());
+        this.client = new CommandDispatcher<>(new Packet(sent, ids).read());
     }
 
-    /** A client of Minecraft 1.20.6 to 26.3. Each argument has a type of its own there. */
+    /** A client of Minecraft 1.20.6 to 26.3. Each argument has a type of its own there, but the server joins equal nodes. */
     static AskingClient of(PlayerMock player, RootCommandNode<PlayerMock> serverTree) {
-        return new AskingClient(player, serverTree, PaperTreeModel.sentTo(player, serverTree, true), 1);
+        return new AskingClient(player, serverTree, PaperTreeModel.sentTo(player, serverTree, true), new HashMap<>(), 1);
     }
 
-    /** A client of Minecraft 26.4, where types that are the same for the client are equal. */
-    static AskingClient withEqualTypes(PlayerMock player, RootCommandNode<PlayerMock> serverTree) {
-        return new AskingClient(player, serverTree, PaperTreeModel.sentTo(player, EqualTypes.copyOf(serverTree), true), 1);
+    /** A client of Minecraft 26.4. Types that are the same for it are equal there, but the server sends every node. */
+    static AskingClient since26_4(PlayerMock player, RootCommandNode<PlayerMock> serverTree) {
+        var sent = PaperTreeModel.sentTo(player, EqualTypes.copyOf(serverTree), true);
+        return new AskingClient(player, serverTree, sent, new IdentityHashMap<>(), 1);
     }
 
     /** A client that could wait for any number of answers. There is none like that. */
     static AskingClient withRoomForAll(PlayerMock player, RootCommandNode<PlayerMock> serverTree) {
-        return new AskingClient(player, serverTree, PaperTreeModel.sentTo(player, serverTree, true), Integer.MAX_VALUE);
+        return new AskingClient(player, serverTree, PaperTreeModel.sentTo(player, serverTree, true), new HashMap<>(), Integer.MAX_VALUE);
     }
 
     Window complete(String line) {
@@ -126,16 +134,17 @@ final class AskingClient {
     }
 
     /**
-     * {@code ClientboundCommandsPacket}: the server writes each node once and finds it again by equality, which includes
-     * neither the suggestions nor the redirect.
+     * {@code ClientboundCommandsPacket}: the server writes each node once. Up to Minecraft 26.3 it finds it again by equality,
+     * which includes neither the suggestions nor the redirect, and since 26.4 by identity ({@code Reference2IntOpenHashMap}).
      */
     private final class Packet {
 
-        private final Map<CommandNode<PlayerMock>, Integer> ids = new HashMap<>();
+        private final Map<CommandNode<PlayerMock>, Integer> ids;
         private final List<CommandNode<PlayerMock>> written = new ArrayList<>();
         private final List<CommandNode<PlayerMock>> read;
 
-        private Packet(RootCommandNode<PlayerMock> root) {
+        private Packet(RootCommandNode<PlayerMock> root, Map<CommandNode<PlayerMock>, Integer> ids) {
+            this.ids = ids;
             List<CommandNode<PlayerMock>> queue = new ArrayList<>(List.of(root));
             for (int next = 0; next < queue.size(); next++) {
                 CommandNode<PlayerMock> node = queue.get(next);

@@ -52,17 +52,10 @@ import java.util.function.Predicate;
 public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> extends BaseBrigadierManager<S> {
 
     private final BukkitImperat<S> bukkitImperat;
-    private final boolean equalTypes;
 
     public ModernPaperBrigadierManager(@NotNull BukkitImperat<S> imperat) {
-        this(imperat, !Version.isBelow(26, 4, 0));
-    }
-
-    /** @param equalTypes whether two string types of the same kind are equal for the server */
-    ModernPaperBrigadierManager(@NotNull BukkitImperat<S> imperat, boolean equalTypes) {
         super(imperat);
         this.bukkitImperat = imperat;
-        this.equalTypes = equalTypes;
     }
 
     @Override
@@ -219,13 +212,13 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
     }
 
     /**
-     * Another {@code string()} is enough up to Minecraft 26.3. Since 26.4 all of them are equal for the server, so the client
-     * gets {@code word()}. It reads the same, except for values in quotes.
+     * Another {@code string()}, with which the client still reads values in quotes. Up to Minecraft 26.3 it differs from the
+     * first one. Since 26.4 all of them are equal, but there the server sends each node, even one that equals another.
      */
     @Override
     protected @Nullable ArgumentType<?> silentArgumentType(@NotNull ArgumentType<?> type) {
         return type instanceof StringLike word
-                       ? wrapStringLike(word.delegate, equalTypes ? StringArgumentType.word() : StringArgumentType.string())
+                       ? wrapStringLike(word.delegate, StringArgumentType.string())
                        : null;
     }
 

@@ -32,7 +32,6 @@ import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
-import studio.mevera.imperat.backend.modern.PaperManagers;
 import studio.mevera.imperat.backend.modern.argument.PaperArgumentTypes;
 import studio.mevera.imperat.backend.modern.argument.PaperBukkitArgumentType;
 import studio.mevera.imperat.bukkit.test.commands.QuadCoord;
@@ -211,6 +210,23 @@ class BukkitBrigadierSingleQuestionTest {
                 @Named("group") @Suggest("vip") String group,
                 @Named("title") @Suggest("news") String title,
                 @Named("when") @Suggest({"now", "later"}) String when
+        ) {
+        }
+    }
+
+    /** Only some players see the text, so the number asks for it. */
+    @RootCommand("team")
+    public static final class TeamCommand {
+
+        @Execute
+        public void page(BukkitCommandSource source, @Named("page") @Suggest("1") Integer page) {
+        }
+
+        @Execute
+        public void group(
+                BukkitCommandSource source,
+                @Permission("argument") @Named("group") @Suggest("red") String group,
+                @Named("role") @Suggest("member") String role
         ) {
         }
     }
@@ -407,32 +423,24 @@ class BukkitBrigadierSingleQuestionTest {
         MockBukkit.unmock();
     }
 
-    /** What the server sends depends on its version, and so does the client. */
+    /** How the server sends a tree depends on its version. */
     private enum Paper {
         BEFORE_26_4, SINCE_26_4;
 
-        BaseBrigadierManager<BukkitCommandSource> manager(BukkitImperat<BukkitCommandSource> imperat) {
-            return PaperManagers.create(imperat, this == SINCE_26_4);
-        }
-
-        RootCommandNode<PlayerMock> tree(BukkitImperat<BukkitCommandSource> imperat, String command) {
-            return new BrigadierHarness(manager(imperat), imperat, command).root();
-        }
-
-        /** The server sends all commands together, and joins equal nodes of different ones. */
-        RootCommandNode<PlayerMock> tree(BukkitImperat<BukkitCommandSource> imperat, List<String> commands) {
-            var root = new RootCommandNode<PlayerMock>();
-            commands.forEach(command -> tree(imperat, command).getChildren().forEach(root::addChild));
-            return root;
-        }
-
         AskingClient client(PlayerMock player, RootCommandNode<PlayerMock> tree) {
-            return this == SINCE_26_4 ? AskingClient.withEqualTypes(player, tree) : AskingClient.of(player, tree);
+            return this == SINCE_26_4 ? AskingClient.since26_4(player, tree) : AskingClient.of(player, tree);
         }
     }
 
     private RootCommandNode<PlayerMock> tree(String command) {
-        return Paper.BEFORE_26_4.tree(imperat, command);
+        return new BrigadierHarness(new ModernPaperBrigadierManager<>(imperat), imperat, command).root();
+    }
+
+    /** The server sends all commands together, and before Minecraft 26.4 it joins equal nodes of different ones. */
+    private RootCommandNode<PlayerMock> tree(List<String> commands) {
+        var root = new RootCommandNode<PlayerMock>();
+        commands.forEach(command -> tree(command).getChildren().forEach(root::addChild));
+        return root;
     }
 
     private RootCommandNode<PlayerMock> detailedTree(String command) {
@@ -442,7 +450,7 @@ class BukkitBrigadierSingleQuestionTest {
     }
 
     private List<AskingClient> clients(PlayerMock player, String command) {
-        return Arrays.stream(Paper.values()).map(paper -> paper.client(player, paper.tree(imperat, command))).toList();
+        return Arrays.stream(Paper.values()).map(paper -> paper.client(player, tree(command))).toList();
     }
 
     private List<AskingClient> clientsOfPlayers(Paper paper, RootCommandNode<PlayerMock> tree) {
@@ -461,7 +469,7 @@ class BukkitBrigadierSingleQuestionTest {
     }
 
     private void showsWhatTheServerAnswers(Paper paper, Set<String> completedByClient, String command, List<String> lines) {
-        showsWhatTheServerAnswers(paper, clientsOfPlayers(paper, paper.tree(imperat, command)), completedByClient, command, lines);
+        showsWhatTheServerAnswers(paper, clientsOfPlayers(paper, tree(command)), completedByClient, command, lines);
     }
 
     /** @param clients those of {@link #players}. They have {@code command}, and maybe others. */
@@ -566,14 +574,14 @@ class BukkitBrigadierSingleQuestionTest {
         showsWhatTheServerAnswers("guard", 3, "bob", "-reason", "spam", "-silent");
     }
 
-    /** To the server two nodes are the same whether they ask or not, and then it only sends one of them. */
+    /** Before Minecraft 26.4, two nodes are the same to the server whether they ask or not, and it only sends one of them. */
     @Test
     void theSameArgumentOfAnotherCommand() {
         imperat.registerCommand(new SoloCommand());
         imperat.registerCommand(new DuoCommand());
         for (List<String> order : List.of(List.of("solo", "duo"), List.of("duo", "solo"))) {
             for (Paper paper : Paper.values()) {
-                AskingClient client = paper.client(players.get(0), paper.tree(imperat, order));
+                AskingClient client = paper.client(players.get(0), tree(order));
                 assertEquals(List.of("anna"), client.complete("solo ").completions());
                 assertEquals(List.of("5", "anna"), client.complete("duo ").completions());
             }
@@ -588,7 +596,7 @@ class BukkitBrigadierSingleQuestionTest {
         imperat.registerCommand(new ShoutCommand());
         for (List<String> order : List.of(List.of("memo", "shout"), List.of("shout", "memo"))) {
             for (Paper paper : Paper.values()) {
-                var clients = clientsOfPlayers(paper, paper.tree(imperat, order));
+                var clients = clientsOfPlayers(paper, tree(order));
                 showsWhatTheServerAnswers(paper, clients, Set.of(), "memo", lines("memo ", 2, "7", "milk"));
                 showsWhatTheServerAnswers(
                         paper, clients, Set.of("minecraft:overworld"), "shout", lines("shout ", 2, "hello", "minecraft:overworld", "1"));
@@ -611,7 +619,7 @@ class BukkitBrigadierSingleQuestionTest {
         imperat.registerCommand(new PlayCommand());
         for (List<String> order : List.of(List.of("press", "play"), List.of("play", "press"))) {
             for (Paper paper : Paper.values()) {
-                var clients = clientsOfPlayers(paper, paper.tree(imperat, order));
+                var clients = clientsOfPlayers(paper, tree(order));
                 showsWhatTheServerAnswers(paper, clients, Set.of(), "press", lines("press ", 2, "lamp", "-one"));
                 showsWhatTheServerAnswers(paper, clients, Set.of(), "play", lines("play ", 3, "cat", "-one", "-two"));
             }
@@ -642,6 +650,16 @@ class BukkitBrigadierSingleQuestionTest {
         for (AskingClient client : clients(players.get(0), "mail")) {
             assertEquals(List.of("now"), client.complete("mail \"my vips\" news n").completions());
             assertEquals(List.of("later"), client.complete("mail \"my vips\" \"big news\" la").completions());
+        }
+    }
+
+    @Test
+    void quotedValuesOfAnArgumentThatDoesNotAsk() {
+        imperat.registerCommand(new TeamCommand());
+        showsWhatTheServerAnswers("team", 3, "1", "red", "\"blue team\"", "member");
+
+        for (AskingClient client : clients(players.get(2), "team")) {
+            assertEquals(List.of("member"), client.complete("team \"blue team\" m").completions());
         }
     }
 
@@ -735,14 +753,14 @@ class BukkitBrigadierSingleQuestionTest {
             }
             built.add(command.getName());
             showsWhatTheServerAnswers(command.getName(), 2, "word", "1", "-one", "-two", "sub");
-            showsWhatTheServerAnswers(Paper.BEFORE_26_4, Set.of(), command.getName(), lines(command.getName() + " ", 2, "\"a b\"", "word"));
+            showsWhatTheServerAnswers(command.getName(), 2, "\"a b\"", "word");
         }
         assertTrue(built.size() > 100, "only " + built.size() + " of the commands are possible");
 
         for (Paper paper : Paper.values()) {
-            var clients = clientsOfPlayers(paper, paper.tree(imperat, built));
+            var clients = clientsOfPlayers(paper, tree(built));
             for (String command : built) {
-                showsWhatTheServerAnswers(paper, clients, Set.of(), command, lines(command + " ", 2, "word", "-one", "-two"));
+                showsWhatTheServerAnswers(paper, clients, Set.of(), command, lines(command + " ", 2, "word", "\"a b\"", "-one", "-two"));
             }
         }
     }

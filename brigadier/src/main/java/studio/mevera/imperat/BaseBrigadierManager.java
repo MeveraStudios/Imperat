@@ -51,7 +51,6 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -120,9 +119,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @since 4.5.0
      */
     public @NotNull <BS> LiteralCommandNode<BS> parseCommandIntoNode(@NotNull Command<S> command, @NotNull String label) {
-        return createTree(
-                command, label, linker -> new SingleQuestion<>(this::silentArgumentType, this::asksAnyway, linker::takesText)
-        );
+        return createTree(command, label, new SingleQuestion<>(this::silentArgumentType, this::asksAnyway));
     }
 
     /**
@@ -136,19 +133,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @since 4.5.0
      */
     protected final @NotNull <BS> LiteralCommandNode<BS> createDetailedTree(@NotNull Command<S> command, @NotNull String label) {
-        return createTree(command, label, linker -> UnaryOperator.identity());
+        return createTree(command, label, UnaryOperator.identity());
     }
 
     private <BS> LiteralCommandNode<BS> createTree(
             Command<S> command,
             String label,
-            Function<NodeLinker<S, BS>, UnaryOperator<List<CommandNode<BS>>>> finisher
+            UnaryOperator<List<CommandNode<BS>>> finisher
     ) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
         BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType()));
         LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
-        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache), finisher.apply(cache.linker))
-                                                .weave(rootNode);
+        return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache), finisher).weave(rootNode);
     }
 
     private <BS> LiteralCommandNode<BS> buildRoot(
@@ -217,7 +213,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         boolean isGreedy = isGreedyArgument(main);
 
-        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected, cache);
+        ArgumentBuilder<BS, ?> childBuilder = createBrigadierBuilder(rootCommand, parentScope, projected);
         executor(rootCommand, childBuilder);
         if (!main.isCommand()) {
             suggestIfUsable(
@@ -331,7 +327,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         Visibility visibility = visibilityOfRequired(rootCommand, projected);
 
         String headName = partNames != null ? partNames[0] : main.getName();
-        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main, cache));
+        RequiredArgumentBuilder<BS, ?> head = RequiredArgumentBuilder.argument(headName, positionalType(parentScope, main));
         head.requires((Predicate<BS>) visibility);
         suggestIfUsable(head, positionalSuggestions(rootCommand, parentScope, main));
         executor(rootCommand, head);
@@ -428,14 +424,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private <BS> ArgumentBuilder<BS, ?> createBrigadierBuilder(
             Command<S> rootCommand,
             ProjectedNode<S> parentScope,
-            ProjectedNode<S> projected,
-            BuildCache<S, BS> cache
+            ProjectedNode<S> projected
     ) {
         Argument<S> argument = projected.mainArgument();
         ArgumentBuilder<BS, ?> builder = argument.isCommand()
                                                  ? LiteralArgumentBuilder.literal(argument.asCommand().getName())
-                                                 : RequiredArgumentBuilder.argument(
-                                                         argument.getName(), positionalType(parentScope, argument, cache));
+                                                 : RequiredArgumentBuilder.argument(argument.getName(), positionalType(parentScope, argument));
 
         builder.requires(argument.isCommand()
                                  ? onSource(nodeVisibility(rootCommand, projected))::test
@@ -923,7 +917,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // when the format doesn't split evenly.
         String headName = partNames != null ? partNames[0] : optional.getName();
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
-                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional, cache));
+                RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires((Predicate<BS>) visibility);
         suggestIfUsable(
                 optionalBuilder,
@@ -1357,17 +1351,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     private com.mojang.brigadier.arguments.ArgumentType<?> positionalType(
             ProjectedNode<S> scope,
-            Argument<S> argument,
-            BuildCache<S, ?> cache
+            Argument<S> argument
     ) {
-        var type = emitsFlagNodes(scope)
-                           ? getArgumentType(
-                                   argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty())
-                           : getArgumentType(argument);
-        if (argument.type().unmapped().equalsExactly(String.class)) {
-            cache.linker.markAsText(type);
+        if (!emitsFlagNodes(scope)) {
+            return getArgumentType(argument);
         }
-        return type;
+        return getArgumentType(argument, token -> Patterns.isInputFlag(token) && !resolveFlags(scope.flags(), token).isEmpty());
     }
 
     /**
@@ -1829,8 +1818,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * The type for a node that takes the same input as one of {@code type}, but that leaves its completions to another node
-     * at the same position. Servers only send one of two nodes that are equal, whether they ask the server or not. Apart
-     * from the name and what follows, they compare the types as the client gets them. So this must be another one there.
+     * at the same position. Before Minecraft 26.4, servers only send one of two nodes that are equal, whether they ask the
+     * server or not. Apart from the name and what follows, they compare the types as the client gets them. So this must be
+     * another one there.
      *
      * @param type the type of a node that asks the server for completions
      * @return the other type, or {@code null} if there is none that fits. The node asks then, rather than one with a type

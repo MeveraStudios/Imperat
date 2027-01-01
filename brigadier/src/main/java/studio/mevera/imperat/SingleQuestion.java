@@ -30,30 +30,26 @@ import java.util.function.UnaryOperator;
  * that everyone sees who sees any of them. If there is none, a node is there twice: one of them asks, for the players who
  * do not see the nodes before it, and the other one is for those who do. Nobody gets both.</p>
  *
- * <p>Two nodes are the same to the server, and are only sent once, if they have the same name, the same children and equal
- * types for the client. Whether they ask does not count. A node that does not ask thus gets another type, or else another
- * name. The same argument of another command could be one that asks. Nodes that never had suggestions are not changed here,
- * so whoever builds one gives it such a type.</p>
+ * <p>Before Minecraft 26.4, two nodes are the same to the server, and are only sent once, if they have the same name, the
+ * same children and equal types for the client. Whether they ask does not count. A node that does not ask thus gets another
+ * type, or else another name. The same argument of another command could be one that asks. Nodes that never had suggestions
+ * are not changed here, so whoever builds one gives it such a type.</p>
  */
 final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
 
     private final Function<ArgumentType<?>, @Nullable ArgumentType<?>> silentType;
     private final Predicate<ArgumentType<?>> asksAnyway;
-    private final Predicate<ArgumentType<?>> takesText;
 
     /**
      * @param silentType see {@link BaseBrigadierManager#silentArgumentType}
      * @param asksAnyway see {@link BaseBrigadierManager#asksAnyway}
-     * @param takesText  see {@link NodeLinker#takesText}
      */
     SingleQuestion(
             Function<ArgumentType<?>, @Nullable ArgumentType<?>> silentType,
-            Predicate<ArgumentType<?>> asksAnyway,
-            Predicate<ArgumentType<?>> takesText
+            Predicate<ArgumentType<?>> asksAnyway
     ) {
         this.silentType = silentType;
         this.asksAnyway = asksAnyway;
-        this.takesText = takesText;
     }
 
     /** The {@code siblings} in the same order, but at most one of those that a player can see has suggestions. */
@@ -85,11 +81,8 @@ final class SingleQuestion<BS> implements UnaryOperator<List<CommandNode<BS>>> {
 
     /** Each of them asks the players who see none of those before it. */
     private List<ArgumentCommandNode<BS, ?>> inOrderOfChoice(List<ArgumentCommandNode<BS, ?>> nodes) {
-        // A client may be unable to read a quoted value as a silent argument, and nothing that follows it is completed then.
-        // Players only put text in quotes, so a text asks rather than a number or a flag. Of several, one that leads on.
         List<ArgumentCommandNode<BS, ?>> order = new ArrayList<>(nodes);
         order.sort(Comparator.<ArgumentCommandNode<BS, ?>>comparingInt(this::needToAsk).reversed()
-                           .thenComparing(node -> !takesText.test(node.getType()))
                            .thenComparing(node -> node.getChildren().isEmpty()));
 
         int greatestNeed = needToAsk(order.get(0));
