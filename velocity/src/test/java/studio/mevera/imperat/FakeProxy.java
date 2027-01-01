@@ -118,7 +118,7 @@ final class FakeProxy {
         return info;
     }
 
-    /** The root of the proxy's own dispatcher. Velocity copies the nodes of a command twice: for its plugin and its alias. */
+    /** The root of the proxy's own dispatcher, with a copy of the command for each alias. */
     private RootCommandNode<CommandSource> registered() {
         RootCommandNode<CommandSource> root = new RootCommandNode<>();
         commands.forEach((alias, command) -> root.addChild(named(alias, command.getNode().createBuilder()).build()));
