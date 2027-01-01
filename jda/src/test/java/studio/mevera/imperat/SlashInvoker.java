@@ -7,7 +7,9 @@ import net.dv8tion.jda.api.interactions.commands.OptionType;
 import org.mockito.Mockito;
 import studio.mevera.imperat.command.Command;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,7 +28,12 @@ final class SlashInvoker {
     }
 
     static JDA jda() {
-        return Mockito.mock(JDA.class, Mockito.RETURNS_DEEP_STUBS);
+        JDA jda = Mockito.mock(JDA.class, Mockito.RETURNS_DEEP_STUBS);
+        // The background command sync calls this while a test may stub or use the same mock, and a deep stub creates
+        // its answer on the first call.
+        Mockito.when(jda.updateCommands().addCommands(Mockito.anyCollection()).submit())
+                .thenReturn(CompletableFuture.completedFuture(List.of()));
+        return jda;
     }
 
     JdaImperat<JdaCommandSource> imperat() {
