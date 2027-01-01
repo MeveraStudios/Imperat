@@ -20,7 +20,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** A client that got {@code commands} from a proxy. It completes literals itself and asks the proxy for arguments. */
+/**
+ * A client that got {@code commands} from a proxy. It completes literals itself and asks the proxy for arguments.
+ *
+ * <p>It reads lines with the Brigadier of Velocity, which differs in one thing: where a literal fits, that one also tries the
+ * arguments beside it. So it can lose its way behind such a literal if the next word has a character like {@code =}.</p>
+ */
 record FakeClient(FakeProxy proxy, Player player, RootCommandNode<CommandSource> commands) {
 
     List<String> names() {

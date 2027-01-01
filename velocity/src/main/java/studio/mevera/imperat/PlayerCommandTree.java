@@ -1,17 +1,21 @@
 package studio.mevera.imperat;
 
-import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.velocitypowered.api.command.CommandSource;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -25,14 +29,22 @@ import java.util.Optional;
  *   all.</li>
  *   <li>Only one argument asks the proxy for completions wherever several may follow. A client waits for one answer at a
  *   time and shows nothing if it asks twice. The proxy completes the whole line, so it does not matter which one asks.</li>
+ *   <li>Arguments that take one word all lead to the same nodes: whatever may follow any of them. Any word fits each of
+ *   these arguments, so a client only takes one of them, and that may be the last one of another overload. It would show no
+ *   completions behind it then.</li>
  * </ul>
  *
  * <p>Nodes that share what follows still do so in the copy. Otherwise a command with flags would become too large.</p>
  */
 final class PlayerCommandTree {
 
+    /** What a copy was made of: its name, and the numbers of the nodes that it stands for. */
+    private record Source(String name, List<Integer> originals) {
+    }
+
     private final CommandSource player;
-    private final Map<CommandNode<CommandSource>, Map<Boolean, CommandNode<CommandSource>>> copies = new IdentityHashMap<>();
+    private final Map<CommandNode<CommandSource>, Integer> numbers = new IdentityHashMap<>();
+    private final Map<Source, CommandNode<CommandSource>> copies = new HashMap<>();
 
     PlayerCommandTree(CommandSource player) {
         this.player = player;
@@ -45,51 +57,123 @@ final class PlayerCommandTree {
         }
         LiteralCommandNode<CommandSource> copy =
                 LiteralArgumentBuilder.<CommandSource>literal(label).executes(command.getCommand()).build();
-        addChildren(command, copy);
+        addChildren(List.of(command), copy);
         return Optional.of(copy);
     }
 
-    private void addChildren(CommandNode<CommandSource> original, CommandNode<CommandSource> copy) {
-        boolean asked = false;
-        for (CommandNode<CommandSource> child : original.getChildren()) {
-            if (child.canUse(player)) {
-                boolean asks = !asked && hasSuggestions(child);
-                copy.addChild(copyOf(child, asks));
-                asked |= asks;
+    /** Adds what may follow any of {@code originals}. */
+    private void addChildren(List<CommandNode<CommandSource>> originals, CommandNode<CommandSource> copy) {
+        Map<String, List<CommandNode<CommandSource>>> literals = new LinkedHashMap<>();
+        Map<String, CommandNode<CommandSource>> texts = new LinkedHashMap<>();
+        List<CommandNode<CommandSource>> words = new ArrayList<>();
+        for (CommandNode<CommandSource> next : nodesAfter(originals)) {
+            if (next instanceof LiteralCommandNode) {
+                literals.computeIfAbsent(next.getName(), name -> new ArrayList<>()).add(next);
+            } else if (takesRestOfLine(next)) {
+                texts.putIfAbsent(next.getName(), next);
+            } else {
+                words.add(next);
+            }
+        }
+
+        literals.forEach((name, meanings) -> copy.addChild(copyOf(name, meanings)));
+        addWords(words, copy);
+        boolean asked = suggestionsOf(words) != null;
+        for (CommandNode<CommandSource> text : texts.values()) {
+            SuggestionProvider<CommandSource> suggestions = suggestionsOf(List.of(text));
+            copy.addChild(builderFor(text, freeName(text.getName(), copy), asked ? null : suggestions).build());
+            asked |= suggestions != null;
+        }
+    }
+
+    /** Adds a node for each name among {@code words}. The first one stands for all of them, and the others lead to the same. */
+    private void addWords(List<CommandNode<CommandSource>> words, CommandNode<CommandSource> parent) {
+        CommandNode<CommandSource> first = null;
+        for (CommandNode<CommandSource> word : words) {
+            if (first == null) {
+                first = copyOf(freeName(word.getName(), parent), words);
+                parent.addChild(first);
+            } else if (parent.getChild(word.getName()) == null) {
+                CommandNode<CommandSource> other = builderFor(word, word.getName(), null).build();
+                first.getChildren().forEach(other::addChild);
+                parent.addChild(other);
             }
         }
     }
 
-    private static boolean hasSuggestions(CommandNode<?> node) {
-        return node instanceof ArgumentCommandNode<?, ?> argument && argument.getCustomSuggestions() != null;
+    /** What the player may type behind any of {@code originals}, each node once. */
+    private List<CommandNode<CommandSource>> nodesAfter(List<CommandNode<CommandSource>> originals) {
+        Map<CommandNode<CommandSource>, Boolean> known = new IdentityHashMap<>();
+        List<CommandNode<CommandSource>> next = new ArrayList<>();
+        for (CommandNode<CommandSource> original : originals) {
+            CommandNode<CommandSource> parent = original.getRedirect() == null ? original : original.getRedirect();
+            for (CommandNode<CommandSource> child : parent.getChildren()) {
+                if (child.canUse(player) && known.put(child, true) == null) {
+                    next.add(child);
+                }
+            }
+        }
+        return next;
     }
 
-    private CommandNode<CommandSource> copyOf(CommandNode<CommandSource> original, boolean asks) {
-        Map<Boolean, CommandNode<CommandSource>> known = copies.computeIfAbsent(original, ignored -> new HashMap<>());
-        CommandNode<CommandSource> copy = known.get(asks);
+    /** @param originals the nodes that the copy stands for; what is known about the first one goes for all */
+    private CommandNode<CommandSource> copyOf(String name, List<CommandNode<CommandSource>> originals) {
+        Source source = new Source(name, originals.stream().map(this::numberOf).toList());
+        CommandNode<CommandSource> copy = copies.get(source);
         if (copy == null) {
-            ArgumentBuilder<CommandSource, ?> builder = builderFor(original, asks).executes(original.getCommand());
-            if (original.getRedirect() != null) {
-                // Only what follows the target counts, not whether it asks.
-                builder.redirect(copyOf(original.getRedirect(), false));
-            }
-            copy = builder.build();
-            known.put(asks, copy);
-            addChildren(original, copy);
+            copy = builderFor(originals.get(0), name, suggestionsOf(originals)).build();
+            copies.put(source, copy);
+            addChildren(originals, copy);
         }
         return copy;
     }
 
-    private static ArgumentBuilder<CommandSource, ?> builderFor(CommandNode<CommandSource> node, boolean asks) {
-        if (node instanceof ArgumentCommandNode<CommandSource, ?> argument) {
-            return RequiredArgumentBuilder.<CommandSource, String>argument(argument.getName(), typeForClient(argument.getType()))
-                           .suggests(asks ? argument.getCustomSuggestions() : null);
+    /** Brigadier compares nodes by all that follows them, which takes too long here. */
+    private int numberOf(CommandNode<CommandSource> node) {
+        Integer number = numbers.get(node);
+        if (number == null) {
+            number = numbers.size();
+            numbers.put(node, number);
         }
-        return LiteralArgumentBuilder.literal(node.getName());
+        return number;
     }
 
-    /** Like on Paper, a client marks a character such as {@code :} as an error unless it is part of greedy text. */
-    private static StringArgumentType typeForClient(ArgumentType<?> type) {
-        return type instanceof StringArgumentType text ? text : StringArgumentType.string();
+    private static ArgumentBuilder<CommandSource, ?> builderFor(
+            CommandNode<CommandSource> original, String name, @Nullable SuggestionProvider<CommandSource> suggestions
+    ) {
+        ArgumentBuilder<CommandSource, ?> builder;
+        if (original instanceof LiteralCommandNode) {
+            builder = LiteralArgumentBuilder.literal(name);
+        } else {
+            // Like on Paper, a client marks a character such as ':' as an error unless it is part of greedy text.
+            StringArgumentType type = takesRestOfLine(original) ? StringArgumentType.greedyString() : StringArgumentType.string();
+            builder = RequiredArgumentBuilder.<CommandSource, String>argument(name, type).suggests(suggestions);
+        }
+        return builder.executes(original.getCommand());
+    }
+
+    /** Velocity only tells the client that there are some. It completes the whole line with the command that it knows. */
+    private static @Nullable SuggestionProvider<CommandSource> suggestionsOf(List<CommandNode<CommandSource>> originals) {
+        for (CommandNode<CommandSource> original : originals) {
+            if (original instanceof ArgumentCommandNode<CommandSource, ?> argument && argument.getCustomSuggestions() != null) {
+                return argument.getCustomSuggestions();
+            }
+        }
+        return null;
+    }
+
+    private static boolean takesRestOfLine(CommandNode<CommandSource> node) {
+        return node instanceof ArgumentCommandNode<CommandSource, ?> argument
+                       && argument.getType() instanceof StringArgumentType text
+                       && text.getType() == StringArgumentType.StringType.GREEDY_PHRASE;
+    }
+
+    /** Overloads may have the same name for different things, and a node has only one child of a name. */
+    private static String freeName(String name, CommandNode<CommandSource> parent) {
+        String free = name;
+        for (int i = 2; parent.getChild(free) != null; i++) {
+            free = name + "_" + i;
+        }
+        return free;
     }
 }

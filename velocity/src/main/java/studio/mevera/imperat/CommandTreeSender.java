@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.event.EventHandler;
@@ -8,6 +9,7 @@ import com.velocitypowered.api.event.PostOrder;
 import com.velocitypowered.api.event.command.PlayerAvailableCommandsEvent;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Gives players the tree of each command in place of the nodes that Velocity knows, see {@link InternalVelocityCommand}.
@@ -67,8 +69,10 @@ final class CommandTreeSender implements EventHandler<PlayerAvailableCommandsEve
         // The command of the server may have the same name, if the one of the proxy is not for this player.
         for (CommandNode<CommandSource> node : List.copyOf(commands.getChildren())) {
             if (node.getRequirement() instanceof InternalVelocityCommand<?, ?> command && command.belongsTo(imperat)) {
+                // If this fails, the player keeps the node that Velocity knows.
+                Optional<LiteralCommandNode<CommandSource>> tree = visible.copyOf(command.tree(), node.getName());
                 commands.removeChildByName(node.getName());
-                visible.copyOf(command.tree(), node.getName()).ifPresent(commands::addChild);
+                tree.ifPresent(commands::addChild);
             }
         }
     }
