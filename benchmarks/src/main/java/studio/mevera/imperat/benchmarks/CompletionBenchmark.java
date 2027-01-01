@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 /**
- * Completes the last token of a command line in the two ways a platform can ask for it.
+ * Completes the last token of a command line in the ways a platform can ask for it.
  */
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.AverageTime)
@@ -59,15 +59,19 @@ public class CompletionBenchmark {
 
     private final BenchmarkSource source = new BenchmarkSource();
     private BenchmarkImperat imperat;
+    private BenchmarkImperat imperatOnCallingThread;
     private String line;
 
     @Setup
     public void setUp() {
         imperat = BenchmarkImperat.create();
         imperat.registerCommands(new EconomyCommand(), new WideCommand());
+        imperatOnCallingThread = BenchmarkImperat.createCompletingOnCallingThread();
+        imperatOnCallingThread.registerCommands(new EconomyCommand(), new WideCommand());
         line = target.command + " " + target.arguments;
 
         Verification.requireSameEntries("autoComplete of '" + line + "'", target.expected, autoComplete());
+        Verification.requireSameEntries("autoComplete on this thread of '" + line + "'", target.expected, autoCompleteOnCallingThread());
         Verification.requireSameEntries("tabComplete of '" + line + "'", target.expected, tabCompleteOnCallingThread());
     }
 
@@ -77,6 +81,14 @@ public class CompletionBenchmark {
     @Benchmark
     public List<String> autoComplete() {
         return imperat.autoComplete(source, line).join();
+    }
+
+    /**
+     * The public entry point with {@code suggestionExecutor(Runnable::run)}, so there is no other thread.
+     */
+    @Benchmark
+    public List<String> autoCompleteOnCallingThread() {
+        return imperatOnCallingThread.autoComplete(source, line).join();
     }
 
     /**

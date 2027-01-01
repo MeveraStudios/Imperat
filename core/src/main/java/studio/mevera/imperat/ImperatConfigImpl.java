@@ -48,6 +48,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * Concrete {@link ImperatConfig} backed by per-concern registries plus a
@@ -82,6 +84,7 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     private InstanceFactory<S> instanceFactory = InstanceFactory.defaultFactory();
     private AutoCompleterFactory<S> autoCompleterFactory = new NativeAutoCompleterFactory<>(false);
     private CommandCoordinator<S> commandCoordinator = CommandCoordinator.sync();
+    private @NotNull Executor suggestionExecutor = new CompletableFuture<>().defaultExecutor();
     private ThrowablePrinter throwablePrinter = ThrowablePrinter.simple();
     private @NotNull String unhandledExceptionMessage =
             "An internal error occurred while executing this command.";
@@ -282,6 +285,17 @@ final class ImperatConfigImpl<S extends CommandSource> implements ImperatConfig<
     @Override
     public void setGlobalCommandCoordinator(CommandCoordinator<S> commandCoordinator) {
         this.commandCoordinator = commandCoordinator;
+    }
+
+    @Override
+    public @NotNull Executor getSuggestionExecutor() {
+        return suggestionExecutor;
+    }
+
+    @Override
+    public void setSuggestionExecutor(@NotNull Executor suggestionExecutor) {
+        Preconditions.notNull(suggestionExecutor, "suggestionExecutor");
+        this.suggestionExecutor = suggestionExecutor;
     }
 
     @Override

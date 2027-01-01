@@ -33,11 +33,15 @@ public abstract class AutoCompleter<S extends CommandSource> {
     }
 
     /**
-     * Starts a completion of Imperat's own completers on another thread. That thread walks the command tree and asks
-     * the providers, and is free again before those that answer asynchronously have done so.
+     * Starts a completion of Imperat's own completers on the suggestion executor, normally on another thread. That
+     * thread walks the command tree and asks the providers, and is free again before those that answer asynchronously
+     * have done so.
      */
-    static CompletableFuture<List<String>> startAsync(Supplier<CompletableFuture<List<String>>> completion) {
-        return CompletableFuture.supplyAsync(completion).thenCompose(Function.identity());
+    static CompletableFuture<List<String>> startAsync(
+            SuggestionContext<?> context,
+            Supplier<CompletableFuture<List<String>>> completion
+    ) {
+        return SuggestionTasks.start(context.imperatConfig(), completion).thenCompose(Function.identity());
     }
 
     public static @NotNull CompletionArg getLastArg(ArgumentInput argumentInput) {
@@ -89,6 +93,9 @@ public abstract class AutoCompleter<S extends CommandSource> {
     /**
      * Autocompletes an argument from the whole position of the
      * argument-raw input
+     *
+     * <p>An implementation that moves to another thread should use
+     * {@link studio.mevera.imperat.ImperatConfig#getSuggestionExecutor()}, as Imperat's own ones do.</p>
      *
      * @param context the context for suggestions
      * @return the auto-completed results
