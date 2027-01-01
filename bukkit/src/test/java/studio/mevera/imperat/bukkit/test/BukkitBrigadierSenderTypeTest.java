@@ -326,6 +326,25 @@ class BukkitBrigadierSenderTypeTest {
         assertEquals(List.of("flag", "switch"), visible(tree, console, "add"));
     }
 
+    @RootCommand("memo")
+    public static class Memo {
+
+        @SubCommand("add")
+        public void write(Player player, @Optional @Named("text") @Greedy String text, @Switch("silent") boolean silent) {
+        }
+
+        @SubCommand("add")
+        public void clear(Player player, @Switch("all") boolean all) {
+        }
+    }
+
+    @Test
+    void flagsNeedNoNodesIfEverySenderHasTheText() {
+        var add = tree(new Memo()).getChild("add");
+
+        assertEquals(List.of("text"), add.getChildren().stream().map(CommandNode::getName).toList());
+    }
+
     @RootCommand("teleport")
     public static class Teleport {
 
