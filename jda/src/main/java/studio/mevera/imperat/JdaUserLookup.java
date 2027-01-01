@@ -5,12 +5,14 @@ import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.DefaultValueProvider;
 import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.tree.CommandTreeMatch;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.internal.ContextFactory;
+import studio.mevera.imperat.type.UserArgument;
 
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
@@ -23,14 +25,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Fetches the users a received command needs before it runs. Parsing is synchronous, and JDA calls its listeners on
  * the thread that reads from Discord, which must not wait for an answer.
  *
  * <p>Which ID is read as a user is only known to the argument types, some of which hide that they ask for one. So
- * input with the ID of an unknown user is parsed once more up front, with a source that notes the users the types ask
- * for. All other commands run right away, on the thread that received them.</p>
+ * input or a default value with the ID of an unknown user is parsed once more up front, with a source that notes the
+ * users the types ask for. So is the input of a command with a computed default value for a type that may read users.
+ * All other commands run right away, on the thread that received them.</p>
  */
 final class JdaUserLookup<S extends JdaCommandSource> {
 
@@ -45,6 +49,9 @@ final class JdaUserLookup<S extends JdaCommandSource> {
      * which names another user each time does not go on forever.
      */
     private static final int MAX_FURTHER_LOOKUPS = 5;
+
+    /** What a {@code @Default} text becomes. It always provides that text and needs no context for it. */
+    private static final Class<?> FIXED_DEFAULT = DefaultValueProvider.of("").getClass();
 
     private final JdaImperat<S> imperat;
     private final ContextFactory<S> trialContexts = ContextFactory.defaultFactory();
@@ -75,15 +82,24 @@ final class JdaUserLookup<S extends JdaCommandSource> {
 
     // ---------------------------------------------------------------- which users are missing
 
+    /** Never fails: what goes wrong here goes wrong in the execution as well, which tells the error handlers. */
     private Set<Long> missingUsers(CommandContext<S> context) {
         S source = context.source();
-        boolean possible = idsIn(context.arguments()).stream().anyMatch(id -> !isKnown(source, id))
-                                   || hasDefaultUser(context.command());
-        // Without the permission the command stops before it reads its arguments.
-        if (!possible || !imperat.config().getPermissionChecker().hasPermission(source, context.command())) {
-            return Set.of();
+        Command<S> command = context.command();
+        try {
+            // Without the permission the command stops before it reads its arguments.
+            if ((hasUnknownId(source, context.arguments()) || mayHaveUnknownDefault(source, command))
+                        && imperat.config().getPermissionChecker().hasPermission(source, command)) {
+                return parseOnTrial(context);
+            }
+        } catch (Throwable reportedByTheExecution) {
+            // The execution asks the permission checker again.
         }
-        return parseOnTrial(context);
+        return Set.of();
+    }
+
+    private static boolean hasUnknownId(JdaCommandSource source, Collection<String> input) {
+        return idsIn(input).stream().anyMatch(id -> !isKnown(source, id));
     }
 
     private static boolean isKnown(JdaCommandSource source, long id) {
@@ -133,36 +149,63 @@ final class JdaUserLookup<S extends JdaCommandSource> {
         return missing.ids();
     }
 
-    /** Whether an argument of the command or its subcommands may take a user that is not in the input. */
-    private boolean hasDefaultUser(Command<S> command) {
+    /** Whether an argument of the command or its subcommands may take an unknown user that is not in the input. */
+    private boolean mayHaveUnknownDefault(S source, Command<S> command) {
         for (CommandPathway<S> pathway : command.getDedicatedPathways()) {
             for (Argument<S> argument : pathway.getArguments()) {
-                if (!argument.isCommand() && !argument.isFlag() && isDefaultUser(argument, argument.type())) {
+                if (!argument.isCommand() && !argument.isFlag() && mayBeUnknownUser(source, argument, argument.type())) {
                     return true;
                 }
             }
             for (FlagArgument<S> flag : pathway.getFlagExtractor().getRegisteredFlags()) {
-                if (!flag.isSwitch() && isDefaultUser(flag, flag.flagData().inputType())) {
+                if (!flag.isSwitch() && mayBeUnknownUser(source, flag, flag.flagData().inputType())) {
                     return true;
                 }
             }
         }
-        return command.getSubCommands().stream().anyMatch(this::hasDefaultUser);
+        return command.getSubCommands().stream().anyMatch(subCommand -> mayHaveUnknownDefault(source, subCommand));
     }
 
-    private static boolean isDefaultUser(Argument<?> argument, @Nullable ArgumentType<?, ?> type) {
-        return type != null && !argument.getDefaultValueSupplier().isEmpty() && containsUser(type.unmapped().type());
+    private boolean mayBeUnknownUser(S source, Argument<S> argument, @Nullable ArgumentType<S, ?> type) {
+        DefaultValueProvider defaultValue = argument.getDefaultValueSupplier();
+        if (defaultValue.isEmpty()) {
+            return false;
+        }
+        if (defaultValue.getClass() == FIXED_DEFAULT) {
+            String text = defaultValue.provide(null, argument);
+            return text != null && hasUnknownId(source, Set.of(text));
+        }
+        // Any other provider may do work or count its calls, so only the trial asks it.
+        return mayReadUser(type);
     }
 
-    /** Whether a value of the type is a user or is made of some, such as {@code Either<User, Role>}. */
-    private static boolean containsUser(Type type) {
+    /** Whether the type reads users, or is made of or is a type of the bot's own, which may do so without telling. */
+    private boolean mayReadUser(@Nullable ArgumentType<S, ?> type) {
+        if (type == null) {
+            return true;
+        }
+        ArgumentType<S, ?> reader = type.unmapped();
+        return reader instanceof UserArgument
+                       || !isImperatType(reader)
+                       || componentsOf(reader.type()).anyMatch(
+                               component -> mayReadUser(imperat.config().getArgumentType(component)));
+    }
+
+    private static boolean isImperatType(ArgumentType<?, ?> type) {
+        String typePackage = type.getClass().getPackageName();
+        return typePackage.startsWith(ArgumentType.class.getPackageName())
+                       || typePackage.equals(UserArgument.class.getPackageName());
+    }
+
+    /** The types of the values that a value of the type is made of, such as both of an {@code Either<User, Role>}. */
+    private static Stream<Type> componentsOf(Type type) {
         if (type instanceof ParameterizedType parameterized) {
-            return Arrays.stream(parameterized.getActualTypeArguments()).anyMatch(JdaUserLookup::containsUser);
+            return Arrays.stream(parameterized.getActualTypeArguments());
         }
         if (type instanceof GenericArrayType array) {
-            return containsUser(array.getGenericComponentType());
+            return Stream.of(array.getGenericComponentType());
         }
-        return type instanceof Class<?> raw && (raw.isArray() ? containsUser(raw.getComponentType()) : raw == User.class);
+        return type instanceof Class<?> raw && raw.isArray() ? Stream.of(raw.getComponentType()) : Stream.empty();
     }
 
     // ---------------------------------------------------------------- asking Discord

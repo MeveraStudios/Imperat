@@ -26,9 +26,14 @@ import java.util.concurrent.TimeoutException;
  * command itself, such as with {@code imperat.execute(...)}, does parsing hold the calling thread until Discord
  * answers, for 5 seconds at most. Do not do that on a thread that JDA delivers events or answers on.</p>
  *
- * <p>The same wait is left in two cases that cannot be known beforehand: a {@code CompletableFuture<User>}
- * parameter fetches on the worker thread that completes it, and an ID that a command processor puts into the
- * input is fetched while parsing.</p>
+ * <p>A received command still waits while it is parsed if nothing shows beforehand that it needs the user:</p>
+ * <ul>
+ *   <li>A command processor or a {@code CommandPreProcessEvent} listener puts the ID into the input.</li>
+ *   <li>A type of your own gets the ID from elsewhere, neither from the input nor from a default value, and passes
+ *   it to this type. An example is a type that reads {@code owner} as the ID in the bot's settings.</li>
+ *   <li>A {@code DefaultValueProvider} names another user each time it is asked.</li>
+ * </ul>
+ * <p>A {@code CompletableFuture<User>} parameter waits as well, but on the worker thread that completes it.</p>
  */
 public final class UserArgument extends SimpleArgumentType<JdaCommandSource, User> {
 

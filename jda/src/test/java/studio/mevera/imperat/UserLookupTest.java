@@ -41,8 +41,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -179,6 +181,47 @@ final class UserLookupTest {
         assertThat(calls).isEmpty();
     }
 
+    // ---------------------------------------------------------------- failures before the command runs
+
+    @Test
+    void aFailingPermissionCheckReachesTheErrorHandler() throws Exception {
+        var imperat = textCommands(builder -> failingPermissionCheck(builder, () -> true), new Secret());
+
+        imperat.dispatchText(message("!secret <@" + MENTIONED + ">"));
+        assertThat(nextAnswer()).contains("handled db down");
+        imperat.dispatchText(message("!secret " + LEFT));
+        assertThat(nextAnswer()).contains("handled db down");
+
+        assertThat(answers).isEmpty();
+        assertThat(lookups).isEmpty();
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aFailingPermissionCheckOfACommandWithADefaultUserReachesTheErrorHandler() throws Exception {
+        var imperat = textCommands(builder -> failingPermissionCheck(builder, () -> true), new SecretOwner());
+
+        imperat.dispatchText(message("!secretowner"));
+
+        assertThat(nextAnswer()).contains("handled db down");
+        assertThat(lookups).isEmpty();
+    }
+
+    @Test
+    void aPermissionCheckThatFailsAfterTheLookupReachesTheErrorHandler() throws Exception {
+        var down = new AtomicBoolean();
+        var imperat = textCommands(builder -> failingPermissionCheck(builder, down::get), new Secret());
+
+        imperat.dispatchText(message("!secret " + LEFT + " " + OTHER));
+        assertThat(lookups).containsExactly(LEFT);
+        down.set(true);
+        answer(LEFT);
+
+        assertThat(nextAnswer()).contains("handled db down");
+        assertThat(answers.poll(200, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(calls).isEmpty();
+    }
+
     // ---------------------------------------------------------------- unknown users
 
     @Test
@@ -291,6 +334,71 @@ final class UserLookupTest {
     }
 
     @Test
+    void aDefaultUserThatIsKnownNeedsNoOtherThread() {
+        textCommands(new CachedOwner()).dispatchText(message("!cachedowner"));
+
+        assertThat(calls).containsExactly(new Call("cachedowner " + CACHED, Thread.currentThread()));
+    }
+
+    @Test
+    void aDefaultOfATypeThatDelegatesToTheUserTypeIsLookedUp() throws Exception {
+        var imperat = textCommands(builder -> builder.argType(Target.class, new TargetArgument(jda)), new Aim());
+
+        for (String command : List.of("fixed", "flag", "list", "provided", "providedlist")) {
+            long start = System.nanoTime();
+            imperat.dispatchText(message("!aim " + command));
+
+            assertThat(System.nanoTime() - start).as(command).isLessThan(TimeUnit.SECONDS.toNanos(4));
+            assertThat(lookups).as(command).containsExactly(OTHER);
+            assertThat(calls).as(command).isEmpty();
+            answer(OTHER);
+            assertThat(nextCall().received()).isEqualTo(command + " " + OTHER);
+            lookups.clear();
+            pending.clear();
+        }
+    }
+
+    @Test
+    void aDefaultUserOfATypeWithItsOwnDefaultIsLookedUp() throws Exception {
+        answer(OTHER);
+        var imperat = textCommands(builder -> builder.argType(Target.class, new TargetArgument(jda) {
+            @Override
+            public DefaultValueProvider getDefaultValueProvider() {
+                return DefaultValueProvider.of("user:" + OTHER);
+            }
+        }), new Look());
+
+        imperat.dispatchText(message("!look"));
+
+        Call call = nextCall();
+        assertThat(call.received()).isEqualTo("look " + OTHER);
+        assertThat(call.thread()).isNotSameAs(Thread.currentThread());
+    }
+
+    /** Defaults that can have no user are not read one more time. */
+    @Test
+    void otherDefaultsAreReadOnce() {
+        var parsed = new AtomicInteger();
+        var arenas = new SimpleArgumentType<JdaCommandSource, Arena>() {
+            @Override
+            public Arena parse(@NotNull CommandContext<JdaCommandSource> context, @NotNull Argument<JdaCommandSource> argument,
+                    @NotNull String input) {
+                parsed.incrementAndGet();
+                return new Arena(input);
+            }
+        };
+        NextTicket.LAST.set(0);
+        var imperat = textCommands(builder -> builder.argType(Arena.class, arenas), new Ticket());
+
+        imperat.dispatchText(message("!ticket"));
+        imperat.dispatchText(message("!ticket"));
+
+        assertThat(calls).containsExactly(
+                new Call("ticket 1 [1] lobby", Thread.currentThread()), new Call("ticket 2 [2] lobby", Thread.currentThread()));
+        assertThat(parsed).hasValue(2);
+    }
+
+    @Test
     void theHandlerStillGetsAFutureUserRightAway() throws Exception {
         textCommands(new Later()).dispatchText(message("!later " + LEFT));
 
@@ -376,6 +484,20 @@ final class UserLookupTest {
         return imperat;
     }
 
+    private static JdaConfigBuilder<JdaCommandSource> failingPermissionCheck(
+            JdaConfigBuilder<JdaCommandSource> builder, BooleanSupplier fails
+    ) {
+        return builder
+                       .permissionChecker((source, permission) -> {
+                           if ("secret".equals(permission) && fails.getAsBoolean()) {
+                               throw new IllegalStateException("db down");
+                           }
+                           return true;
+                       })
+                       .exceptionHandler(IllegalStateException.class,
+                               (failure, context) -> context.source().error("handled " + failure.getMessage()));
+    }
+
     private static User user(long id) {
         User user = mock(User.class);
         when(user.getIdLong()).thenReturn(id);
@@ -458,6 +580,16 @@ final class UserLookupTest {
         }
     }
 
+    @RootCommand("secretowner")
+    @Permission("secret")
+    public final class SecretOwner {
+
+        @Execute
+        public void secret(JdaCommandSource source, @Named("target") @Default("100000000000000002") User target) {
+            ran("secretowner");
+        }
+    }
+
     @RootCommand("many")
     public final class Many {
 
@@ -501,6 +633,89 @@ final class UserLookupTest {
         @Execute
         public void owner(JdaCommandSource source, @Named("target") @Default("100000000000000002") User target) {
             ran("owner " + target.getId());
+        }
+    }
+
+    @RootCommand("cachedowner")
+    public final class CachedOwner {
+
+        @Execute
+        public void owner(JdaCommandSource source, @Named("target") @Default("100000000000000003") User target) {
+            ran("cachedowner " + target.getId());
+        }
+    }
+
+    @RootCommand("aim")
+    public final class Aim {
+
+        @SubCommand("fixed")
+        public void fixed(JdaCommandSource source, @Named("t") @Default("user:100000000000000002") Target target) {
+            ran("fixed " + target.user().getId());
+        }
+
+        @SubCommand("flag")
+        public void flag(JdaCommandSource source, @Flag("at") @Default("user:100000000000000002") Target target) {
+            ran("flag " + target.user().getId());
+        }
+
+        @SubCommand("list")
+        public void list(JdaCommandSource source, @Named("t") @Default("user:100000000000000002") List<Target> targets) {
+            ran("list " + targets.get(0).user().getId());
+        }
+
+        @SubCommand("provided")
+        public void provided(JdaCommandSource source, @Named("t") @DefaultProvider(OtherTarget.class) Target target) {
+            ran("provided " + target.user().getId());
+        }
+
+        @SubCommand("providedlist")
+        public void providedList(JdaCommandSource source, @Named("t") @DefaultProvider(OtherTarget.class) List<Target> targets) {
+            ran("providedlist " + targets.get(0).user().getId());
+        }
+    }
+
+    public static final class OtherTarget implements DefaultValueProvider {
+
+        @Override
+        public <S extends CommandSource> String provide(ExecutionContext<S> context, Argument<S> parameter) {
+            return "user:" + OTHER;
+        }
+    }
+
+    @RootCommand("look")
+    public final class Look {
+
+        @Execute
+        public void look(JdaCommandSource source, @Named("t") @studio.mevera.imperat.annotations.types.Optional Target target) {
+            ran("look " + target.user().getId());
+        }
+    }
+
+    @RootCommand("ticket")
+    public final class Ticket {
+
+        @Execute
+        public void ticket(JdaCommandSource source, @Named("number") @DefaultProvider(NextTicket.class) int number,
+                @Flag("numbers") @DefaultProvider(SameTicket.class) List<Integer> numbers, @Flag("arena") @Default("lobby") Arena arena) {
+            ran("ticket " + number + " " + numbers + " " + arena.name());
+        }
+    }
+
+    public static final class NextTicket implements DefaultValueProvider {
+
+        static final AtomicInteger LAST = new AtomicInteger();
+
+        @Override
+        public <S extends CommandSource> String provide(ExecutionContext<S> context, Argument<S> parameter) {
+            return String.valueOf(LAST.incrementAndGet());
+        }
+    }
+
+    public static final class SameTicket implements DefaultValueProvider {
+
+        @Override
+        public <S extends CommandSource> String provide(ExecutionContext<S> context, Argument<S> parameter) {
+            return NextTicket.LAST.toString();
         }
     }
 
@@ -559,8 +774,12 @@ final class UserLookupTest {
 
     }
 
+    record Arena(String name) {
+
+    }
+
     /** Nothing tells from the outside that this type asks for a user. */
-    static final class TargetArgument extends SimpleArgumentType<JdaCommandSource, Target> {
+    static class TargetArgument extends SimpleArgumentType<JdaCommandSource, Target> {
 
         private final UserArgument users;
 
