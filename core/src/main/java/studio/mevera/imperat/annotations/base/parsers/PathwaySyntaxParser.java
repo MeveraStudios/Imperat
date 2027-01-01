@@ -302,8 +302,9 @@ public final class PathwaySyntaxParser<S extends CommandSource> {
         builder = elementParser.processedPathway(method, builder);
 
         if (withExecutor && executorMethod != null) {
-            builder = elementParser.finalizedPathway(executorMethod, owningCommand, builder);
+            // Before the shortcuts are made, which run the same as the pathway.
             builder.execute(MethodCommandExecutor.of(imperat, executorMethod));
+            builder = elementParser.finalizedPathway(executorMethod, owningCommand, builder);
         }
 
         // Build with owningCommand (e.g. "set") for execution context,

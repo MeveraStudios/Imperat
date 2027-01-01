@@ -56,7 +56,7 @@ final class VelocityBrigadierManager<S extends VelocityCommandSource> extends Ba
     }
 
     private static boolean knowsWhereCompletionsStart(CommandSource source) {
-        return source instanceof Player player && player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_13);
+        return source instanceof Player player && player.getProtocolVersion().compareTo(ProtocolVersion.MINECRAFT_1_13) >= 0;
     }
 
     private CompletableFuture<Suggestions> completeWord(CommandContext<CommandSource> context, SuggestionsBuilder arguments) {

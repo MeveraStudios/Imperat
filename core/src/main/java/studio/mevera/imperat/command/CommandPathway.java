@@ -319,16 +319,17 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
     }
 
     /**
-     * @return the coordinator for execution of the command
+     * @return the coordinator for execution of the command, {@code null} if it has none of its own. Then the
+     *         {@linkplain studio.mevera.imperat.ImperatConfig#getGlobalCommandCoordinator() global one} runs it.
      */
-    CommandCoordinator<S> getCoordinator();
+    @Nullable CommandCoordinator<S> getCoordinator();
 
     /**
      * Sets the command coordinator
      *
-     * @param commandCoordinator the coordinator to set
+     * @param commandCoordinator the coordinator to set, or {@code null} for the global one
      */
-    void setCoordinator(CommandCoordinator<S> commandCoordinator);
+    void setCoordinator(@Nullable CommandCoordinator<S> commandCoordinator);
 
     /**
      * Executes the usage's actions
@@ -403,7 +404,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         private CommandExecution<S> execution = CommandExecution.empty();
         private Description description = Description.EMPTY;
         private PermissionsData permission = PermissionsData.empty();
-        private CommandCoordinator<S> commandCoordinator = CommandCoordinator.sync();
+        private @Nullable CommandCoordinator<S> commandCoordinator;
         private @Nullable MethodElement methodElement;
         private @Nullable CooldownHandler<S> cooldownHandler;
         /** The handler made by {@link #cooldown}, also if a handler of the plugin has replaced or wrapped it since. */
@@ -436,7 +437,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
         }
 
 
-        public Builder<S> coordinator(CommandCoordinator<S> commandCoordinator) {
+        public Builder<S> coordinator(@Nullable CommandCoordinator<S> commandCoordinator) {
             this.commandCoordinator = commandCoordinator;
             return this;
         }
@@ -573,7 +574,7 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
             return impl;
         }
 
-        public CommandCoordinator<S> getCommandCoordinator() {
+        public @Nullable CommandCoordinator<S> getCommandCoordinator() {
             return commandCoordinator;
         }
 

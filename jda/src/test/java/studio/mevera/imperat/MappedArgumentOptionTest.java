@@ -74,6 +74,16 @@ final class MappedArgumentOptionTest {
         return new UserArgument(Mockito.mock(JDA.class));
     }
 
+    /** The type of the bot wins against the one Imperat brings along, in whatever way it is registered. */
+    @Test
+    void aTypeOfTheBotReplacesTheBuiltInOne() {
+        ArgumentType<JdaCommandSource, User> own = new UserArgument(Mockito.mock(JDA.class));
+        var changed = JdaImperat.builder(SlashInvoker.jda()).argType(User.class, own).build();
+
+        assertThat(changed.config().getArgumentType(User.class)).isSameAs(own);
+        assertThat(imperat.config().getArgumentType(User.class)).isInstanceOf(UserArgument.class);
+    }
+
     @ParameterizedTest
     @MethodSource("mappedTypes")
     void anArgumentKeepsTheOptionOfItsInput(ArgumentType<JdaCommandSource, ?> type, OptionType expected) {
