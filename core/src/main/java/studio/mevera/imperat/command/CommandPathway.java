@@ -319,7 +319,9 @@ public sealed interface CommandPathway<S extends CommandSource> extends Iterable
      * @return what a source has to do before this usage runs, {@code null} if it runs at once
      * @since 4.5.0
      */
-    @Nullable Confirmation getConfirmation();
+    default @Nullable Confirmation getConfirmation() {
+        return null;
+    }
 
     default boolean isDefault() {
         return getArguments().isEmpty();
