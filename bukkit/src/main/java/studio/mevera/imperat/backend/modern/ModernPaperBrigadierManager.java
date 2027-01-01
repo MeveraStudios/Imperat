@@ -63,6 +63,11 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
     }
 
     @Override
+    protected boolean isPlaceholder(@NotNull S source) {
+        return DataPackSender.isBehind(source);
+    }
+
+    @Override
     public @NotNull ArgumentType<?> getArgumentType(
             @NotNull Argument<S> imperatArgument
     ) {

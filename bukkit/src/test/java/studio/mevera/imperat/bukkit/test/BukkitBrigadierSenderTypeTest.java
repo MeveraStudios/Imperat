@@ -1,0 +1,436 @@
+package studio.mevera.imperat.bukkit.test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.mojang.brigadier.tree.CommandNode;
+import io.papermc.paper.brigadier.NullCommandSender;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.entity.Player;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import studio.mevera.imperat.BaseBrigadierManager;
+import studio.mevera.imperat.BukkitCommandSource;
+import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.annotations.types.Execute;
+import studio.mevera.imperat.annotations.types.Flag;
+import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.Named;
+import studio.mevera.imperat.annotations.types.Optional;
+import studio.mevera.imperat.annotations.types.PathwayCommand;
+import studio.mevera.imperat.annotations.types.Permission;
+import studio.mevera.imperat.annotations.types.RootCommand;
+import studio.mevera.imperat.annotations.types.SubCommand;
+import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.backend.modern.BukkitBrigadierManager;
+import studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager;
+import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandPathway;
+import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
+import studio.mevera.imperat.responses.BukkitResponseKey;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+/** Nobody is offered a command that only takes another kind of sender, neither by Brigadier nor by Imperat itself. */
+class BukkitBrigadierSenderTypeTest {
+
+    private ServerMock server;
+    private TestImperatPlugin plugin;
+    private BukkitImperat<BukkitCommandSource> imperat;
+    private PlayerMock player;
+    private CommandSender console;
+
+    @BeforeEach
+    void setUp() {
+        server = MockBukkit.mock();
+        plugin = MockBukkit.load(TestImperatPlugin.class);
+        imperat = BukkitImperat.builder(plugin)
+                          .sourceProvider(Account.class, source -> {
+                              throw new AssertionError("asked for an account to find out who sees a command");
+                          })
+                          .build();
+        player = server.addPlayer("Steve");
+        console = server.getConsoleSender();
+    }
+
+    @AfterEach
+    void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    private CommandNode<Object> tree(Object command) {
+        imperat.registerCommand(command);
+        return tree(command.getClass().getAnnotation(RootCommand.class).value()[0]);
+    }
+
+    private CommandNode<Object> tree(String command) {
+        return tree(command, ModernPaperBrigadierManager::new);
+    }
+
+    private CommandNode<Object> tree(
+            String command,
+            Function<BukkitImperat<BukkitCommandSource>, BaseBrigadierManager<BukkitCommandSource>> manager
+    ) {
+        return manager.apply(imperat).parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand(command)));
+    }
+
+    /** The nodes directly behind {@code path} that {@code sender} gets to see. */
+    private static List<String> visible(CommandNode<Object> root, CommandSender sender, String... path) {
+        CommandNode<Object> node = root;
+        for (String name : path) {
+            node = Objects.requireNonNull(node.getChild(name), name);
+        }
+        return node.getChildren().stream().filter(child -> child.canUse(sender)).map(CommandNode::getName).sorted().toList();
+    }
+
+    private List<String> completions(CommandSender sender, String line) {
+        return List.copyOf(new TreeSet<>(imperat.autoComplete(imperat.wrapSender(sender), line).join()));
+    }
+
+    public record Account(String owner) {
+    }
+
+    @RootCommand("party")
+    public static class Party {
+
+        @SubCommand("create")
+        public void create(Player player, @Named("name") @Suggest("friends") String name) {
+        }
+
+        @SubCommand("purge")
+        public void purge(ConsoleCommandSender console) {
+        }
+
+        @SubCommand("list")
+        public void list(BukkitCommandSource source) {
+        }
+
+        @SubCommand("info")
+        public void info(CommandSender sender) {
+        }
+
+        @SubCommand("bank")
+        public void bank(Account account) {
+        }
+    }
+
+    @Test
+    void subcommandsOfAnotherKindOfSenderAreHidden() {
+        var tree = tree(new Party());
+
+        assertEquals(List.of("bank", "info", "list", "purge"), visible(tree, console));
+        assertEquals(List.of("bank", "create", "info", "list"), visible(tree, player));
+    }
+
+    @Test
+    void theLegacyPaperTreeHidesThemToo() {
+        imperat.registerCommand(new Party());
+        var tree = tree("party", BukkitBrigadierManager::new);
+
+        assertEquals(List.of("arguments", "bank", "info", "list", "purge"), visible(tree, console));
+        assertEquals(List.of("arguments", "bank", "create", "info", "list"), visible(tree, player));
+    }
+
+    @Test
+    void imperatSuggestsTheSameSubcommands() {
+        var tree = tree(new Party());
+
+        for (CommandSender sender : List.of(console, player)) {
+            assertEquals(visible(tree, sender), completions(sender, "party "));
+        }
+        assertEquals(List.of("friends"), completions(player, "party create "));
+        assertEquals(List.of(), completions(console, "party create "));
+    }
+
+    @Test
+    void aHiddenCommandStillAnswersWhyItCannotBeUsed() {
+        imperat.config().getResponseRegistry().registerResponse(BukkitResponseKey.ONLY_CONSOLE, () -> "only console");
+        imperat.registerCommand(new Party());
+
+        imperat.execute(imperat.wrapSender(player), "party purge");
+
+        assertTrue(Objects.requireNonNull(player.nextMessage()).contains("only console"));
+    }
+
+    @RootCommand("heal")
+    public static class Heal {
+
+        @Execute
+        public void heal(Player player) {
+        }
+
+        @Execute
+        public void heal(BukkitCommandSource source, @Named("target") @Suggest("Steve") String target) {
+        }
+    }
+
+    @RootCommand("whois")
+    public static class Whois {
+
+        @SubCommand("user")
+        public void number(Player player, @Named("id") int id) {
+        }
+
+        @SubCommand("user")
+        public void name(ConsoleCommandSender console, @Named("id") int id, @Named("reason") String reason) {
+        }
+
+        @SubCommand("me")
+        public static class Me {
+
+            @Execute
+            public void me(Player player) {
+            }
+
+            @SubCommand("help")
+            public void help(BukkitCommandSource source) {
+            }
+        }
+    }
+
+    @Test
+    void oneOverloadThatTakesTheSenderIsEnough() {
+        assertEquals(List.of("target"), visible(tree(new Heal()), console));
+        assertEquals(List.of("Steve"), completions(console, "heal "));
+
+        var whois = tree(new Whois());
+        for (CommandSender sender : List.of(console, player)) {
+            assertEquals(List.of("me", "user"), visible(whois, sender));
+            assertEquals(List.of("id"), visible(whois, sender, "user"));
+            assertEquals(List.of("help"), visible(whois, sender, "me"));
+            assertEquals(List.of("me", "user"), completions(sender, "whois "));
+        }
+        assertEquals(List.of("reason"), visible(whois, console, "user", "id"));
+        assertEquals(List.of(), visible(whois, player, "user", "id"));
+    }
+
+    @RootCommand("vault")
+    public static class Vault {
+
+        @SubCommand("open")
+        @Permission("vault.open")
+        public void own(Player player) {
+        }
+
+        @SubCommand("open")
+        @Permission("vault.open.others")
+        public void other(ConsoleCommandSender console, @Named("owner") String owner) {
+        }
+    }
+
+    @Test
+    void thePermissionHasToBeForTheOverloadThatTakesTheSender() {
+        var tree = tree(new Vault());
+
+        player.addAttachment(plugin, "vault.open.others", true);
+        assertEquals(List.of(), visible(tree, player));
+        assertEquals(List.of(), completions(player, "vault "));
+
+        player.addAttachment(plugin, "vault.open", true);
+        assertEquals(List.of("open"), visible(tree, player));
+        assertEquals(List.of("open"), completions(player, "vault "));
+        assertEquals(List.of(), visible(tree, player, "open"));
+    }
+
+    @RootCommand("fly")
+    public static class Fly {
+
+        @Execute
+        public void fly(Player player) {
+        }
+    }
+
+    @RootCommand("maintenance")
+    public static class Maintenance {
+
+        @Execute
+        public void start(ConsoleCommandSender console) {
+        }
+    }
+
+    /** The console gets no tree. For it, a hidden root would only replace the answer by "unknown command". */
+    @Test
+    void aWholeCommandIsOnlyHiddenFromPlayers() {
+        var fly = tree(new Fly());
+        assertTrue(fly.canUse(player));
+        assertTrue(fly.canUse(console));
+
+        var maintenance = tree(new Maintenance());
+        assertFalse(maintenance.canUse(player));
+        assertTrue(maintenance.canUse(console));
+    }
+
+    @RootCommand("mail")
+    public static class Mail {
+
+        @SubCommand("send")
+        public void fromPlayer(
+                Player player,
+                @Optional @Named("receiver") @Suggest("Alex") String receiver,
+                @Flag("item") @Suggest("cake") String item,
+                @Flag("color") @Suggest("red") String color
+        ) {
+        }
+
+        @SubCommand("send")
+        public void fromConsole(ConsoleCommandSender console, @Flag("color") @Suggest("red") String color) {
+        }
+    }
+
+    @Test
+    void optionalArgumentsAndFlagsBelongToTheirHandler() {
+        imperat.registerCommand(new Mail());
+
+        assertEquals(List.of("-color", "-item", "Alex"), completions(player, "mail send "));
+        assertEquals(List.of("-color"), completions(console, "mail send "));
+        assertEquals(List.of("cake"), completions(player, "mail send -item "));
+        assertFalse(completions(console, "mail send -item ").contains("cake"));
+        assertEquals(List.of("red"), completions(console, "mail send -color "));
+
+        var tree = tree("mail");
+        assertEquals(List.of("flag", "receiver", "switch"), visible(tree, player, "send"));
+        assertEquals(List.of("flag", "switch"), visible(tree, console, "send"));
+    }
+
+    @RootCommand("note")
+    public static class Note {
+
+        @SubCommand("add")
+        public void write(Player player, @Optional @Named("text") @Greedy String text, @Switch("silent") boolean silent) {
+        }
+
+        @SubCommand("add")
+        public void paste(ConsoleCommandSender console, @Switch("silent") boolean silent) {
+        }
+    }
+
+    /** A client only gets the text, which takes the flags along. Whoever has no text needs the flags themselves. */
+    @Test
+    void flagsHaveNodesForTheSenderWithoutText() {
+        var tree = tree(new Note());
+
+        assertEquals(List.of("text"), visible(tree, player, "add"));
+        assertEquals(List.of("flag", "switch"), visible(tree, console, "add"));
+    }
+
+    @RootCommand("teleport")
+    public static class Teleport {
+
+        @Execute
+        public void number(Player player, @Optional @Named("id") Integer id) {
+        }
+
+        @Execute
+        public void name(ConsoleCommandSender console, @Optional @Named("name") String name) {
+            lastName = name;
+        }
+
+        private String lastName;
+    }
+
+    /** Imperat gives the word to the first optional argument, whichever overload that is from. */
+    @Test
+    void theFirstOptionalArgumentStaysForEveryOverloadThatHasOne() {
+        var teleport = new Teleport();
+        var tree = tree(teleport);
+
+        assertEquals(1, visible(tree, player).size());
+        assertEquals(visible(tree, player), visible(tree, console));
+
+        imperat.execute(imperat.wrapSender(console), "teleport spawn");
+        assertEquals("spawn", teleport.lastName);
+    }
+
+    public static class Pathways {
+
+        @PathwayCommand("stats offline <page>")
+        public void offline(OfflinePlayer player, int page) {
+        }
+
+        @PathwayCommand("stats all <page>")
+        public void all(BukkitCommandSource source, int page) {
+        }
+    }
+
+    @Test
+    void aTypeThatNothingProvidesIsHiddenFromSendersThatAreNotOne() {
+        imperat.registerCommand(new Pathways());
+        var tree = tree("stats");
+
+        assertEquals(List.of("all"), visible(tree, console));
+        assertEquals(List.of("all", "offline"), visible(tree, player));
+        assertEquals(List.of("all"), completions(console, "stats "));
+    }
+
+    @RootCommand("free")
+    @Permission("nobody.has.this")
+    public static class Free {
+
+        @SubCommand("fly")
+        public void fly(Player player) {
+        }
+
+        @SubCommand("stop")
+        public void stop(ConsoleCommandSender console) {
+        }
+    }
+
+    @Test
+    void ignoringPermissionsDoesNotIgnoreTheKindOfSender() {
+        imperat.registerCommand(new Free());
+        Objects.requireNonNull(imperat.getCommand("free")).setIgnoreACPermissions(true);
+        var tree = tree("free");
+
+        assertEquals(List.of("fly"), visible(tree, player));
+        assertEquals(List.of("stop"), visible(tree, console));
+        assertEquals(List.of("fly"), completions(player, "free "));
+        assertEquals(List.of("stop"), completions(console, "free "));
+    }
+
+    @Test
+    void commandsWithoutAMethodAreNeverHidden() {
+        imperat.registerSimpleCommand(
+                Command.create(imperat, "coded")
+                        .subCommand(Command.create(imperat, "run")
+                                            .pathway(CommandPathway.<BukkitCommandSource>builder()
+                                                             .arguments(Argument.required("word", ArgumentTypes.string()))
+                                                             .execute((source, context) -> source.asPlayer().closeInventory()))
+                                            .build())
+                        .build());
+        var tree = tree("coded");
+
+        for (CommandSender sender : List.of(console, player)) {
+            assertTrue(tree.canUse(sender));
+            assertEquals(List.of("run"), visible(tree, sender));
+            assertEquals(List.of("word"), visible(tree, sender, "run"));
+            assertEquals(List.of("run"), completions(sender, "coded "));
+        }
+    }
+
+    /** Paper reads the commands of a data pack before anyone runs them, and refuses a function with one it cannot read. */
+    @Test
+    void dataPacksMayContainCommandsOfEveryKindOfSender() {
+        imperat.registerCommand(new Party());
+        imperat.registerCommand(new Maintenance());
+
+        Stream.<Function<BukkitImperat<BukkitCommandSource>, BaseBrigadierManager<BukkitCommandSource>>>of(
+                ModernPaperBrigadierManager::new, BukkitBrigadierManager::new
+        ).forEach(manager -> {
+            assertTrue(tree("maintenance", manager).canUse(NullCommandSender.INSTANCE));
+            assertTrue(visible(tree("party", manager), NullCommandSender.INSTANCE).containsAll(List.of("create", "purge")));
+        });
+    }
+}

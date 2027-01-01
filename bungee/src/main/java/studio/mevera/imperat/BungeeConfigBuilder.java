@@ -15,6 +15,7 @@ import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.BungeePermissionChecker;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.BungeeResponseKey;
 import studio.mevera.imperat.type.ProxiedPlayerArgument;
 import studio.mevera.imperat.type.ServerInfoArgument;
@@ -112,12 +113,12 @@ public class BungeeConfigBuilder<S extends BungeeCommandSource>
 
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, BungeeCommandSource::origin);
-        config.registerSourceProvider(ProxiedPlayer.class, source -> {
+        config.registerSourceProvider(ProxiedPlayer.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(BungeeResponseKey.ONLY_PLAYER);
             }
             return source.asPlayer();
-        });
+        }));
     }
 
     private void registerBungeeResponses() {
