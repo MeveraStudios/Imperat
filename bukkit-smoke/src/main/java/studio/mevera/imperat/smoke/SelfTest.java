@@ -10,12 +10,15 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.backend.capability.BukkitCapability;
+import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.smoke.CommandRoute.Outcome;
 import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 /** Runs the test commands as the console, before and after a data reload, and reports what went wrong. */
@@ -67,6 +70,7 @@ final class SelfTest implements Listener {
         checkSuggestions(server, "execute run ", "-behind-execute-run");
         checkProviderSuggestions();
         checkPermission();
+        checkMessages();
         checkSenderType();
         checkOneQuestion("smoke");
         checkOneQuestion("smokefly");
@@ -158,6 +162,26 @@ final class SelfTest implements Listener {
                     () -> requireEquals(false, brigadier.showsSubcommand("smoke", "secret")));
         } finally {
             revoked.remove();
+        }
+    }
+
+    /** A message can depend on who receives it. */
+    private void checkMessages() {
+        Set<String> asked = new HashSet<>();
+        imperat.config().setResponseContentResolver((key, context, defaultText) -> {
+            asked.add(key.getKey() + " for " + context.source().name());
+            return null;
+        });
+        try {
+            for (CommandRoute route : routes) {
+                report.check("message-for-source/" + route.name(), () -> {
+                    asked.clear();
+                    route.run("smoke warp nowhere");
+                    requireEquals(Set.of(ResponseKey.UNKNOWN_VALUE.getKey() + " for " + Bukkit.getConsoleSender().getName()), asked);
+                });
+            }
+        } finally {
+            imperat.config().setResponseContentResolver((key, context, defaultText) -> null);
         }
     }
 

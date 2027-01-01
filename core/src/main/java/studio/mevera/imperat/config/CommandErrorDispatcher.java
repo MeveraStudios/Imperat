@@ -10,6 +10,7 @@ import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.internal.FutureFailures;
 import studio.mevera.imperat.exception.CommandExceptionHandler;
 import studio.mevera.imperat.exception.SelfHandlingException;
+import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.util.ImperatDebugger;
 
 /**
@@ -24,8 +25,8 @@ import studio.mevera.imperat.util.ImperatDebugger;
  *       {@link SelfHandlingException}s. The walk ends at the failure of a future
  *       argument that the source has already been told about.</li>
  *   <li>Fallback: prints the throwable via the configured
- *       {@link ThrowablePrinter} <em>and</em> sends the configured
- *       generic message to the source via {@link CommandSource#error}
+ *       {@link ThrowablePrinter} <em>and</em> sends the generic
+ *       {@link ResponseKey#UNHANDLED_EXCEPTION} response to the source
  *       so that the raw throwable never leaks to the player.</li>
  * </ol>
  *
@@ -61,7 +62,7 @@ public final class CommandErrorDispatcher<S extends CommandSource> {
             return true;
         }
         printer.print(throwable);
-        context.source().error(context.imperatConfig().getUnhandledExceptionMessage());
+        context.imperatConfig().getResponseRegistry().sendResponse(ResponseKey.UNHANDLED_EXCEPTION, context, null);
         return true;
     }
 

@@ -369,15 +369,15 @@ class SenderTypeSuggestionTest {
     }
 
     @Test
-    void whoeverHasTheOptionalArgumentGetsTheSameAsBefore() {
+    void whoeverHasTheOptionalArgumentGetsTheSubcommandToo() {
         imperat.registerCommand(new Backup());
         imperat.registerCommand(new Diary());
 
         assertThat(complete(console, "backup ")).containsExactlyInAnyOrder("update", "list", "show", "drop", "-silent");
-        assertThat(complete(console, "backup list ")).containsExactly("-silent");
+        assertThat(complete(console, "backup list ")).containsExactlyInAnyOrder("-silent", "-all");
         assertThat(complete(console, "backup update -")).containsExactly("-silent");
         assertThat(complete(player, "diary ")).contains("dear diary", "list", "show", "drop", "-silent");
-        assertThat(complete(player, "diary list ")).containsExactly("-silent");
+        assertThat(complete(player, "diary list ")).containsExactlyInAnyOrder("-silent", "-all");
     }
 
     @RootCommand("region")

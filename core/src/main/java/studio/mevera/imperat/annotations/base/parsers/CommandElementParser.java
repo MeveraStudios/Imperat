@@ -171,7 +171,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             }
             String[] values = config.replacePlaceholders(ann.value());
 
-            currentCommand = Command.create(imperat, null, 0, values[0])
+            currentCommand = Command.create(imperat, null, 0, values[0], clazz)
                                      .aliases(Arrays.asList(values).subList(1, values.length))
                                      .supressPermissionsForAutoCompletion(ann.skipSuggestionsChecks())
                                      .build();
@@ -193,7 +193,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             verifyAttachmentNodeExistsInParent(parent, ann.attachTo(), ann.value()[0]);
 
             String[] values = config.replacePlaceholders(ann.value());
-            currentCommand = Command.create(imperat, parent, 0, values[0])
+            currentCommand = Command.create(imperat, parent, 0, values[0], clazz)
                                      .aliases(Arrays.asList(values).subList(1, values.length))
                                      .build();
         } else {
@@ -543,7 +543,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                 );
             }
             String[] values = config.replacePlaceholders(ann.value());
-            command = Command.create(imperat, null, 0, values[0])
+            command = Command.create(imperat, null, 0, values[0], method)
                            .aliases(Arrays.asList(values).subList(1, values.length))
                            .supressPermissionsForAutoCompletion(ann.skipSuggestionsChecks())
                            .build();
@@ -558,7 +558,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
                 );
             }
             String[] values = config.replacePlaceholders(ann.value());
-            command = Command.create(imperat, parent, 0, values[0])
+            command = Command.create(imperat, parent, 0, values[0], method)
                               .aliases(Arrays.asList(values).subList(1, values.length))
                               .build();
         } else if (method.isAnnotationPresent(PathwayCommand.class)) {
@@ -569,7 +569,7 @@ public class CommandElementParser<S extends CommandSource> extends CommandClassP
             for (String syntax : ann.value()) {
                 List<String> cmdNames = PathwaySyntaxParser.rootNames(syntax);
 
-                Command<S> builtRoot = Command.create(imperat, cmdNames.get(0))
+                Command<S> builtRoot = Command.create(imperat, cmdNames.get(0), method)
                                               .aliases(cmdNames.subList(1, cmdNames.size()))
                                               .supressPermissionsForAutoCompletion(ann.suppressPermissionCheckDuringAutoCompletion())
                                               .build();

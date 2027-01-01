@@ -253,7 +253,7 @@ class BukkitBrigadierOptionalGreedyFlagsTest {
             "'ban bob -silent -days=5'   | -days=50",
             "'ban bob -days=5 '          | -silent,hacking,spam and eggs",
             "'ban -silent bob '          | -days,hacking,spam and eggs",
-            "'note '                     | 1,11,bye,hello you,help",
+            "'note '                     | -days,-silent,1,11,bye,hello you,help",
             "'note -silent '             | -days,1,11,bye,hello you,help",
             "'note -silent 1'            | 11",
             "'note -silent he'           | hello you,help",

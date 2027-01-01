@@ -43,6 +43,9 @@ import studio.mevera.imperat.annotations.types.Shortcut;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.Switch;
+import studio.mevera.imperat.exception.UnknownPlayerException;
+import studio.mevera.imperat.responses.MinestomResponseKey;
+import studio.mevera.imperat.responses.ResponseKey;
 
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
@@ -144,6 +147,50 @@ final class MinestomImperatTest {
         execute(console, "homes");
 
         assertThat(toConsole).containsExactly(Component.text("No homes yet"));
+    }
+
+    @Test
+    void theMessageForAnUnknownPlayerCanBeChanged() {
+        imperat.registerCommand(new FindCommand());
+
+        execute(console, "find Ann");
+        imperat.config().setResponseContentResolver((key, context, defaultText) ->
+                key.getKey().equals(MinestomResponseKey.UNKNOWN_PLAYER.getKey()) ? "%input% ist nicht da" : null);
+        execute(console, "find Ann");
+
+        assertThat(toConsole).containsExactly(
+                Component.text("A player with the name 'Ann' is not online.", NamedTextColor.RED),
+                Component.text("Ann ist nicht da", NamedTextColor.RED));
+    }
+
+    @Test
+    void textsThatAreSetOnTheBuilderReplaceThoseOfMinestom() {
+        var texts = MinestomImperat.builder(MinecraftServer.process())
+                            .contextualResponse(ResponseKey.INVALID_BOOLEAN,
+                                    context -> context.source().isConsole() ? "'%input%' ist weder wahr noch falsch" : null)
+                            .response(MinestomResponseKey.INVALID_COLOR, () -> "Keine Farbe: %input%")
+                            .build();
+        texts.registerCommand(new LampCommand());
+        var ann = new TestPlayer("Ann");
+
+        texts.execute(texts.wrapSender(console), "lamp maybe");
+        texts.execute(texts.wrapSender(ann), "lamp maybe");
+
+        assertThat(toConsole).extracting(MinestomImperatTest::textOf).containsExactly("'maybe' ist weder wahr noch falsch");
+        assertThat(ann.messages).extracting(MinestomImperatTest::textOf).containsExactly("Invalid boolean 'maybe'");
+        assertThat(defaultTextOf(texts, MinestomResponseKey.INVALID_COLOR)).isEqualTo("Keine Farbe: %input%");
+        texts.unregisterAllCommands();
+    }
+
+    @Test
+    void theTypesOfMinestomBringTheirTexts() {
+        assertThat(defaultTextOf(imperat, MinestomResponseKey.INVALID_COLOR)).isEqualTo("Invalid color '%input%'");
+        assertThat(defaultTextOf(imperat, ResponseKey.INVALID_ENUM)).isEqualTo("Invalid enum value '%input%'");
+    }
+
+    private static String defaultTextOf(MinestomImperat<MinestomCommandSource> imperat, ResponseKey key) {
+        var context = imperat.config().getContextFactory().createDummyContext(imperat);
+        return imperat.config().getResponseRegistry().getResponse(key).getText(context, null);
     }
 
     @Test
@@ -383,6 +430,24 @@ final class MinestomImperatTest {
 
     private static String textOf(Component message) {
         return ((TextComponent) message).content();
+    }
+
+    @RootCommand("find")
+    public static final class FindCommand {
+
+        @Execute
+        public void find(MinestomCommandSource source, @Named("name") String name) throws UnknownPlayerException {
+            throw new UnknownPlayerException(name);
+        }
+    }
+
+    @RootCommand("lamp")
+    public static final class LampCommand {
+
+        @Execute
+        public void lamp(MinestomCommandSource source, @Named("on") boolean on) {
+            source.reply("on: " + on);
+        }
     }
 
     private static final class RecordingConsole extends ConsoleSender {

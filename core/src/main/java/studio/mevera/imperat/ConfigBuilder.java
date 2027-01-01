@@ -1,6 +1,7 @@
 package studio.mevera.imperat;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.base.AnnotationReplacer;
 import studio.mevera.imperat.annotations.base.InstanceFactory;
 import studio.mevera.imperat.command.CommandCoordinator;
@@ -12,6 +13,7 @@ import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
 import studio.mevera.imperat.command.cooldown.CooldownHandler;
 import studio.mevera.imperat.command.cooldown.CooldownStorage;
 import studio.mevera.imperat.command.returns.ReturnResolver;
+import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.internal.ContextFactory;
 import studio.mevera.imperat.events.EventBus;
@@ -23,7 +25,9 @@ import studio.mevera.imperat.providers.DependencySupplier;
 import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.responses.Response;
+import studio.mevera.imperat.responses.ResponseContentResolver;
 import studio.mevera.imperat.responses.ResponseKey;
+import studio.mevera.imperat.responses.ResponseRegistry;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
@@ -121,7 +125,8 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     /**
      * Sets the generic message sent to the command source when no
-     * exception handler claims a thrown throwable.
+     * exception handler claims a thrown throwable. A response that is registered for
+     * {@link ResponseKey#UNHANDLED_EXCEPTION} replaces it.
      *
      * @param message the generic error message
      * @return the current builder instance for chaining
@@ -138,6 +143,53 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
 
     public B response(ResponseKey key, Supplier<String> contentSupplier, String... placeholders) {
         config.getResponseRegistry().registerResponse(key, contentSupplier, placeholders);
+        return (B) this;
+    }
+
+    /**
+     * Registers a text that depends on who receives it:
+     * <pre>{@code
+     * builder.contextualResponse(ResponseKey.INVALID_NUMBER_FORMAT,
+     *         context -> translations.get(context.source(), "invalid.number"));
+     * }</pre>
+     *
+     * <p>Without this setting for a key, its text is the same for everyone. To translate all responses in one place, use
+     * {@link #responseContentResolver} instead. If a key has both, the resolver gets the text of this function and has
+     * the last word.</p>
+     *
+     * @param key          the key of the response
+     * @param content      computes the text from the context of the command. If it returns {@code null} or fails, the
+     *                     source gets the last text that was registered for the key with a {@link Supplier}.
+     * @param placeholders the placeholders that the text may use. Those of the response that is replaced are always
+     *                     possible.
+     * @return the current builder instance for chaining
+     * @see ResponseRegistry#registerContextualResponse(ResponseKey, Function, String...)
+     * @since 4.5.0
+     */
+    public B contextualResponse(
+            @NotNull ResponseKey key,
+            @NotNull Function<? super CommandContext<S>, @Nullable String> content,
+            String... placeholders
+    ) {
+        config.getResponseRegistry().registerContextualResponse(key, content, placeholders);
+        return (B) this;
+    }
+
+    /**
+     * Sets what decides the text of every response, those of Imperat and your own:
+     * <pre>{@code
+     * builder.responseContentResolver((key, context, defaultText) ->
+     *         translations.find(context.source(), key.getKey())); // null if there is no translation
+     * }</pre>
+     *
+     * <p>It gets what is registered for the key as the default text, and has the last word.</p>
+     *
+     * @param resolver returns the text to use, or {@code null} for the default text
+     * @return the current builder instance for chaining
+     * @since 4.5.0
+     */
+    public B responseContentResolver(@NotNull ResponseContentResolver<S> resolver) {
+        config.setResponseContentResolver(resolver);
         return (B) this;
     }
 

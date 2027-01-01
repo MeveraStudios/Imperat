@@ -256,18 +256,32 @@ public final class TreeParser<S extends CommandSource> {
             );
         }
 
+        int before = candidates.size();
+        Failed failure = null;
+        if (node.readsSubcommandAsOptional(parsed)) {
+            // As at the root, the same word may run the subcommand.
+            int afterOptionals = stream.getRawIndex();
+            stream.setRawIndex(saved);
+            ParsedNode<S> upToSubcommand = node.parseUpToSubcommand(stream);
+            if (upToSubcommand != null) {
+                path.add(upToSubcommand);
+                failure = exploreChildren(node, stream, path, candidates, null);
+                path.remove(path.size() - 1);
+            }
+            stream.setRawIndex(afterOptionals);
+        }
+
         path.add(parsed);
         int afterParse = stream.getRawIndex();
-        Failed failure = null;
         if (node.isLeaf() || !stream.hasNext()) {
             addExecutionCandidates(node, stream, path, candidates, afterParse,
                     !node.isLeaf() || allowsLeafPartialCandidate(node));
         } else {
-            failure = exploreChildren(node, stream, path, candidates, null);
+            failure = exploreChildren(node, stream, path, candidates, failure);
         }
         path.remove(path.size() - 1);
         stream.setRawIndex(saved);
-        return failure;
+        return candidates.size() == before ? failure : null;
     }
 
     // Keep registration order for ties. A successful sibling rescues any

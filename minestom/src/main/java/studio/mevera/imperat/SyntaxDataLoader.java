@@ -27,6 +27,7 @@ import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.permissions.PermissionHolder;
 import studio.mevera.imperat.responses.MinestomResponseKey;
 import studio.mevera.imperat.responses.ResponseKey;
+import studio.mevera.imperat.responses.ResponseRegistry;
 import studio.mevera.imperat.util.priority.Priority;
 
 import java.lang.reflect.Type;
@@ -185,7 +186,6 @@ final class SyntaxDataLoader {
     }
 
     public static <T> void migrateToImperatTypeData(MinestomImperat imperat) {
-        var responseRegistry = imperat.config().getResponseRegistry();
         typeData.forEach((type, argData)-> {
             MinestomArgumentType<T> imperatArgType = new MinestomArgumentType<>(
                     argData.minestomType(),
@@ -193,12 +193,16 @@ final class SyntaxDataLoader {
                     argData.numberOfArgsToConsume()
             );
             imperat.config().getArgumentTypeRegistry().registerResolver(type, () -> imperatArgType, argData.priority());
-            responseRegistry.registerResponse(
-                    argData.responseKey(),
-                    argData.responseMessage(),
-                    argData.responsePlaceholders()
-            );
         });
+    }
+
+    /** Has to happen before the user sets texts of their own, which would be replaced otherwise. */
+    static void registerDefaultResponses(ResponseRegistry responseRegistry) {
+        typeData.values().forEach(argData -> responseRegistry.registerResponse(
+                argData.responseKey(),
+                argData.responseMessage(),
+                argData.responsePlaceholders()
+        ));
     }
 
     static CommandExecutor loadExecutor(MinestomImperat imperat) {

@@ -11,12 +11,15 @@ import studio.mevera.imperat.exception.InvalidSyntaxException;
 import studio.mevera.imperat.exception.PermissionDeniedException;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.permissions.PermissionHolder;
+import studio.mevera.imperat.placeholders.PlaceholderDataProvider;
+import studio.mevera.imperat.responses.ResponseKey;
 import studio.mevera.imperat.responses.ResponseRegistry;
 import studio.mevera.imperat.util.ImperatDebugger;
 import studio.mevera.imperat.util.UsageFormatting;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Stores the {@link CommandExceptionHandler}s registered for a given source
@@ -33,7 +36,7 @@ public final class ErrorHandlerRegistry<S extends CommandSource> {
      * Construct a registry pre-populated with the framework's default
      * handlers (invalid syntax, permission denied, response-driven exceptions,
      * event errors). The caller-owned {@link ResponseRegistry} is used to
-     * resolve {@link ResponseException}s at handle time. Unhandled throwables
+     * look up their messages at handle time. Unhandled throwables
      * are surfaced via the configured unhandled-exception fallback in
      * {@code CommandErrorDispatcher} — they no longer leak raw messages to the
      * source.
@@ -74,8 +77,8 @@ public final class ErrorHandlerRegistry<S extends CommandSource> {
 
     private void installFrameworkDefaults(@NotNull ResponseRegistry responseRegistry) {
         register(InvalidSyntaxException.class, (exception, ctx) -> {
-            String invalidUsageFormat = exception.getInvalidUsage();
-            ctx.source().error("Invalid command usage: '" + invalidUsageFormat + "'");
+            CompletableFuture<Void> sent = responseRegistry.sendResponse(ResponseKey.INVALID_SYNTAX, ctx,
+                    PlaceholderDataProvider.createDefault().with("invalid_usage", exception.getInvalidUsage()));
 
             CommandPathway<?> closestUsage = exception.getClosestUsage();
             if (closestUsage != null) {
@@ -84,30 +87,29 @@ public final class ErrorHandlerRegistry<S extends CommandSource> {
                         ctx.getRootCommandLabelUsed(),
                         closestUsage
                 );
-                ctx.source().error("You probably meant '" + closestUsageFormat + "'");
+                sent.thenRun(() -> responseRegistry.sendResponse(ResponseKey.CLOSEST_USAGE, ctx,
+                        PlaceholderDataProvider.createDefault().with("closest_usage", closestUsageFormat)));
             }
         });
 
         register(PermissionDeniedException.class, (exception, context) -> {
             String pathwayFormatted = CommandPathway.format(exception.getLabel(), exception.getExecutingPathway());
-            String message = "You don't have permission to execute: '" + pathwayFormatted + "'";
             String deniedTarget = formatPermissionHolder(exception.getPermissionIssuer());
-            if (deniedTarget != null && !deniedTarget.isBlank()) {
-                message += " (denied by " + deniedTarget + ")";
-            }
-            context.source().error(message);
+            boolean targetKnown = deniedTarget != null && !deniedTarget.isBlank();
+            responseRegistry.sendResponse(ResponseKey.PERMISSION_DENIED, context,
+                    PlaceholderDataProvider.createDefault()
+                            .with("usage", pathwayFormatted)
+                            .with("denied_by", targetKnown ? deniedTarget : "")
+                            .with("extra_msg", targetKnown ? " (denied by " + deniedTarget + ")" : ""));
         });
 
         register(studio.mevera.imperat.exception.DuplicateFlagException.class, (exception, context) -> {
-            context.source().error("Flag '" + exception.getFlagName()
-                                           + "' was supplied more than once. Each flag may only appear once per command.");
+            responseRegistry.sendResponse(ResponseKey.DUPLICATE_FLAG, context,
+                    PlaceholderDataProvider.createDefault().with("flag", exception.getFlagName()));
         });
 
         register(ResponseException.class, (exception, context) -> {
-            var response = responseRegistry.getResponse(exception.getResponseKey());
-            if (response != null) {
-                response.sendContent(context, exception.getPlaceholderDataProvider());
-            }
+            responseRegistry.sendResponse(exception.getResponseKey(), context, exception.getPlaceholderDataProvider());
         });
 
         register(EventException.class, (ex, ctx) -> {
