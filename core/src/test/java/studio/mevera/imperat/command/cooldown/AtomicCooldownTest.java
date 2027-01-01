@@ -122,4 +122,19 @@ class AtomicCooldownTest {
 
         assertThat(handler.getLastTimeExecuted(idle)).isEmpty();
     }
+
+    /** Adding such a cooldown to a date fails. It is how a command that may be used once can be declared. */
+    @Test
+    void aCooldownMayLastForever() {
+        CooldownHandler<TestCommandSource> once =
+                new DefaultCooldownHandler<>(new CooldownRecord(Long.MAX_VALUE, TimeUnit.SECONDS, null), clock);
+        var source = source("alex", UUID.randomUUID());
+        var first = clock.instant();
+        assertThat(once.tryAcquire(source)).isEmpty();
+
+        clock.advance(Duration.ofDays(3650));
+
+        assertThat(once.tryAcquire(source)).contains(first);
+        assertThat(once.hasCooldown(source)).isTrue();
+    }
 }
