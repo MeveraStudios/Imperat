@@ -18,6 +18,11 @@ final class BenchmarkImperat extends BaseImperat<BenchmarkSource> {
         return new Builder().build();
     }
 
+    /** Computes suggestions on the thread that asks for them. */
+    static BenchmarkImperat createCompletingOnCallingThread() {
+        return new Builder().suggestionExecutor(Runnable::run).build();
+    }
+
     @Override
     public BenchmarkSource createDummySender() {
         return new BenchmarkSource();

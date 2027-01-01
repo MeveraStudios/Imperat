@@ -29,6 +29,8 @@ import studio.mevera.imperat.providers.DependencySupplier;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /**
  * The {@code ImperatConfig} interface defines the core configuration and interaction points
@@ -442,6 +444,27 @@ public sealed interface ImperatConfig<S extends CommandSource> extends ResolverR
     CommandCoordinator<S> getGlobalCommandCoordinator();
 
     void setGlobalCommandCoordinator(CommandCoordinator<S> commandCoordinator);
+
+    /**
+     * @return where Imperat computes suggestions. By default, this is the executor that {@link CompletableFuture}
+     *         uses itself, which normally is the common pool.
+     * @see ConfigBuilder#suggestionExecutor(Executor)
+     * @since 4.5.0
+     */
+    default @NotNull Executor getSuggestionExecutor() {
+        return new CompletableFuture<>().defaultExecutor();
+    }
+
+    /**
+     * Sets where Imperat computes suggestions, also for the commands that already exist.
+     *
+     * @param suggestionExecutor the executor to use
+     * @see ConfigBuilder#suggestionExecutor(Executor)
+     * @since 4.5.0
+     */
+    default void setSuggestionExecutor(@NotNull Executor suggestionExecutor) {
+        throw new UnsupportedOperationException("This config has no suggestion executor");
+    }
 
     /**
      * @return where cooldowns are kept, {@code null} while each pathway keeps its own in memory

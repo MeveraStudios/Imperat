@@ -3,6 +3,7 @@ package studio.mevera.imperat.providers;
 import org.jetbrains.annotations.ApiStatus;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.SuggestionTasks;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -40,7 +41,8 @@ public interface SuggestionProvider<S extends CommandSource> {
 
 
     /**
-     * Provides the suggestions right away, on the thread that completes the command.
+     * Provides the suggestions right away, on the thread that completes the command. Which one that is can be changed
+     * with {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}.
      *
      * @param context   the context for suggestions
      * @param argument the argument of the value to complete
@@ -61,13 +63,14 @@ public interface SuggestionProvider<S extends CommandSource> {
      * completion ask for it on the main thread. Do not let the future depend on a task that runs on that thread, the
      * server would wait for itself.</p>
      *
-     * <p>By default, this runs {@link #provide} on another thread.</p>
+     * <p>By default, this runs {@link #provide} on the executor that was set with
+     * {@link studio.mevera.imperat.ConfigBuilder#suggestionExecutor}, which is another thread if none was set.</p>
      *
      * @param context   the context for suggestions
      * @param parameter the argument of the value to complete
      * @return the future suggestions of the current argument
      */
     default CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> parameter) {
-        return CompletableFuture.supplyAsync(() -> provide(context, parameter));
+        return SuggestionTasks.start(context == null ? null : context.imperatConfig(), () -> provide(context, parameter));
     }
 }
