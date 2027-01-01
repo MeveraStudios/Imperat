@@ -9,7 +9,7 @@ val baseVersion = "4.5.0"
 // The release that checkApiCompatibility compares the public API with. Raise it to the latest release, and empty
 // gradle/accepted-api-breaks.txt, once that release is on Maven Central: not earlier, or the check cannot download it
 // and the release build fails.
-extra["apiBaselineVersion"] = "4.1.1"
+extra["apiBaselineVersion"] = "4.5.0"
 
 val releaseSnapshots = true
 val isSnapshot = System.getenv("SNAPSHOT_BUILD") == "true"
