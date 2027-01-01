@@ -39,6 +39,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -263,7 +264,7 @@ final class TestClient {
         String parser = node.parser.name();
         return (ArgumentType<Object>) (ArgumentType<?>) switch (parser) {
             case "BOOL" -> BoolArgumentType.bool();
-            case "INTEGER" -> IntegerArgumentType.integer();
+            case "INTEGER" -> integerType(node.properties);
             case "LONG" -> LongArgumentType.longArg();
             case "FLOAT" -> FloatArgumentType.floatArg();
             case "DOUBLE" -> DoubleArgumentType.doubleArg();
@@ -278,6 +279,16 @@ final class TestClient {
             case "VEC3", "BLOCK_POS" -> new MinecraftType(parser, 3);
             default -> new MinecraftType(parser, 1);
         };
+    }
+
+    private static IntegerArgumentType integerType(List<Byte> properties) {
+        ByteBuffer buffer = ByteBuffer.allocate(properties.size());
+        properties.forEach(buffer::put);
+        buffer.flip();
+        byte limits = buffer.get();
+        int min = (limits & 1) == 0 ? Integer.MIN_VALUE : buffer.getInt();
+        int max = (limits & 2) == 0 ? Integer.MAX_VALUE : buffer.getInt();
+        return IntegerArgumentType.integer(min, max);
     }
 
     /** Stands for the types that only Minecraft has. Offers the name of the parser for what the client would list. */

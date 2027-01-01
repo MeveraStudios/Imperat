@@ -1,14 +1,12 @@
 package studio.mevera.imperat;
 
-import static studio.mevera.imperat.SyntaxDataLoader.loadCondition;
 import static studio.mevera.imperat.SyntaxDataLoader.loadExecutor;
 
 import net.minestom.server.command.builder.Command;
-import net.minestom.server.command.builder.condition.CommandCondition;
-import net.minestom.server.command.builder.condition.Conditions;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.tree.Node;
+import studio.mevera.imperat.permissions.PermissionHolder;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -61,27 +59,34 @@ final class InternalMinestomCommand<S extends MinestomCommandSource> extends Com
 
         var syntaxes = new SyntaxTree(imperat, path, subcommands);
         for (var usage : imperatCommand.getDedicatedPathways()) {
-            addSyntaxes(syntaxes, loadCondition(imperat, usage), usage.getArguments(), usage);
+            syntaxes.add(List.of(usage), usage.getArguments(), hasFlags(usage));
         }
-        behindArguments.forEach(sub -> addBehindArguments(syntaxes, sub));
+        behindArguments.forEach(sub -> addBehindArguments(syntaxes, sub, List.of()));
+        syntaxes.publish(this, loadExecutor(imperat));
     }
 
-    /** A subcommand of Minestom can only follow its parent, so one that is attached to an argument becomes a syntax. */
-    private void addBehindArguments(SyntaxTree syntaxes, studio.mevera.imperat.command.Command<S> sub) {
+    /**
+     * A subcommand of Minestom can only follow its parent, so one that is attached to an argument becomes a syntax.
+     *
+     * @param parents the subcommands that it follows, without the one that Minestom knows
+     */
+    private void addBehindArguments(SyntaxTree syntaxes, studio.mevera.imperat.command.Command<S> sub, List<PermissionHolder> parents) {
         List<Argument<S>> path = pathTo(sub);
-        addSyntaxes(syntaxes, loadCondition(imperat, sub), path, sub.getDefaultPathway());
+        List<PermissionHolder> holders = with(parents, sub);
+        syntaxes.add(holders, path, hasFlags(sub.getDefaultPathway()));
         for (var usage : sub.getDedicatedPathways()) {
-            var condition = Conditions.all(loadCondition(imperat, sub), loadCondition(imperat, usage));
-            addSyntaxes(syntaxes, condition, Stream.concat(path.stream(), usage.getArguments().stream()).toList(), usage);
+            var arguments = Stream.concat(path.stream(), usage.getArguments().stream()).toList();
+            syntaxes.add(with(holders, usage), arguments, hasFlags(usage));
         }
-        new LinkedHashSet<>(sub.getSubCommands()).forEach(nested -> addBehindArguments(syntaxes, nested));
+        new LinkedHashSet<>(sub.getSubCommands()).forEach(nested -> addBehindArguments(syntaxes, nested, holders));
     }
 
-    private void addSyntaxes(SyntaxTree syntaxes, CommandCondition condition, List<Argument<S>> arguments, CommandPathway<S> usage) {
-        boolean hasFlags = !usage.getFlagExtractor().getRegisteredFlags().isEmpty();
-        for (var syntax : syntaxes.add(arguments, hasFlags)) {
-            addConditionalSyntax(condition, loadExecutor(imperat), syntax);
-        }
+    private static List<PermissionHolder> with(List<PermissionHolder> holders, PermissionHolder next) {
+        return Stream.concat(holders.stream(), Stream.of(next)).toList();
+    }
+
+    private static boolean hasFlags(CommandPathway<?> usage) {
+        return !usage.getFlagExtractor().getRegisteredFlags().isEmpty();
     }
 
     /** What has to be typed behind this command to get to {@code sub}, including {@code sub} itself. */

@@ -8,6 +8,7 @@ import net.minestom.server.command.builder.Command;
 import net.minestom.server.command.builder.arguments.ArgumentType;
 import net.minestom.server.command.builder.suggestion.SuggestionEntry;
 import net.minestom.server.coordinate.Point;
+import net.minestom.server.event.player.PlayerPacketEvent;
 import net.minestom.server.item.ItemStack;
 import net.minestom.server.listener.TabCompleteListener;
 import org.junit.jupiter.api.AfterEach;
@@ -169,6 +170,20 @@ final class PlayerCommandTest {
         } finally {
             other.unregisterAllCommands();
         }
+    }
+
+    @Test
+    void stopsListeningWithItsLastCommand() {
+        var questions = MinecraftServer.getGlobalEventHandler().getHandle(PlayerPacketEvent.class);
+        imperat.registerCommand(new MoveCommand());
+
+        imperat.unregisterCommand("warp");
+        assertThat(questions.hasListener()).isTrue();
+        imperat.unregisterAllCommands();
+        assertThat(questions.hasListener()).isFalse();
+
+        imperat.registerCommand(warp);
+        assertThat(client.completions("/warp set s")).containsExactly("spawn");
     }
 
     /** For those who ask Minestom itself, such as a console with completions. */

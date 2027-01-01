@@ -92,6 +92,9 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
         if (nativeCommand != null) {
             MinecraftServer.getCommandManager().unregister(nativeCommand);
         }
+        if (published.isEmpty()) {
+            MinecraftServer.getGlobalEventHandler().removeListener(completionListener);
+        }
     }
 
     private void listenForCompletions() {
