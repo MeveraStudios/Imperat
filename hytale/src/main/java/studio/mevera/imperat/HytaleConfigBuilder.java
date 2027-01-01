@@ -42,6 +42,7 @@ import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.HytaleResponseKey;
 import studio.mevera.imperat.type.HytaleArgumentType;
 import studio.mevera.imperat.type.LocationArgument;
@@ -189,24 +190,24 @@ public class HytaleConfigBuilder<S extends HytaleCommandSource>
      */
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, HytaleCommandSource::origin);
-        config.registerSourceProvider(ConsoleSender.class, source -> {
+        config.registerSourceProvider(ConsoleSender.class, SourceProvider.onlyFor(HytaleCommandSource::isConsole, source -> {
             if (!source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_CONSOLE);
             }
             return (ConsoleSender) source.origin();
-        });
-        config.registerSourceProvider(Player.class, source -> {
+        }));
+        config.registerSourceProvider(Player.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_PLAYER);
             }
             return source.as(Player.class);
-        });
-        config.registerSourceProvider(PlayerRef.class, source -> {
+        }));
+        config.registerSourceProvider(PlayerRef.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(HytaleResponseKey.ONLY_PLAYER);
             }
             return source.asPlayerRef();
-        });
+        }));
     }
 
     private void registerDefaultParamTypes() {

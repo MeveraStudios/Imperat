@@ -217,6 +217,14 @@ final class MinestomImperatTest {
         assertThat(ann.messages).containsExactly(Component.text("Only console can do this!"));
     }
 
+    @Test
+    void completesOnlyWhatTheKindOfSenderCanRun() {
+        imperat.registerCommand(new OtherCommand());
+
+        assertThat(imperat.autoComplete(imperat.wrapSender(console), "other ").join()).containsExactly("console");
+        assertThat(imperat.autoComplete(imperat.wrapSender(new TestPlayer("Ann")), "other ").join()).containsExactly("player");
+    }
+
     // ---------------------------------------------------------------- the client
 
     @Test

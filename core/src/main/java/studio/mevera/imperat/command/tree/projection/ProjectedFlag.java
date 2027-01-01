@@ -23,15 +23,17 @@ public final class ProjectedFlag<S extends CommandSource> {
     private final List<String> aliases; // includes the canonical name at index 0
     private final boolean isSwitch;
     private final CommandPathway<S> owningPathway;
+    private final List<CommandPathway<S>> declaringPathways;
 
     ProjectedFlag(@NotNull FlagArgument<S> flag,
             @NotNull List<String> aliases,
             boolean isSwitch,
-            @NotNull CommandPathway<S> owningPathway) {
+            @NotNull List<CommandPathway<S>> declaringPathways) {
         this.flag = flag;
         this.aliases = List.copyOf(aliases);
         this.isSwitch = isSwitch;
-        this.owningPathway = owningPathway;
+        this.owningPathway = declaringPathways.getFirst();
+        this.declaringPathways = List.copyOf(declaringPathways);
     }
 
     public @NotNull FlagArgument<S> flag() {
@@ -58,5 +60,15 @@ public final class ProjectedFlag<S extends CommandSource> {
      */
     public @NotNull CommandPathway<S> owningPathway() {
         return owningPathway;
+    }
+
+    /**
+     * Every pathway of the scope that has a flag of this name, {@link #owningPathway()} first. Overloads may share a
+     * flag, and then each of them gives its senders a reason to use it.
+     *
+     * @since 4.5.0
+     */
+    public @NotNull List<CommandPathway<S>> declaringPathways() {
+        return declaringPathways;
     }
 }

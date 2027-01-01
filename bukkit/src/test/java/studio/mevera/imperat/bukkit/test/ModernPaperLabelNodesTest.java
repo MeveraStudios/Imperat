@@ -213,7 +213,10 @@ class ModernPaperLabelNodesTest {
         // Only now, because Imperat's own Version class keeps the first version it sees for all tests.
         simulatedVersion = paperVersion + "-R0.1-SNAPSHOT";
         String managerClass = "studio.mevera.imperat.backend.modern.ModernPaperBrigadierManager";
-        Class<?> manager = SimulatedServer.without(Set.of(), List.of("studio.mevera.imperat.Version", managerClass)).loadClass(managerClass);
+        List<String> redefined = List.of(
+                "studio.mevera.imperat.Version", managerClass, "studio.mevera.imperat.backend.modern.DataPackSender"
+        );
+        Class<?> manager = SimulatedServer.without(Set.of(), redefined).loadClass(managerClass);
         manager.getMethod("register", Commands.class, Command.class)
                 .invoke(manager.getConstructor(BukkitImperat.class).newInstance(imperat), registrar, imperat.getCommand("hid"));
     }

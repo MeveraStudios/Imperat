@@ -14,6 +14,7 @@ import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.ResponseRegistry;
 import studio.mevera.imperat.responses.VelocityResponseKey;
 import studio.mevera.imperat.type.PlayerArgument;
@@ -87,18 +88,18 @@ public class VelocityConfigBuilder<P, S extends VelocityCommandSource>
 
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSource.class, VelocityCommandSource::origin);
-        config.registerSourceProvider(Player.class, source -> {
+        config.registerSourceProvider(Player.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(VelocityResponseKey.ONLY_PLAYER);
             }
             return source.asPlayer();
-        });
-        config.registerSourceProvider(ConsoleCommandSource.class, source -> {
+        }));
+        config.registerSourceProvider(ConsoleCommandSource.class, SourceProvider.onlyFor(VelocityCommandSource::isConsole, source -> {
             if (!source.isConsole()) {
                 throw ResponseException.of(VelocityResponseKey.ONLY_CONSOLE);
             }
             return source.asConsole();
-        });
+        }));
     }
 
     private void registerVelocityResponses() {

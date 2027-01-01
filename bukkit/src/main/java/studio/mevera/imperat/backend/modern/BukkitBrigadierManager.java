@@ -51,6 +51,11 @@ public final class BukkitBrigadierManager<S extends BukkitCommandSource> extends
     }
 
     @Override
+    protected boolean isPlaceholder(@NotNull S source) {
+        return DataPackSender.isBehind(source);
+    }
+
+    @Override
     public @NotNull com.mojang.brigadier.arguments.ArgumentType<?> getArgumentType(
             @NotNull Argument<S> imperatArgument
     ) {

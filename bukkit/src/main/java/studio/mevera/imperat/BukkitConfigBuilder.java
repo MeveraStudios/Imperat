@@ -15,6 +15,7 @@ import studio.mevera.imperat.command.tree.help.CommandHelp;
 import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.exception.ResponseException;
 import studio.mevera.imperat.providers.CommandSourceMapper;
+import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.responses.BukkitResponseKey;
 import studio.mevera.imperat.util.TypeWrap;
 import studio.mevera.imperat.util.reflection.Reflections;
@@ -107,18 +108,18 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
 
     private void registerDefaultSourceProviders() {
         config.registerSourceProvider(CommandSender.class, BukkitCommandSource::origin);
-        config.registerSourceProvider(Player.class, source -> {
+        config.registerSourceProvider(Player.class, SourceProvider.onlyFor(source -> !source.isConsole(), source -> {
             if (source.isConsole()) {
                 throw ResponseException.of(BukkitResponseKey.ONLY_PLAYER);
             }
             return source.asPlayer();
-        });
-        config.registerSourceProvider(ConsoleCommandSender.class, source -> {
+        }));
+        config.registerSourceProvider(ConsoleCommandSender.class, SourceProvider.onlyFor(BukkitCommandSource::isConsole, source -> {
             if (!source.isConsole()) {
                 throw ResponseException.of(BukkitResponseKey.ONLY_CONSOLE);
             }
             return (ConsoleCommandSender) source.origin();
-        });
+        }));
     }
 
     private void registerBukkitResponses() {
