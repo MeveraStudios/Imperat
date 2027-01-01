@@ -2,6 +2,7 @@ package studio.mevera.imperat;
 
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.hooks.EventListener;
@@ -122,7 +123,8 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
     }
 
     /**
-     * Wraps a {@link SlashCommandInteractionEvent} or an existing {@link JdaCommandSource}.
+     * Wraps a {@link SlashCommandInteractionEvent}, a {@link CommandAutoCompleteInteractionEvent} or an existing
+     * {@link JdaCommandSource}.
      * Text command sources are made by {@link #dispatchText}, which knows the trigger and path.
      */
     @Override
@@ -133,6 +135,8 @@ public final class JdaImperat<S extends JdaCommandSource> extends BaseImperat<S>
             platform = source;
         } else if (sender instanceof SlashCommandInteractionEvent event) {
             platform = JdaCommandSource.ofSlash(event);
+        } else if (sender instanceof CommandAutoCompleteInteractionEvent event) {
+            platform = JdaCommandSource.ofAutoComplete(event);
         } else {
             throw new IllegalArgumentException("Cannot make a command source from " + sender);
         }

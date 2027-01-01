@@ -18,6 +18,7 @@ import studio.mevera.imperat.command.tree.ParsedNode;
 import studio.mevera.imperat.command.tree.RawInputStream;
 import studio.mevera.imperat.context.ArgumentInput;
 import studio.mevera.imperat.context.CommandSource;
+import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.providers.SuggestionProvider;
@@ -53,9 +54,11 @@ public final class TreeSuggester<S extends CommandSource> {
 
     private final Node<S> root;
     private final ImperatConfig<S> imperatConfig;
+    private final NamedTreeParser<S> namedParser;
 
     public TreeSuggester(@NotNull Node<S> root, @NotNull ImperatConfig<S> imperatConfig) {
         this.root = root;
+        this.namedParser = new NamedTreeParser<>(root, new TreeParser<>(root));
         this.imperatConfig = imperatConfig;
     }
 
@@ -126,13 +129,16 @@ public final class TreeSuggester<S extends CommandSource> {
     ) {
         ArgumentInput fullInput = context.arguments();
         int completionIndex = Math.max(0, context.getArgToComplete().index());
+        String prefix = normalizePrefix(context.getArgToComplete().value());
+        UnaryOperator<List<String>> prefixFilter = found -> applyPrefixFilter ? filterByPrefix(found, prefix) : found;
 
+        if (fullInput instanceof NamedArgumentInput named && named.argumentToComplete() != null && !named.isRewritten()) {
+            return suggestByName(context, named, included).thenApply(prefixFilter);
+        }
         if (hasBlankGap(fullInput, completionIndex)) {
             return ProviderQuery.nothing();
         }
 
-        String prefix = normalizePrefix(context.getArgToComplete().value());
-        UnaryOperator<List<String>> prefixFilter = found -> applyPrefixFilter ? filterByPrefix(found, prefix) : found;
         ArgumentInput consumedInput = ArgumentInput.empty();
         for (int i = 0; i < completionIndex && i < fullInput.size(); i++) {
             consumedInput.add(fullInput.get(i));
@@ -182,6 +188,48 @@ public final class TreeSuggester<S extends CommandSource> {
         }
         others.add(flagValues);
         return suggestions.thenCombine(inOrder(others), TreeSuggester::withOthers).thenApply(prefixFilter);
+    }
+
+    /**
+     * Completes one value of an input that has them by name, with what any of the pathways suggests that it fits.
+     * Each provider gets a context with the line of its own pathway.
+     */
+    private CompletableFuture<List<String>> suggestByName(
+            SuggestionContext<S> context,
+            NamedArgumentInput input,
+            Predicate<? super Argument<S>> included
+    ) {
+        List<NamedTreeParser.Completion<S>> asked = new ArrayList<>();
+        List<CompletableFuture<List<String>>> answers = new ArrayList<>();
+        for (NamedTreeParser.Completion<S> completion : namedParser.findCompletions(input)) {
+            if (!isOpenToSource(context, completion) || asked.stream().anyMatch(completion::isSameQuestionAs)) {
+                continue;
+            }
+            asked.add(completion);
+            SuggestionContext<S> inLine = imperatConfig.getContextFactory().createSuggestionContext(
+                    context.imperat(), context.source(), context.command(), context.getRootCommandLabelUsed(),
+                    input.typedAfter(completion.typedBefore())
+            );
+            Argument<S> argument = completion.argument();
+            if (argument.isFlag()) {
+                answers.add(collectFlagValueSuggestions(inLine, argument.asFlagParameter()).thenApply(TreeSuggester::withoutEmpty));
+            } else if (included.test(argument)) {
+                answers.add(provideSuggestions(inLine, argument));
+            }
+        }
+        return inOrder(answers).thenApply(TreeSuggester::withoutDuplicates);
+    }
+
+    private boolean isOpenToSource(SuggestionContext<S> context, NamedTreeParser.Completion<S> completion) {
+        List<Command<S>> commands = completion.commands();
+        if (commands.stream().skip(1).anyMatch(Command::isSecret)) {
+            return false;
+        }
+        var checker = imperatConfig.getPermissionChecker();
+        return (context.command().isIgnoringACPerms()
+                        || commands.stream().allMatch(command -> checker.hasPermission(context.source(), command)))
+                       && isSuggestionVisible(context, completion.argument(), completion.pathway())
+                       && isOpenToSource(context, HandlerAccess.of(imperatConfig, List.of(completion.pathway())));
     }
 
     /** All answers behind each other, once the last one is there. It does not matter which one comes first. */

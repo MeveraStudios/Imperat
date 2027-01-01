@@ -1,5 +1,6 @@
 package studio.mevera.imperat.annotations.parameters;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.InputArgument;
@@ -93,6 +94,16 @@ public final class NumericArgumentDecorator<S extends CommandSource> extends Inp
     @Override
     public @NotNull NumericRange getRange() {
         return range;
+    }
+
+    /**
+     * @return whether the suggestions were only made up from the bounds of the range, as the argument declares none.
+     * They show which numbers are possible, but any other one in the range is as good.
+     * @since 4.5.0
+     */
+    @ApiStatus.Internal
+    public boolean hasSuggestionsFromRange() {
+        return getSuggestionResolver() != null && parameter.getSuggestionResolver() == null;
     }
 
 }
