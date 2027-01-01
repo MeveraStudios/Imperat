@@ -85,6 +85,16 @@ public final class SmokeCommand {
         answers.answer(source, "offset " + offset.x() + " " + offset.y() + " " + offset.z() + " label=" + label);
     }
 
+    /** The value of its flag has three tokens. */
+    @SubCommand("drop")
+    public void drop(
+            BukkitCommandSource source,
+            @Named("item") @Suggest({"apple", "stone"}) String item,
+            @Flag("at") @Suggest({"0", "100"}) Offset at
+    ) {
+        answers.answer(source, "drop item=" + item + " at=" + at.x() + " " + at.y() + " " + at.z());
+    }
+
     @SubCommand("warp")
     public void warp(BukkitCommandSource source, @Named("warp") Warp warp) {
         answers.answer(source, "warp " + warp.name());

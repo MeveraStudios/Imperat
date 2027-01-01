@@ -12,6 +12,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
@@ -137,7 +138,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         executor(rootCommand, builder);
         cache.linker.link(builder, createContinuations(rootCommand, root, 0, cache));
         LiteralCommandNode<BS> rootNode = builder.build();
-        cache.linker.continueAfter(rootNode, List.of(root));
+        cache.linker.continueAfter(rootNode, List.of(new ScopePosition<>(root, 0)));
         return rootNode;
     }
 
@@ -185,7 +186,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
         cache.linker.link(childBuilder, createContinuations(rootCommand, projected, 0, cache));
         CommandNode<BS> scopeAnchor = childBuilder.build();
-        cache.linker.continueAfter(scopeAnchor, List.of(projected));
+        cache.linker.continueAfter(scopeAnchor, List.of(new ScopePosition<>(projected, 0)));
         return scopeAnchor;
     }
 
@@ -289,7 +290,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 rootCommand, main, tokenCount, visibility, partNames
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, projected, 0, cache);
-        return buildTokenChain(head, fillers, tokenCounts, continuations, projected, cache);
+        return buildTokenChain(head, fillers, tokenCounts, continuations, new ScopePosition<>(projected, 0), cache);
     }
 
     /**
@@ -343,14 +344,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * the snapshot and are therefore lost.
      *
      * @param tokenCounts   the depths at which a value may end (the head is 1)
-     * @param continuations what follows a complete value; {@code scope} continues there
+     * @param continuations what follows a complete value
+     * @param position      where a complete value leads to
      */
     private <BS> CommandNode<BS> buildTokenChain(
             ArgumentBuilder<BS, ?> head,
             List<ArgumentBuilder<BS, ?>> fillers,
             SortedSet<Integer> tokenCounts,
             List<CommandNode<BS>> continuations,
-            ProjectedNode<S> scope,
+            ScopePosition<S> position,
             BuildCache<S, BS> cache
     ) {
         NodeLinker<S, BS> linker = cache.linker;
@@ -367,7 +369,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             linker.link(builder, children);
             built = builder.build();
             if (closesValue) {
-                linker.continueAfter(built, List.of(scope));
+                linker.continueAfter(built, List.of(position));
             }
         }
         return built;
@@ -459,7 +461,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * Suggestion provider for the {@code <flag>} node: delegates to the
-     * Imperat tree suggester with the full input context and keeps only
+     * Imperat tree suggester with the full input context and usually keeps only
      * flag-shaped entries ({@code -name}, {@code --name}, inline
      * {@code -name=value}). The core suggester owns used-flag filtering,
      * per-pathway scoping, and permission checks — this provider adds
@@ -469,14 +471,16 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * <p>The arguments beside the flags have nodes of their own, so they are
      * left out here: a provider that is slow or fails must not hold back the
      * flags, nor be asked and reported a second time.</p>
+     *
+     * @param accepted which of the entries to keep
      */
     private @NotNull <BS> com.mojang.brigadier.suggestion.SuggestionProvider<BS>
-    createFlagSuggestionProvider(Command<S> command) {
+    createFlagSuggestionProvider(Command<S> command, Predicate<String> accepted) {
         return (context, builder) -> {
             SuggestionContext<S> ctx = createSuggestionContext(command, context, builder, null);
             CompletionArg arg = ctx.getArgToComplete();
             var alignedBuilder = alignToResolvedStart(builder, context.getInput(), arg);
-            return suggestFromTree(command, ctx, alignedBuilder, argument -> false, suggestion -> suggestion.startsWith("-"));
+            return suggestFromTree(command, ctx, alignedBuilder, argument -> false, accepted);
         };
     }
 
@@ -791,6 +795,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return beside;
     }
 
+    /** The optional argument at {@code position}, if its node takes everything that follows, flags included. */
+    private @Nullable Argument<S> textAt(ScopePosition<S> position) {
+        Argument<S> optional = greedyOptionalAt(position.scope(), position.nextOptional());
+        return optional != null && takesRestOfLine(getArgumentType(optional)) ? optional : null;
+    }
+
     private @Nullable Argument<S> greedyOptionalAt(ProjectedNode<S> scope, int optionalIndex) {
         if (optionalIndex >= scope.optionalArguments().size()) {
             return null;
@@ -823,7 +833,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         RequiredArgumentBuilder<BS, ?> optionalBuilder =
                 RequiredArgumentBuilder.argument(headName, positionalType(scope, optional));
         optionalBuilder.requires(visibility::test);
-        optionalBuilder.suggests(positionalSuggestions(rootCommand, scope, optional));
+        optionalBuilder.suggests(
+                !scopeHasGreedyChild(scope) && textAt(new ScopePosition<>(scope, optionalIndex)) != null
+                        ? textAndFlagSuggestions(rootCommand, scope, optional)
+                        : positionalSuggestions(rootCommand, scope, optional)
+        );
         executor(rootCommand, optionalBuilder);
 
         // Chain string-typed filler nodes for fixed-arity types whose
@@ -835,7 +849,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 rootCommand, optional, tokenCount, visibility, partNames
         );
         List<CommandNode<BS>> continuations = createContinuations(rootCommand, scope, optionalIndex + 1, cache);
-        return buildTokenChain(optionalBuilder, fillers, tokenCounts, continuations, scope, cache);
+        return buildTokenChain(
+                optionalBuilder, fillers, tokenCounts, continuations, new ScopePosition<>(scope, optionalIndex + 1), cache
+        );
     }
 
     /**
@@ -934,9 +950,17 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * Whether {@code scope} gets its own flag nodes. A greedy positional child folds the
      * scope's flags into its own (core-delegated) suggester instead: flag nodes beside a
      * greedyString node are a shape modern Paper's client mirror cannot serialize.
+     *
+     * <p>An optional greedy argument only takes the flags right in front of it, so the scope keeps its flag nodes
+     * everywhere else. See {@link ProjectedFlagNodes#areTakenByText}.</p>
      */
     private boolean emitsFlagNodes(ProjectedNode<S> scope) {
         return !scope.flags().isEmpty() && !scopeHasGreedyChild(scope);
+    }
+
+    /** A backend may have a type of its own for a greedy argument, which does not take just any text. */
+    private static boolean takesRestOfLine(com.mojang.brigadier.arguments.ArgumentType<?> type) {
+        return type instanceof StringArgumentType string && string.getType() == StringArgumentType.StringType.GREEDY_PHRASE;
     }
 
     /**
@@ -960,11 +984,16 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         boolean hasFlagNodes = supportsFlagNodes();
 
         Map<CommandNode<BS>, FlagNodeWeaver.FlagNodes<BS>> flagNodes = new IdentityHashMap<>();
-        cache.linker.scopes().forEach((attachPoint, scopes) -> {
-            List<ProjectedNode<S>> flagScopes = scopes.stream()
-                                                        .filter(scope -> hasFlagNodes && emitsFlagNodes(scope))
-                                                        .toList();
-            flagNodes.put(attachPoint, new ProjectedFlagNodes<>(command, flagScopes));
+        cache.linker.positions().forEach((attachPoint, positions) -> {
+            if (attachPoint instanceof ArgumentCommandNode<BS, ?> argument && takesRestOfLine(argument.getType())) {
+                return;
+            }
+            List<ProjectedNode<S>> flagScopes = positions.stream()
+                                                         .map(ScopePosition::scope)
+                                                         .filter(scope -> hasFlagNodes && emitsFlagNodes(scope))
+                                                         .distinct()
+                                                         .toList();
+            flagNodes.put(attachPoint, new ProjectedFlagNodes<>(command, positions, flagScopes));
         });
         return flagNodes;
     }
@@ -981,18 +1010,28 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     private final class ProjectedFlagNodes<BS> implements FlagNodeWeaver.FlagNodes<BS> {
 
         private final Command<S> command;
+        private final Set<ScopePosition<S>> positions;
         private final List<ProjectedFlag<S>> flags;
         private final Set<String> names;
         private final int mostFlags;
+        /** The flags that {@code <flag>} may stand for, as far as they are known. */
+        private final List<ProjectedFlag<S>> valueFlags;
+        private final SortedSet<Integer> valueLengths;
 
-        private ProjectedFlagNodes(Command<S> command, List<ProjectedNode<S>> scopes) {
+        /** @param flagScopes the scopes of {@code positions} whose flags get nodes */
+        private ProjectedFlagNodes(Command<S> command, Set<ScopePosition<S>> positions, List<ProjectedNode<S>> flagScopes) {
+            List<ProjectedNode<S>> next = flagScopes.stream().flatMap(scope -> scope.children().stream()).toList();
             this.command = command;
-            this.flags = scopes.stream().flatMap(scope -> scope.flags().stream()).toList();
+            this.positions = positions;
+            this.flags = flagScopes.stream().flatMap(scope -> scope.flags().stream()).toList();
             this.names = flags.stream().map(this::nameOf).collect(Collectors.toUnmodifiableSet());
-            this.mostFlags = names.size() + scopes.stream()
-                                                          .flatMap(scope -> scope.children().stream())
-                                                          .mapToInt(this::countOwnValueFlags)
-                                                          .max().orElse(0);
+            this.mostFlags = names.size() + next.stream().mapToInt(child -> ownValueFlags(child).size()).max().orElse(0);
+            this.valueFlags = new ArrayList<>(flags);
+            next.forEach(child -> valueFlags.addAll(ownValueFlags(child)));
+            this.valueLengths = valueTokenCounts(valueFlags.stream().map(ProjectedFlag::flag).collect(Collectors.toSet()));
+            valueLengths.remove(0);
+            // A flag that nobody knows gets one token.
+            valueLengths.add(1);
         }
 
         private String nameOf(ProjectedFlag<S> flag) {
@@ -1000,8 +1039,8 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
 
         /** The parser takes the flags of a subcommand before its name too. Those with a value fit {@code <flag>}. */
-        private int countOwnValueFlags(ProjectedNode<S> next) {
-            return (int) next.flags().stream().filter(flag -> !flag.isSwitch() && !names.contains(nameOf(flag))).count();
+        private List<ProjectedFlag<S>> ownValueFlags(ProjectedNode<S> next) {
+            return next.flags().stream().filter(flag -> !flag.isSwitch() && !names.contains(nameOf(flag))).toList();
         }
 
         @Override
@@ -1015,6 +1054,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
 
         @Override
+        public SortedSet<Integer> valueLengths() {
+            return valueLengths;
+        }
+
+        @Override
         public CommandNode<BS> createSwitch(String name) {
             var type = flagTokenArgumentType(token -> isCompleteFlag(flags, token));
             // The <flag> node beside it suggests every flag.
@@ -1022,23 +1066,41 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         }
 
         @Override
-        public CommandNode<BS> createFlag(String name, CommandNode<BS> afterValue) {
-            var type = flagTokenArgumentType(token -> !isCompleteFlag(flags, token));
-            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
-            flag.then(valueBuilder(flagValueArgumentType()).redirect(afterValue));
-            return flag.build();
+        public CommandNode<BS> createFlag(String name, int valueLength, CommandNode<BS> afterValue) {
+            var type = flagTokenArgumentType(token -> !isCompleteFlag(flags, token) && takesValueOf(valueLength, token));
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions());
+            CommandNode<BS> value = valueBuilder(valueLength, flagValueArgumentType()).redirect(afterValue).build();
+            for (int token = valueLength - 1; token >= 1; token--) {
+                value = valueBuilder(token, flagValueArgumentType()).then(value).build();
+            }
+            return flag.then(value).build();
+        }
+
+        /**
+         * What a {@code <flag>} suggests. If the value before it may have more tokens, Brigadier sees a complete value
+         * and the next word here, while Imperat still completes the value.
+         */
+        private SuggestionProvider<BS> flagSuggestions() {
+            boolean valuesVary = valueFlags.stream().anyMatch(flag -> valueTokenCounts(Set.of(flag.flag())).size() > 1);
+            return createFlagSuggestionProvider(command, suggestion -> valuesVary || isFlagShaped(suggestion));
+        }
+
+        private boolean takesValueOf(int length, String token) {
+            SortedSet<Integer> lengths = valueTokenCounts(resolveFlags(valueFlags, token));
+            return lengths.contains(length) || (length == 1 && lengths.contains(0));
         }
 
         @Override
         public CommandNode<BS> createSurplusFlag(String name) {
             var type = flagTokenArgumentType(token -> true);
-            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, createFlagSuggestionProvider(command));
-            flag.then(valueBuilder(StringArgumentType.greedyString()));
+            RequiredArgumentBuilder<BS, ?> flag = builder(name, type, flagSuggestions());
+            flag.then(valueBuilder(1, StringArgumentType.greedyString()));
             return flag.build();
         }
 
-        private RequiredArgumentBuilder<BS, ?> valueBuilder(com.mojang.brigadier.arguments.ArgumentType<?> type) {
-            return builder("flag_value", type, createFlagValueDelegateProvider(command));
+        /** @param token which token of the value this is, named like those of an argument with several tokens */
+        private RequiredArgumentBuilder<BS, ?> valueBuilder(int token, com.mojang.brigadier.arguments.ArgumentType<?> type) {
+            return builder(token == 1 ? "flag_value" : "flag_value_part" + token, type, createFlagValueDelegateProvider(command));
         }
 
         private RequiredArgumentBuilder<BS, ?> builder(
@@ -1047,15 +1109,47 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                 SuggestionProvider<BS> suggestions
         ) {
             RequiredArgumentBuilder<BS, ?> builder = RequiredArgumentBuilder.argument(name, type);
-            builder.requires(this::isAnyFlagVisible);
+            builder.requires(this::isUsable);
             builder.suggests(suggestions);
             executor(command, builder);
             return builder;
         }
 
-        private boolean isAnyFlagVisible(Object rawSource) {
+        /**
+         * Whether {@code rawSource} may use a flag here, and has no text that takes it: a client gets either the node
+         * of the text or these, never both.
+         */
+        private boolean isUsable(Object rawSource) {
             S source = wrapCommandSource(rawSource);
-            return command.isIgnoringACPerms() || flags.stream().anyMatch(flag -> isFlagVisible(command, flag, source));
+            return (command.isIgnoringACPerms() || flags.stream().anyMatch(flag -> isFlagVisible(command, flag, source)))
+                           && positions.stream().noneMatch(position -> isTextVisible(position, source));
+        }
+
+        private boolean isTextVisible(ScopePosition<S> position, S source) {
+            Argument<S> text = textAt(position);
+            return text != null && isArgumentVisible(command, text, position.scope().sourceNode(), source);
+        }
+
+        @Override
+        public boolean areTakenByText() {
+            return positions.stream().anyMatch(this::isTextVisibleWithEveryFlag);
+        }
+
+        /** Whether nobody who may use one of the flags lacks the permission for the text. */
+        private boolean isTextVisibleWithEveryFlag(ScopePosition<S> position) {
+            Argument<S> text = textAt(position);
+            if (text == null || command.isIgnoringACPerms()) {
+                return text != null;
+            }
+            List<CommandPathway<S>> withText = new ArrayList<>();
+            for (CommandPathway<S> pathway : position.scope().terminalPathways()) {
+                if (isExecutableWith(pathway, text)) {
+                    withText.add(pathway);
+                }
+            }
+            return text.getPermissionsData().isEmpty()
+                           && (withText.stream().anyMatch(pathway -> pathway.getPermissionsData().isEmpty())
+                                       || flags.stream().allMatch(flag -> withText.contains(flag.owningPathway())));
         }
     }
 
@@ -1108,6 +1202,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return suggestions;
         }
         return (context, builder) -> {
+            String typed = builder.getRemaining();
+            if (typed.startsWith("-") && !canStartAtCursor(valueStarts(command, context, typed), typed)) {
+                // The flags were left to the text beside this node, and so is what follows them.
+                return builder.buildFuture();
+            }
             if (context.getInput().indexOf('=') < 0) {
                 return suggestions.getSuggestions(context, builder);
             }
@@ -1116,6 +1215,47 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
                            ? builder.buildFuture()
                            : suggestions.getSuggestions(context, builder);
         };
+    }
+
+    /**
+     * The suggestions for {@code text}, an optional argument that takes the rest of the line, and for the flags that
+     * have no nodes beside it. Once flags are typed, only the node of the text still fits the line, so it also suggests
+     * what else may follow them.
+     */
+    private <BS> SuggestionProvider<BS> textAndFlagSuggestions(Command<S> command, ProjectedNode<S> scope, Argument<S> text) {
+        SuggestionProvider<BS> textSuggestions = positionalSuggestions(command, scope, text);
+        SuggestionProvider<BS> flagSuggestions = createFlagSuggestionProvider(command, BaseBrigadierManager::isFlagShaped);
+        return (context, builder) -> {
+            String typed = builder.getRemaining();
+            Set<Integer> starts = valueStarts(command, context, typed);
+            List<CompletableFuture<Suggestions>> answers = new ArrayList<>();
+            for (int start : starts) {
+                answers.add(textSuggestions.getSuggestions(context, builder.createOffset(builder.getStart() + start)));
+            }
+            if (starts.contains(0)) {
+                answers.add(flagSuggestions.getSuggestions(context, builder));
+            } else {
+                // The other arguments beside the text suggest their first word themselves.
+                boolean besideArguments = canStartAtCursor(starts, typed);
+                boolean insideText = !besideArguments && !starts.isEmpty();
+                // Imperat reads the flags and what follows them word by word, so this is only about the last word.
+                SuggestionsBuilder lastWord = builder.createOffset(context.getInput().lastIndexOf(' ') + 1);
+                SuggestionContext<S> ctx = createSuggestionContext(command, context, lastWord, null);
+                answers.add(suggestFromTree(
+                        command,
+                        ctx,
+                        alignToResolvedStart(builder, context.getInput(), ctx.getArgToComplete()),
+                        argument -> argument != text && (argument.isCommand() || !besideArguments),
+                        suggestion -> !insideText || !isFlagShaped(suggestion)
+                ));
+            }
+            return CompletableFuture.allOf(answers.toArray(CompletableFuture[]::new)).thenApply(ignored ->
+                    Suggestions.merge(context.getInput(), answers.stream().map(CompletableFuture::join).toList()));
+        };
+    }
+
+    private static boolean isFlagShaped(String suggestion) {
+        return suggestion.startsWith("-");
     }
 
     private static boolean isInlineFlag(@Nullable String token) {
@@ -1206,27 +1346,53 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * accept, inside an unfinished quote, and between two words of a greedy text.</p>
      */
     private boolean startsNewValue(Command<S> command, CommandContext<?> context, String typed) {
-        if (typed.isBlank()) {
-            return true;
-        }
-        if (!Character.isWhitespace(typed.charAt(typed.length() - 1))) {
-            return false;
-        }
+        return valueStarts(command, context, typed).stream().anyMatch(start -> typed.substring(start).isBlank());
+    }
+
+    /**
+     * The offsets in the end {@code typed} of the line at which the first value may start: those that only have complete
+     * flags before them. That can be more than one place, because the value of a flag may have several lengths. There is
+     * none while the last flag still needs its value. A flag directly in front of the cursor may yet become another word.
+     */
+    private Set<Integer> valueStarts(Command<S> command, CommandContext<?> context, String typed) {
         String line = context.getInput().substring(startOfCommand(command, context));
         List<CommandPathway<S>> pathways = pathwaysOf(resolveActiveScope(command, line).command());
-        ArgumentInput tokens = ArgumentInput.parse(typed);
-        // The tokens that only have complete flags before them. A flag value may have several lengths.
-        Set<Integer> behindFlags = new HashSet<>(Set.of(0));
-        for (int index = 0; index < tokens.size(); index++) {
-            String token = tokens.get(index);
-            Set<FlagArgument<S>> flags = behindFlags.contains(index) && Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
-            if (!flags.isEmpty()) {
-                for (int length : Patterns.inlineFlagValue(token) == null ? valueTokenCounts(flags) : Set.of(0)) {
-                    behindFlags.add(index + 1 + length);
+        Set<Integer> starts = new TreeSet<>();
+        // The numbers of the tokens that only have complete flags before them.
+        SortedSet<Integer> behindFlags = new TreeSet<>(Set.of(0));
+        int start = 0;
+        for (int index = 0; index <= behindFlags.last() && starts.size() < MAX_TEXT_STARTS; index++) {
+            int token = start;
+            while (token < typed.length() && Character.isWhitespace(typed.charAt(token))) {
+                token++;
+            }
+            int end = token == typed.length() ? token : StringUtils.endOfToken(typed, token);
+            if (behindFlags.contains(index)) {
+                Set<FlagArgument<S>> flags = end < typed.length() ? flagsOf(pathways, typed.substring(token, end)) : Set.of();
+                if (flags.isEmpty()) {
+                    starts.add(start);
+                } else {
+                    for (int length : Patterns.inlineFlagValue(typed.substring(token, end)) == null ? valueTokenCounts(flags) : Set.of(0)) {
+                        behindFlags.add(index + 1 + length);
+                    }
                 }
             }
+            if (end == typed.length()) {
+                break;
+            }
+            // One space separates two tokens. Any other belongs to what follows it.
+            start = end + 1;
         }
-        return behindFlags.contains(tokens.size());
+        return starts;
+    }
+
+    private Set<FlagArgument<S>> flagsOf(List<CommandPathway<S>> pathways, String token) {
+        return Patterns.isInputFlag(token) ? extractFlags(pathways, token) : Set.of();
+    }
+
+    /** Whether the word at the end of {@code typed} may be the first one of a value, see {@link #valueStarts}. */
+    private static boolean canStartAtCursor(Set<Integer> starts, String typed) {
+        return starts.contains(0) || starts.stream().anyMatch(start -> typed.substring(start).stripLeading().indexOf(' ') < 0);
     }
 
     private boolean isFlagVisible(Command<S> rootCommand, ProjectedFlag<S> flag, S source) {
