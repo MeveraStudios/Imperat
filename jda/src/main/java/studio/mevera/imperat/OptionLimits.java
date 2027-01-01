@@ -25,7 +25,7 @@ import java.util.stream.Stream;
  * the bounds of {@code @Range}. Everything in here only excludes what the command would refuse anyway, so limits
  * that Discord cannot show are left out and the command checks the value as usual.
  *
- * @param values the only texts it accepts, or {@code null} if they are not known
+ * @param values the only texts it accepts, as they are declared, or {@code null} if they are not known
  * @param min    the lowest number it accepts, {@link Double#NEGATIVE_INFINITY} if there is none
  * @param max    the highest number it accepts, {@link Double#POSITIVE_INFINITY} if there is none
  */

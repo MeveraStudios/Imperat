@@ -388,7 +388,7 @@ final class SlashOptionLimitsTest {
                 @Named("target") java.util.Optional<User> target,
                 @Named("later") CompletableFuture<Double> later
         ) {
-            calls.add(List.of(number, sure, later.join()));
+            calls.add(List.of(number, sure, target.isPresent(), later.join()));
         }
     }
 
@@ -404,12 +404,12 @@ final class SlashOptionLimitsTest {
         invoker.register("wrapped", new Wrapped());
         var user = Mockito.mock(OptionMapping.class, Mockito.RETURNS_DEEP_STUBS);
         Mockito.when(user.getType()).thenReturn(OptionType.USER);
-        Mockito.when(user.getAsUser().getId()).thenReturn("77");
+        Mockito.when(user.getAsUser().getId()).thenReturn("100000000000000001");
 
         invoker.invoke("wrapped", Map.of(
                 "number", SlashInvoker.integer(3), "sure", SlashInvoker.bool(true), "target", user, "later", SlashInvoker.number(0.5)));
 
-        assertThat(calls).containsExactly(List.of(java.util.Optional.of(3), java.util.Optional.of(true), 0.5));
+        assertThat(calls).containsExactly(List.of(java.util.Optional.of(3), java.util.Optional.of(true), true, 0.5));
     }
 
     @RootCommand("pay")
