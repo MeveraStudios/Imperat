@@ -82,6 +82,7 @@ final class SelfTest implements Listener {
         checkOneQuestion("smokefly");
         checkArgumentNamedSwitch();
         checkRegisteredTypes();
+        checkItems();
         if (bootstrap != null) {
             bootstrap.run(report, brigadier);
         }
@@ -268,6 +269,23 @@ final class SelfTest implements Listener {
         report.check("registered-type-with-native-suggestions-suggests",
                 () -> requireSuggestions(brigadier, "smoketypes targets @", List.of("@a", "@e"), List.of()));
         checkOneQuestion(TypesCommand.NAME);
+    }
+
+    private void checkItems() {
+        report.check("items-registration", () -> imperat.registerCommand(new ItemCommand(answers)));
+        for (CommandRoute route : routes) {
+            ItemCommand.SCENARIOS.forEach(scenario -> checkScenario(route, scenario, scenario.name()));
+        }
+        report.check("item-for-source-of-plugin", () -> {
+            answers.clear();
+            requireEquals(null, imperat.execute(imperat.wrapSender(Bukkit.getConsoleSender()), ItemCommand.GIVE.line()).getError());
+            requireEquals(ItemCommand.GIVE.answer(), answers.last());
+        });
+        report.check("item-suggestions", () -> requireSuggestions(
+                brigadier, "smokeitem give minecraft:ston", List.of("minecraft:stone", "minecraft:stonecutter"), List.of("minecraft:dirt")));
+        report.check("target-selector-suggestions",
+                () -> requireSuggestions(brigadier, "smokeitem select @", List.of("@a", "@e"), List.of()));
+        checkOneQuestion(ItemCommand.NAME);
     }
 
     private void checkLateRegistration() {

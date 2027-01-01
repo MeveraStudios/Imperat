@@ -21,6 +21,7 @@ import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.FlagTokenArgumentType;
 import studio.mevera.imperat.PermissiveStringArgumentType;
 import studio.mevera.imperat.Version;
+import studio.mevera.imperat.backend.modern.argument.NativeTypes;
 import studio.mevera.imperat.backend.modern.argument.PaperNativeArgumentType;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.arguments.Argument;
@@ -153,7 +154,6 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
      * one keeps them unless it was given suggestions of its own.
      */
     @Override
-    @SuppressWarnings({"rawtypes", "unchecked"})
     protected @NotNull <BS> SuggestionProvider<BS> createSuggestionProvider(
             Command<S> command,
             Argument<S> parameter
@@ -161,9 +161,14 @@ public final class ModernPaperBrigadierManager<S extends BukkitCommandSource> ex
         boolean mappedWithOwnSuggestions = parameter.type() instanceof MappedArgument<S, ?, ?> mapped && mapped.hasOwnSuggestions();
         ArgumentType<?> nativeType = mappedWithOwnSuggestions ? null : paperNativeOf(parameter.type());
         if (nativeType != null) {
-            return ((ArgumentType) nativeType)::listSuggestions;
+            return nativeSuggestionsOf(nativeType);
         }
         return super.createSuggestionProvider(command, parameter);
+    }
+
+    @Override
+    protected @NotNull <BS> SuggestionProvider<BS> nativeSuggestionsOf(@NotNull ArgumentType<?> type) {
+        return (context, builder) -> NativeTypes.suggest(type, context, builder);
     }
 
     /**
