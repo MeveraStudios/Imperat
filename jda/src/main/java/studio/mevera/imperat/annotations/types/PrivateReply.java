@@ -31,8 +31,8 @@ import java.lang.annotation.Target;
  * }
  * }</pre>
  *
- * <p>On a class it holds for every command the class declares, also in nested and external subcommand classes, but not
- * for other {@code @RootCommand} classes inside it. The annotation that is nearest to the method decides. Without any,
+ * <p>On a class it holds for every command the class declares, also in nested and external subcommand classes. In the
+ * class of a command, that leaves out the other {@code @RootCommand}s inside it. The annotation that is nearest to the method decides. Without any,
  * it is up to {@link JdaConfigBuilder#privateReplies(boolean)}.</p>
  *
  * <p><b>Slash commands.</b> Discord wants to know whether the answers are private before the options are read. So

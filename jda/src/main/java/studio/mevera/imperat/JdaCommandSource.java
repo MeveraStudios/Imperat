@@ -318,7 +318,7 @@ public final class JdaCommandSource implements CommandSource {
     /**
      * Whether the command has {@linkplain PrivateReply private replies}, so that {@link #send} and {@link #reply} are
      * as private as {@link #sendPrivately}. It is settled for a slash command from the start, and for a text command
-     * once its input is matched, which is before the command's method runs.
+     * right before the command's method runs. What its processors send earlier is still public.
      *
      * @return whether only the member sees the answers of this command
      * @since 4.5.0
@@ -507,16 +507,15 @@ public final class JdaCommandSource implements CommandSource {
      * better than a lost one.
      */
     private CompletableFuture<Boolean> removeThinking() {
-        thinkingGone = thinkingGone
-                               .thenCompose(gone -> gone || !slash.isAcknowledged()
-                                                            ? CompletableFuture.completedFuture(null)
-                                                            : deleteThinking(slash.getHook()))
-                               .handle((ignored, failure) -> {
-                                   if (failure != null && !isUnknownMessage(causeOf(failure))) {
-                                       logVisibleAnswer(causeOf(failure));
-                                   }
-                                   return true;
-                               });
+        CompletableFuture<Void> removal = thinkingGone.thenCompose(gone -> gone || !slash.isAcknowledged()
+                                                                                   ? CompletableFuture.completedFuture(null)
+                                                                                   : deleteThinking(slash.getHook()));
+        removal.whenComplete((ignored, failure) -> {
+            if (failure != null && !isUnknownMessage(causeOf(failure))) {
+                logVisibleAnswer(causeOf(failure));
+            }
+        });
+        thinkingGone = removal.handle((ignored, failure) -> true);
         return thinkingGone;
     }
 

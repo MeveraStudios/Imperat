@@ -143,7 +143,11 @@ public final class JdaTextCommands {
             return this;
         }
 
-        /** How {@link JdaCommandSource#sendPrivately} answers text commands. Default {@link JdaPrivateReplier#revealButton()}. */
+        /**
+         * How {@link JdaCommandSource#sendPrivately} and all replies of a command with
+         * {@link studio.mevera.imperat.annotations.types.PrivateReply @PrivateReply} answer text commands.
+         * Default {@link JdaPrivateReplier#revealButton()}.
+         */
         public Builder privateReplies(@NotNull JdaPrivateReplier replier) {
             this.privateReplier = Objects.requireNonNull(replier);
             return this;

@@ -46,7 +46,7 @@ final class SlashInvoker {
     }
 
     /** Slash mappings are published by the background command sync. */
-    private void awaitMapping(String name) {
+    void awaitMapping(String name) {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (imperat.getSlashMapping(name) == null) {
             assertThat(System.nanoTime()).as("slash mapping of %s", name).isLessThan(deadline);

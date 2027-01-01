@@ -373,8 +373,8 @@ final class SlashCommandMapper {
     }
 
     /**
-     * @param path        the names of the subcommands that lead to the usage
-     * @param hasLiterals whether the pathway itself holds some of these names
+     * @param path             the names of the subcommands that lead to the usage
+     * @param hasLiterals      whether the pathway itself holds some of these names
      * @param repliesPrivately whether its answers are only for the member
      */
     private record UsagePath(
