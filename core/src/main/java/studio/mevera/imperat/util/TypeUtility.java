@@ -37,7 +37,8 @@ public final class TypeUtility {
             long.class, Long.class,
             float.class, Float.class,
             double.class, Double.class,
-            byte.class, Byte.class
+            byte.class, Byte.class,
+            char.class, Character.class
     );
 
     static Map<Type, Type> BOXED_TO_PRIMITIVES = Map.of(
@@ -47,7 +48,8 @@ public final class TypeUtility {
             Long.class, long.class,
             Float.class, float.class,
             Double.class, double.class,
-            Byte.class, byte.class
+            Byte.class, byte.class,
+            Character.class, char.class
     );
 
     private TypeUtility() {

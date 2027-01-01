@@ -9,6 +9,7 @@ plugins {
 rootProject.name = "Imperat"
 
 include("core")
+include("processor")
 include("bukkit")
 include("bukkit-smoke")
 include("bungee")
