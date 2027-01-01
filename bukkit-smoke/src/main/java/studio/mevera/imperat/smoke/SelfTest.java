@@ -90,8 +90,6 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(route, before + "smoke give apple -amount ", List.of("1", "64"), List.of("-silent")));
         report.check("suggest-multi-token-flag-value" + nameSuffix + "/" + route.name(),
                 () -> requireSuggestions(route, before + "smoke drop apple -at 1 -2 ", List.of("0", "100"), List.of("-at")));
-        report.check("suggest-flags-beside-optional-greedy" + nameSuffix + "/" + route.name(),
-                () -> requireSuggestions(route, before + "smoke say -", List.of("-silent"), List.of()));
     }
 
     private void checkProviderSuggestions() {
@@ -110,6 +108,9 @@ final class SelfTest implements Listener {
                 accounts, imperat.autoComplete(imperat.wrapSender(Bukkit.getConsoleSender()), "smoke account x -to ").join()));
         report.check("suggest-mapped-argument",
                 () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
+        // The node of the text suggests the flags together with what the provider of the text finds.
+        report.check("suggest-flags-beside-optional-greedy",
+                () -> requireSuggestions(brigadier, "smoke say -", List.of("-silent"), List.of()));
         report.check("suggest-placeholder", () -> {
             requireSuggestions(brigadier, "smoke offset ", List.of("<offset>"), List.of());
             requireSuggestions(brigadier, "smoke offset 1 ", List.of("<offset>"), List.of());
@@ -181,6 +182,14 @@ final class SelfTest implements Listener {
             report.check("creation-after-startup-suggestions/" + route.name(),
                     () -> requireSuggestions(route, "smokemode s", List.of("spectator", "survival"), List.of("creative")));
         }
+        report.check("creation-after-startup-asynchronous-suggestions", () -> {
+            List<String> fromMainThread = server.suggest("smokemode s");
+            requireEquals(fromMainThread, AsynchronousSuggestions.of("/smokemode s"));
+            requireEquals(fromMainThread, AsynchronousSuggestions.of("/imperatsmoke:smokemode s"));
+        });
+        // The client completes these, and the server the rest. An answer here would take the place of both.
+        report.check("no-asynchronous-suggestions-beside-brigadier",
+                () -> requireEquals(null, AsynchronousSuggestions.of("/smoke give apple -amount ")));
     }
 
     private void reloadData() {

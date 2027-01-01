@@ -11,7 +11,6 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.util.StringUtils;
 
-import java.util.Collections;
 import java.util.List;
 
 @ApiStatus.Internal
@@ -73,17 +72,16 @@ public final class InternalBukkitCommand<S extends BukkitCommandSource> extends 
         return true;
     }
 
+    /**
+     * Answers on every server and backend. Where {@link AsyncTabListener} is registered, the server only asks for
+     * completions that the listener has left open.
+     */
     @Override
     public @NotNull List<String> tabComplete(
             final @NotNull CommandSender sender,
             final @NotNull String alias,
             final String @NonNull [] args
     ) throws IllegalArgumentException {
-        if (Version.SUPPORTS_PAPER_ASYNC_TAB_COMPLETION) {
-            //supports async tab completion
-            //we will tab complete from the async tab completion event
-            return Collections.emptyList();
-        }
         final String input = alias + " " + String.join(" ", args);
         return dispatcher.autoComplete(
                 dispatcher.wrapSender(sender),

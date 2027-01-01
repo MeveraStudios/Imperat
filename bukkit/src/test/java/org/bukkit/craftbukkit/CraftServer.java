@@ -41,7 +41,7 @@ public final class CraftServer extends ServerMock {
      */
     private final CommandMap spigotCommandMap = new SimpleCommandMap(this, new HashMap<>());
 
-    /** What {@code Command#tabComplete} answers on Spigot. Beside Paper's API, Imperat leaves that to an event. */
+    /** What {@code Command#tabComplete} answers on Spigot. */
     private BiFunction<CommandSender, String, List<String>> tabCompleter = (sender, line) -> List.of();
 
     /** A player and his client, which knows the last command tree the server has sent. */

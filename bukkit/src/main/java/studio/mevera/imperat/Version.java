@@ -10,9 +10,6 @@ public final class Version {
     public static final boolean IS_FOLIA = Reflections.findClass("io.papermc.paper.threadedregions.RegionizedServer");
     public static final boolean IS_PAPER =
             Reflections.findClass("com.destroystokyo.paper.PaperConfig", "io.papermc.paper.configuration.Configuration");
-    public static final boolean SUPPORTS_PAPER_ASYNC_TAB_COMPLETION =
-            Version.isOrOver(1, 13, 0) &&
-            Reflections.findClass("com.destroystokyo.paper.event.server.AsyncTabCompleteEvent");
     public static final int MAJOR, MINOR, PATCH;
     // initialize after IS_PAPER is initialized
     //public static final String NMS = findVersion();
@@ -27,6 +24,11 @@ public final class Version {
             throw new RuntimeException("Could not parse version out of: %s".formatted(VERSION_EXACT), e);
         }
     }
+
+    // Below the static block, because isOrOver reads the numbers that it assigns.
+    public static final boolean SUPPORTS_PAPER_ASYNC_TAB_COMPLETION =
+            Version.isOrOver(1, 13, 0) &&
+            Reflections.findClass("com.destroystokyo.paper.event.server.AsyncTabCompleteEvent");
 
     public static boolean is(final int major, final int minor, final int patch) {
         return MAJOR == major && MINOR == minor && PATCH == patch;
