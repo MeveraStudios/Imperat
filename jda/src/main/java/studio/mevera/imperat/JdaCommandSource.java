@@ -43,7 +43,8 @@ import java.util.function.Supplier;
  *
  * <p>Commands that answer through {@link #send}, {@link #sendPrivately} and {@link #reply} work the
  * same way for both. Slash-only features (modals on the command itself) are reached through
- * {@link #slashEvent()}, which is {@code null} for a text command.</p>
+ * {@link #slashEvent()}, which is {@code null} for a text command and {@linkplain #isAutoComplete() before a slash
+ * command runs}.</p>
  *
  * <p>Ephemeral messages only exist as an answer to an interaction, and a text message is not one.
  * {@link #sendPrivately} therefore hands text commands to the configured {@link JdaPrivateReplier}
@@ -194,17 +195,20 @@ public final class JdaCommandSource implements CommandSource {
         return autoComplete;
     }
 
-    /** @return the slash command event, or {@code null} for a text command */
+    /** @return the slash command event, or {@code null} for a text command and during {@linkplain #isAutoComplete() autocomplete} */
     public @Nullable SlashCommandInteractionEvent slashEvent() {
         return slash;
     }
 
-    /** @return the message event, or {@code null} for a slash command */
+    /** @return the message event, or {@code null} for a slash command, also during {@linkplain #isAutoComplete() autocomplete} */
     public @Nullable MessageReceivedEvent messageEvent() {
         return message;
     }
 
-    /** @return the message that ran a text command, or {@code null} for a slash command */
+    /**
+     * @return the message that ran a text command, or {@code null} for a slash command, also during
+     * {@linkplain #isAutoComplete() autocomplete}
+     */
     public @Nullable Message message() {
         return message == null ? null : message.getMessage();
     }

@@ -70,6 +70,9 @@ public final class NamedArgumentInput extends ArgumentInputImpl {
      * completed, or an empty text if the user is not chosen yet. Flags come right before the text to complete. What
      * is typed behind it in a line is not among the entries, but {@link #value} knows that too.</p>
      *
+     * <p>An argument that a subcommand inherits without being attached to it has no fixed place in a line. It is only
+     * among the entries if it is filled in, so look it up with {@link #value}.</p>
+     *
      * @param path               the names of the subcommands, outermost first, without the root command
      * @param values             the unchanged text of every value so far, including the one to complete, like for {@link #of}
      * @param argumentToComplete the name of the argument or flag whose value is to be completed

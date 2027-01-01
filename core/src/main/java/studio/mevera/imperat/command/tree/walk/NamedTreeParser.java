@@ -21,6 +21,7 @@ import studio.mevera.imperat.context.ExecutionContext;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.internal.ParseAttempt;
 import studio.mevera.imperat.exception.CommandException;
+import studio.mevera.imperat.util.TypeUtility;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,11 +32,11 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /**
  * The counterpart of {@link TreeParser} for input whose values carry the name of their argument
@@ -107,19 +108,20 @@ public final class NamedTreeParser<S extends CommandSource> {
     }
 
     /**
-     * Finds the argument whose value is {@linkplain NamedArgumentInput#argumentToComplete() still filled in}, once in
-     * every pathway that takes it beside all the other values there are. Those can come in any order, so required
+     * Finds the argument whose value is {@linkplain NamedArgumentInput#argumentToComplete() still filled in}, in every
+     * pathway that takes it beside all the other values there are. Those can come in any order, so required
      * arguments may still be missing. No value is parsed, so a wrong one does not rule out a pathway.
      */
     @NotNull List<Completion<S>> findCompletions(@NotNull NamedArgumentInput input) {
         Walk walk = new Walk(input, true);
         walk.visit(root, 0);
-        return walk.fits.stream().map(fit -> completionIn(fit, input)).filter(Objects::nonNull).toList();
+        return walk.fits.stream().flatMap(fit -> completionsIn(fit, input)).toList();
     }
 
-    /** @return the place in this pathway, or {@code null} if the argument is a switch there, which has no text to complete */
-    private @Nullable Completion<S> completionIn(Fit<S> fit, NamedArgumentInput input) {
+    /** One for each declaration of the argument, without those as a switch, which has no text to complete. */
+    private Stream<Completion<S>> completionsIn(Fit<S> fit, NamedArgumentInput input) {
         Argument<S> target = null;
+        int targetNode = -1;
         List<Command<S>> commands = new ArrayList<>();
         List<String> typedBefore = new ArrayList<>();
         List<String> typedFlags = new ArrayList<>();
@@ -138,6 +140,7 @@ public final class NamedTreeParser<S extends CommandSource> {
                 }
                 if (argument.getName().equalsIgnoreCase(input.argumentToComplete())) {
                     target = argument;
+                    targetNode = i;
                 } else {
                     String value = input.value(argument.getName());
                     typedBefore.add(value == null ? "" : value);
@@ -154,14 +157,58 @@ public final class NamedTreeParser<S extends CommandSource> {
                 typedFlags.add(input.value(argument.getName()));
             }
         }
-        if (target == null || target.isFlag() && target.asFlagParameter().isSwitch()) {
-            return null;
+        if (target == null) {
+            return Stream.empty();
         }
         typedBefore.addAll(typedFlags);
         if (target.isFlag()) {
             typedBefore.add("-" + target.getName());
         }
-        return new Completion<>(target, commands, fit.pathway(), typedBefore);
+        return declarationsOf(target, targetNode, fit, commands)
+                       .filter(declared -> !declared.argument().isFlag() || !declared.argument().asFlagParameter().isSwitch())
+                       .map(declared -> new Completion<>(
+                               declared.argument(), declared.pathway(), commands, fit.pathway(), typedBefore));
+    }
+
+    /**
+     * The argument as the pathway itself declares it, or if that one only inherits it, as the pathways of the command
+     * above do. Overloads share a node, but it only has the argument of one of them. Each can suggest something else,
+     * and may be open to other sources.
+     *
+     * @param nodeIndex the node on the way whose line has the argument, or {@code -1} for a flag
+     */
+    private Stream<Declaration<S>> declarationsOf(Argument<S> argument, int nodeIndex, Fit<S> fit, List<Command<S>> commands) {
+        CommandPathway<S> pathway = fit.pathway();
+        List<Argument<S>> required = pathway.getRequiredArguments();
+        int position = nodeIndex - (fit.nodes().size() - required.size()); // The required ones lead to the last node.
+        if (position >= 0 && argument == fit.nodes().get(nodeIndex).getMainArgument()) {
+            return Stream.of(new Declaration<>(required.get(position), pathway));
+        }
+        if (declares(pathway, argument)) {
+            return Stream.of(new Declaration<>(argument, pathway));
+        }
+        return commands.stream()
+                       .map(Command::getDedicatedPathways)
+                       .filter(pathways -> pathways.stream().anyMatch(above -> declares(above, argument)))
+                       .flatMap(Collection::stream)
+                       .flatMap(above -> argumentsOf(above)
+                               .filter(other -> other == argument
+                                                        || isInheritedBySubcommands(above) && isSameOption(other, argument))
+                               .map(other -> new Declaration<>(other, above)));
+    }
+
+    private static <S extends CommandSource> boolean declares(CommandPathway<S> pathway, Argument<S> argument) {
+        return argumentsOf(pathway).anyMatch(declared -> declared == argument);
+    }
+
+    private static <S extends CommandSource> Stream<Argument<S>> argumentsOf(CommandPathway<S> pathway) {
+        return Stream.concat(pathway.getArguments().stream(), pathway.getFlagExtractor().getRegisteredFlags().stream());
+    }
+
+    private static boolean isSameOption(Argument<?> first, Argument<?> second) {
+        return first.getName().equalsIgnoreCase(second.getName())
+                       && first.isFlag() == second.isFlag()
+                       && TypeUtility.matches(first.valueType(), second.valueType());
     }
 
     /**
@@ -259,14 +306,22 @@ public final class NamedTreeParser<S extends CommandSource> {
 
     }
 
+    /** An argument and the pathway it was declared in. */
+    private record Declaration<S extends CommandSource>(Argument<S> argument, CommandPathway<S> pathway) {
+
+    }
+
     /**
      * A place of the argument whose value is to be completed.
      *
+     * @param declaredBy  the pathway the argument and its suggestions belong to; another one if it is inherited
      * @param commands    the commands on the way to the pathway, beginning with the root command
+     * @param pathway     the pathway that takes the values
      * @param typedBefore the other values, where a typed line has them
      */
     record Completion<S extends CommandSource>(
             Argument<S> argument,
+            CommandPathway<S> declaredBy,
             List<Command<S>> commands,
             CommandPathway<S> pathway,
             List<String> typedBefore
@@ -300,7 +355,7 @@ public final class NamedTreeParser<S extends CommandSource> {
 
             boolean pathEnds = literalsMatched == input.path().size();
             if (pathEnds) {
-                for (CommandPathway<S> pathway : lineParser.candidatePathwaysForNode(node)) {
+                for (CommandPathway<S> pathway : pathwaysAt(node)) {
                     addIfItFits(pathway);
                 }
             }
@@ -315,6 +370,20 @@ public final class NamedTreeParser<S extends CommandSource> {
                 }
             }
             nodes.remove(nodes.size() - 1);
+        }
+
+        /**
+         * A node in the middle of a pathway stands in for its end if values are missing in a command to run. While they
+         * can still be filled in, the walk gets to that end itself, and has a place for each of them there.
+         */
+        private List<CommandPathway<S>> pathwaysAt(Node<S> node) {
+            List<CommandPathway<S>> candidates = lineParser.candidatePathwaysForNode(node);
+            if (!valuesMayBeMissing) {
+                return candidates;
+            }
+            return node.getTerminalPathways().isEmpty()
+                           ? List.of()
+                           : candidates.stream().filter(pathway -> !pathway.isSyntheticFallback()).toList();
         }
 
         private void addIfItFits(CommandPathway<S> pathway) {

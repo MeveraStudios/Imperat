@@ -7,9 +7,12 @@ import static studio.mevera.imperat.FakeAutoComplete.Option.text;
 
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.interactions.commands.Command.Choice;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
+import net.dv8tion.jda.api.requests.ErrorResponse;
+import net.dv8tion.jda.api.requests.RestAction;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.DisplayName;
@@ -389,6 +392,63 @@ final class SlashAutoCompleteTest {
         assertThat(fill("find", text("what", "").focused()).awaitNames()).containsExactly("1", "2");
     }
 
+    @RootCommand("lookup")
+    public static class SameOption {
+
+        @Execute
+        public void open(JdaCommandSource source, @Named("t") @Suggest("public") String t) {
+        }
+
+        @Execute
+        @Permission("staff")
+        public void staff(JdaCommandSource source, @Named("t") @Suggest("secret") String t, @Named("n") int n) {
+        }
+    }
+
+    @Test
+    void anOverloadWithTheSameOptionDoesNotGiveAwayItsValues() {
+        invoker.register("lookup", new SameOption());
+
+        assertThat(fill("lookup", text("t", "").focused()).awaitNames()).containsExactlyInAnyOrder("public", "secret");
+        denied.add("staff");
+        assertThat(fill("lookup", text("t", "").focused()).awaitNames()).containsExactly("public");
+        assertThat(fill("lookup", text("t", "").focused(), of(OptionType.INTEGER, "n", 1)).awaitNames()).isEmpty();
+    }
+
+    public static final class Reasons implements studio.mevera.imperat.providers.SuggestionProvider<JdaCommandSource> {
+
+        @Override
+        public List<String> provide(SuggestionContext<JdaCommandSource> context, Argument<JdaCommandSource> argument) {
+            String days = context.arguments().get(1);
+            return List.of(days.isEmpty() ? "choose days first" : "for " + Integer.parseInt(days) + " days");
+        }
+    }
+
+    @RootCommand("ban")
+    public static class Ban {
+
+        @Execute
+        public void ban(
+                JdaCommandSource source,
+                @Named("user") String user,
+                @Named("days") int days,
+                @Flag("reason") @SuggestionProvider(Reasons.class) String reason
+        ) {
+        }
+    }
+
+    @Test
+    void optionsCanBeFilledInInAnyOrder() {
+        invoker.register("ban", new Ban());
+
+        assertThat(fill("ban", text("user", "bob"), text("reason", "").focused()).awaitNames())
+                .containsExactly("choose days first");
+        assertThat(fill("ban", text("reason", "").focused()).awaitNames()).containsExactly("choose days first");
+        assertThat(fill("ban", text("reason", "").focused(), of(OptionType.INTEGER, "days", 3)).awaitNames())
+                .containsExactly("for 3 days");
+        assertThat(printed).isEmpty();
+    }
+
     @RootCommand("secrets")
     @Permission("secrets")
     public static class Secrets {
@@ -546,6 +606,32 @@ final class SlashAutoCompleteTest {
 
         assertThat(fill(broken, "plain", text("text", "").focused()).awaitAnswer()).isEmpty();
         assertThat(printed).hasSize(1);
+    }
+
+    @Test
+    void onlyAnAnswerThatIsTooLateIsRefusedSilently() {
+        invoker.register("shop", new Shop());
+        var reported = new CopyOnWriteArrayList<Throwable>();
+        var defaultFailure = RestAction.getDefaultFailure();
+        RestAction.setDefaultFailure(reported::add);
+        try {
+            fillRefused(ErrorResponse.UNKNOWN_INTERACTION).awaitAnswer();
+            assertThat(reported).isEmpty();
+
+            fillRefused(ErrorResponse.INVALID_FORM_BODY).awaitAnswer();
+            assertThat(reported).hasSize(1);
+        } finally {
+            RestAction.setDefaultFailure(defaultFailure);
+        }
+        assertThat(printed).isEmpty();
+    }
+
+    private FakeAutoComplete fillRefused(ErrorResponse reason) {
+        var refusal = Mockito.mock(ErrorResponseException.class);
+        Mockito.when(refusal.getErrorResponse()).thenReturn(reason);
+        var event = FakeAutoComplete.of("shop", text("item", "").focused()).refusing(refusal);
+        new JdaSlashCommandListener(invoker.imperat()).onEvent(event);
+        return event;
     }
 
     @Test

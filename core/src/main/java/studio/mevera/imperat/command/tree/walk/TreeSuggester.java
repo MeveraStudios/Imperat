@@ -228,7 +228,8 @@ public final class TreeSuggester<S extends CommandSource> {
         var checker = imperatConfig.getPermissionChecker();
         return (context.command().isIgnoringACPerms()
                         || commands.stream().allMatch(command -> checker.hasPermission(context.source(), command)))
-                       && isSuggestionVisible(context, completion.argument(), completion.pathway())
+                       && hasSuggestionPermission(context, completion.pathway())
+                       && isSuggestionVisible(context, completion.argument(), completion.declaredBy())
                        && isOpenToSource(context, HandlerAccess.of(imperatConfig, List.of(completion.pathway())));
     }
 

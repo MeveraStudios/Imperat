@@ -18,10 +18,12 @@ import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.SuggestionProvider;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.suggestions.FuzzyAutoCompleter;
 import studio.mevera.imperat.context.NamedArgumentInput;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.permissions.PermissionsData;
 import studio.mevera.imperat.providers.SourceProvider;
 import studio.mevera.imperat.tests.TestCommandSource;
 import studio.mevera.imperat.tests.TestImperat;
@@ -103,6 +105,71 @@ class NamedSuggestionsTest {
         assertThat(complete("trade", "amount", Map.of())).containsExactly("amount[]");
         assertThat(complete("trade", "later", Map.of("amount", "5"))).containsExactly("later[, 5, ]", "later=");
         assertThat(complete("trade", "to", Map.of("amount", "5"))).containsExactly("to[, 5, -to]");
+    }
+
+    /** The line of every question that {@link Recorder} was asked. */
+    private static final List<List<String>> LINES = new ArrayList<>();
+
+    public static final class Recorder implements studio.mevera.imperat.providers.SuggestionProvider<TestCommandSource> {
+
+        @Override
+        public List<String> provide(SuggestionContext<TestCommandSource> context, Argument<TestCommandSource> argument) {
+            LINES.add(List.copyOf(context.arguments()));
+            return List.of("found");
+        }
+    }
+
+    @RootCommand("ban")
+    public static class Ban {
+
+        @Execute
+        public void ban(
+                TestCommandSource source,
+                @Named("user") String user,
+                @Named("days") int days,
+                @Named("note") @Optional @SuggestionProvider(Recorder.class) String note,
+                @Flag("by") @SuggestionProvider(Recorder.class) String by
+        ) {
+        }
+    }
+
+    @Test
+    void aProviderIsAskedOnceEvenIfTheLastRequiredValueIsMissing() {
+        imperat.registerCommand(new Ban());
+
+        assertThat(linesFor("ban", "note", Map.of("user", "bob"))).containsExactly(List.of("bob", "", ""));
+        assertThat(linesFor("ban", "note", Map.of())).containsExactly(List.of("", "", ""));
+        assertThat(linesFor("ban", "by", Map.of("user", "bob"))).containsExactly(List.of("bob", "", "-by", ""));
+        assertThat(linesFor("ban", "by", Map.of())).containsExactly(List.of("", "", "-by", ""));
+        assertThat(linesFor("ban", "by", Map.of("user", "bob", "days", "3"))).containsExactly(List.of("bob", "3", "-by", ""));
+        assertThat(linesFor("ban", "by", Map.of("note", "rude")))
+                .containsExactly(List.of("", "", "rude", "-by", ""));
+    }
+
+    private List<List<String>> linesFor(String command, String argument, Map<String, String> others) {
+        LINES.clear();
+        assertThat(complete(command, argument, others)).containsExactly("found");
+        return List.copyOf(LINES);
+    }
+
+    @RootCommand("give")
+    public static class FlagOnDefault {
+
+        @Execute
+        public void all(TestCommandSource source, @Flag("by") @Suggest("me") String by) {
+        }
+
+        @Execute
+        public void one(TestCommandSource source, @Named("user") String user) {
+        }
+    }
+
+    @Test
+    void aCommandWithoutArgumentsCompletesItsFlags() {
+        imperat.registerCommand(new FlagOnDefault());
+
+        assertThat(complete("give", "by", Map.of())).containsExactly("me");
+        assertThat(complete("give", "by", Map.of("user", "bob"))).isEmpty();
     }
 
     @Test
@@ -252,6 +319,128 @@ class NamedSuggestionsTest {
         denied.clear();
         denied.add("key");
         assertThat(complete("vault", List.of("open"), "key", "", Map.of())).isEmpty();
+    }
+
+    /** The two overloads share the node of {@code t}, and it holds the argument of the one that came first. */
+    @RootCommand("short")
+    public static class OpenIsShorter {
+
+        @Execute
+        public void open(TestCommandSource source, @Named("t") @Suggest("public") String t) {
+        }
+
+        @Execute
+        @Permission("staff")
+        public void staff(TestCommandSource source, @Named("t") @Suggest("secret") String t, @Named("n") int n) {
+        }
+    }
+
+    @RootCommand("long")
+    public static class OpenIsLonger {
+
+        @Execute
+        @Permission("staff")
+        public void staff(TestCommandSource source, @Named("t") @Suggest("secret") String t) {
+        }
+
+        @Execute
+        public void open(TestCommandSource source, @Named("t") @Suggest("public") String t, @Named("n") int n) {
+        }
+    }
+
+    private CommandPathway.Builder<TestCommandSource> pathway(String suggestion, String permission, boolean isLonger) {
+        List<Argument<TestCommandSource>> arguments = new ArrayList<>();
+        arguments.add(Argument.<TestCommandSource>requiredText("t").suggest(suggestion).build());
+        if (isLonger) {
+            arguments.add(Argument.<TestCommandSource>requiredText("n").build());
+        }
+        var builder = CommandPathway.<TestCommandSource>builder().arguments(arguments).execute((source, context) -> { });
+        return permission == null ? builder : builder.permission(PermissionsData.of(permission));
+    }
+
+    @Test
+    void overloadsWithTheSameArgumentEachSuggestTheirOwn() {
+        imperat.registerCommand(new OpenIsShorter());
+        imperat.registerCommand(new OpenIsLonger());
+        imperat.registerSimpleCommand(Command.create(imperat, "open-first")
+                .pathway(pathway("public", null, false)).pathway(pathway("secret", "staff", true)).build());
+        imperat.registerSimpleCommand(Command.create(imperat, "staff-first")
+                .pathway(pathway("secret", "staff", true)).pathway(pathway("public", null, false)).build());
+
+        for (String command : List.of("short", "long", "open-first", "staff-first")) {
+            assertThat(complete(command, "t", Map.of())).as(command).containsExactlyInAnyOrder("public", "secret");
+            denied.add("staff");
+            assertThat(complete(command, "t", Map.of())).as(command).containsExactly("public");
+            denied.clear();
+        }
+        denied.add("staff");
+        assertThat(complete("short", "t", Map.of("n", "1"))).isEmpty();
+        assertThat(complete("long", "t", Map.of("n", "1"))).containsExactly("public");
+    }
+
+    @RootCommand("target")
+    public static class OverloadsForSources {
+
+        @Execute
+        public void root(Admin admin, @Named("t") @Suggest("root") String t) {
+        }
+
+        @Execute
+        public void anyone(TestCommandSource source, @Named("t") @Suggest("anyone") String t, @Named("n") int n) {
+        }
+    }
+
+    @Test
+    void anOverloadForAnotherKindOfSourceSuggestsNothing() {
+        imperat.registerCommand(new OverloadsForSources());
+
+        assertThat(complete("target", "t", Map.of())).containsExactly("anyone");
+        admin = true;
+        assertThat(complete("target", "t", Map.of())).containsExactlyInAnyOrder("root", "anyone");
+    }
+
+    @RootCommand("rank")
+    public static class Rank {
+
+        @Execute
+        public void show(TestCommandSource source, @Named("rank") @Suggest("member") String rank) {
+        }
+
+        @Execute
+        @Permission("staff")
+        public void showPage(
+                TestCommandSource source,
+                @Named("rank") @Suggest("owner") String rank,
+                @Named("page") int page,
+                @Flag("style") @Suggest("full") String style
+        ) {
+        }
+
+        @SubCommand(value = "delete", attachTo = "<rank>")
+        public void delete(TestCommandSource source, @InheritedArg @Named("rank") String rank) {
+        }
+
+        @SubCommand("rename")
+        @Permission("rename")
+        public void rename(TestCommandSource source, @InheritedArg @Named("rank") String rank, @Named("name") String name) {
+        }
+    }
+
+    @Test
+    void inheritedArgumentsSuggestWhatTheirOwnPathwayMayShow() {
+        imperat.registerCommand(new Rank());
+
+        for (String subcommand : List.of("delete", "rename")) {
+            assertThat(complete("rank", List.of(subcommand), "rank", "", Map.of())).as(subcommand)
+                    .containsExactlyInAnyOrder("member", "owner");
+            assertThat(complete("rank", List.of(subcommand), "style", "", Map.of())).as(subcommand).containsExactly("full");
+            denied.add("staff");
+            assertThat(complete("rank", List.of(subcommand), "rank", "", Map.of())).as(subcommand).containsExactly("member");
+            assertThat(complete("rank", List.of(subcommand), "style", "", Map.of())).as(subcommand).isEmpty();
+            denied.clear();
+        }
+        denied.add("rename");
+        assertThat(complete("rank", List.of("rename"), "rank", "", Map.of())).isEmpty();
     }
 
     @Test
