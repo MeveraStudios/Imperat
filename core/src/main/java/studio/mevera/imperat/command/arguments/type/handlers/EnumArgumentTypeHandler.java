@@ -6,7 +6,6 @@ import studio.mevera.imperat.command.arguments.type.ArgumentTypeHandler;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypeLookup;
 import studio.mevera.imperat.command.arguments.type.EnumArgument;
 import studio.mevera.imperat.context.CommandSource;
-import studio.mevera.imperat.util.TypeUtility;
 import studio.mevera.imperat.util.TypeWrap;
 import studio.mevera.imperat.util.priority.Priority;
 
@@ -16,7 +15,7 @@ import java.lang.reflect.Type;
  * Handler for resolving {@link ArgumentType} instances for enum types.
  * <p>
  * This handler automatically creates an {@link EnumArgument} for any type
- * that is or extends {@link Enum}.
+ * that is an {@link Enum}.
  * </p>
  *
  * @param <S> the source type
@@ -26,7 +25,8 @@ public final class EnumArgumentTypeHandler<S extends CommandSource> implements A
 
     @Override
     public boolean canHandle(@NotNull Type type, @NotNull TypeWrap<?> wrap) {
-        return TypeUtility.areRelatedTypes(type, Enum.class);
+        // Not every type related to Enum, as Object and Comparable are too.
+        return wrap.getRawType() != null && wrap.getRawType().isEnum();
     }
 
     @Override
