@@ -31,6 +31,15 @@ public interface ResponseKey extends Keyed<String> {
      */
     ResponseKey UNKNOWN_VALUE = () -> "args.parsing.unknown-value";
 
+    /**
+     * A value was typed in quotes that its {@link studio.mevera.imperat.command.arguments.StringMode} does not allow.
+     * Placeholders: {@code %input%}, and {@code %quote%}, which is the English word for the allowed quotes,
+     * {@code double} or {@code single}.
+     *
+     * @since 4.6.0
+     */
+    ResponseKey WRONG_QUOTE = () -> "args.parsing.wrong-quote";
+
     // Flag-related exceptions
     ResponseKey UNKNOWN_FLAG = () -> "flag.unknown";
     ResponseKey MISSING_FLAG_INPUT = () -> "flag.missing-input";

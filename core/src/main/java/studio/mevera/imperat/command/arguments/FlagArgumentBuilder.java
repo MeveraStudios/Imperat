@@ -1,5 +1,6 @@
 package studio.mevera.imperat.command.arguments;
 
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
@@ -65,6 +66,12 @@ public final class FlagArgumentBuilder<S extends CommandSource, T> extends Argum
 
 
     @Override
+    public FlagArgumentBuilder<S, T> stringMode(@NotNull StringMode stringMode) {
+        super.stringMode(stringMode);
+        return this;
+    }
+
+    @Override
     public FlagArgument<S> build() {
         FlagData<S> flag = FlagData.create(name, aliases, inputType);
         if (inputType == null) {
@@ -72,6 +79,9 @@ public final class FlagArgumentBuilder<S extends CommandSource, T> extends Argum
         }
         FlagArgumentImpl<S> argument = new FlagArgumentImpl<>(flag, permission, description, defaultValueSupplier, suggestionProvider);
         validators.forEach(argument::addValidator);
+        if (stringMode != null) {
+            argument.readAs(stringMode);
+        }
         return argument;
     }
 

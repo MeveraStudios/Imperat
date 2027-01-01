@@ -1,5 +1,6 @@
 package studio.mevera.imperat.config;
 
+import studio.mevera.imperat.command.arguments.StringMode;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.CommandParsingMode;
 import studio.mevera.imperat.context.CommandSource;
@@ -19,6 +20,7 @@ public final class BehavioralOptionRegistry<S extends CommandSource> extends Reg
         this.registerOption(BehaviouralOptionKey.PARSING_MODE, CommandParsingMode.class, CommandParsingMode.JAVA, CommandParsingMode.JAVA);
         this.registerOption(BehaviouralOptionKey.OVERLAP_OPTIONALS_ARGUMENTS_SUGGESTIONS, Boolean.class, false, false);
         this.registerOption(BehaviouralOptionKey.STRICT_AMBIGUITY_RESOLUTION, Boolean.class, true, true);
+        this.registerOption(BehaviouralOptionKey.STRING_MODE, StringMode.class, StringMode.ANY_QUOTED, StringMode.ANY_QUOTED);
         this.registerOption(BehaviouralOptionKey.COMMAND_PREFIX, String.class, "/", "/");
     }
 

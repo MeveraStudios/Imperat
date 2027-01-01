@@ -1,5 +1,6 @@
 package studio.mevera.imperat.annotations.base;
 
+import studio.mevera.imperat.annotations.types.ReadAs;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.annotations.types.ArgType;
 import studio.mevera.imperat.annotations.types.Async;
@@ -50,7 +51,7 @@ final class AnnotationRegistry {
                 RootCommand.class, ExternalSubCommand.class, Execute.class, SubCommand.class,
                 Cooldown.class, Confirm.class, Description.class, Permission.class, Format.class, Shortcut.class,
                 Suggest.class, SuggestionProvider.class, Default.class, DefaultProvider.class, Values.class,
-                Switch.class, Flag.class, Greedy.class, Named.class, Optional.class, Context.class, Range.class, Async.class,
+                Switch.class, Flag.class, Greedy.class, ReadAs.class, Named.class, Optional.class, Context.class, Range.class, Async.class,
                 Processor.class, ExceptionHandler.class,
                 Validators.class, ArgType.class, InheritedArg.class, PathwayCommand.class
         );

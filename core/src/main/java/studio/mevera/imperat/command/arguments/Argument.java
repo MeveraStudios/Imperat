@@ -235,6 +235,15 @@ public interface Argument<S extends CommandSource> extends PermissionHolder, Des
     boolean isGreedyString();
 
     /**
+     * The mode this argument is read with, {@code null} if it takes the one of the configuration.
+     *
+     * @since 4.6.0
+     */
+    default @Nullable StringMode stringMode() {
+        return null;
+    }
+
+    /**
      * Returns the token limit for a greedy string argument.
      * Returns {@code -1} if the greedy argument has no limit (consumes all remaining tokens).
      * Returns a positive value for a limited greedy.
