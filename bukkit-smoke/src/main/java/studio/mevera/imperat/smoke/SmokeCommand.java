@@ -118,6 +118,11 @@ public final class SmokeCommand {
         answers.answer(source, "color " + color);
     }
 
+    @SubCommand("kit")
+    public void kit(BukkitCommandSource source, @Named("kit") @SuggestionProvider(KitSuggestions.class) String kit) {
+        answers.answer(source, "kit " + kit);
+    }
+
     @SubCommand("account")
     public void account(
             BukkitCommandSource source,

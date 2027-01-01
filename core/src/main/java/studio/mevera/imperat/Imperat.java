@@ -6,6 +6,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.returns.ReturnResolver;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionResult;
@@ -147,6 +148,22 @@ public non-sealed interface Imperat<S extends CommandSource> extends AnnotationI
      * @return the suggestions at the current position
      */
     CompletableFuture<List<String>> autoComplete(@NotNull S sender, @NotNull String fullCommandLine);
+
+    /**
+     * The suggestions of {@link #autoComplete} with their tooltips, for a platform that can show them. Most suggestions
+     * have none, see {@link studio.mevera.imperat.providers.TooltipSuggestionProvider}.
+     *
+     * <p>Platforms with tooltips call this method and not {@link #autoComplete}. A subclass of {@link BaseImperat} that
+     * overrides {@link #autoComplete}, for example to change the command line, needs to override this one as well.</p>
+     *
+     * @param sender          the sender writing the command
+     * @param fullCommandLine the full command line
+     * @return the suggestions at the current position
+     * @since 4.5.0
+     */
+    default @NotNull CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(@NotNull S sender, @NotNull String fullCommandLine) {
+        return autoComplete(sender, fullCommandLine).thenApply(Suggestion::fromValues);
+    }
 
     /**
      * Debugs all registered commands and their usages.

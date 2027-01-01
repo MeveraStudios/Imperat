@@ -14,6 +14,7 @@ import studio.mevera.imperat.smoke.CommandRoute.Outcome;
 import studio.mevera.imperat.smoke.SmokeReport.CheckFailure;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 
@@ -110,6 +111,8 @@ final class SelfTest implements Listener {
                 () -> requireSuggestions(brigadier, "smoke account x -to=", List.of("-to=alice", "-to=bob"), List.of("-to=blocking")));
         report.check("autocomplete-from-asynchronous-provider", () -> requireEquals(
                 accounts, imperat.autoComplete(imperat.wrapSender(Bukkit.getConsoleSender()), "smoke account x -to ").join()));
+        report.check("suggest-with-tooltip", () -> requireEquals(
+                Map.of("archer", "A bow and 64 arrows", "miner", "<kit>"), brigadier.tooltips("smoke kit ")));
         report.check("suggest-mapped-argument",
                 () -> requireSuggestions(brigadier, "smoke warp m", List.of("market", "mine"), List.of("spawn")));
         // The node of the text suggests the flags together with what the provider of the text finds.

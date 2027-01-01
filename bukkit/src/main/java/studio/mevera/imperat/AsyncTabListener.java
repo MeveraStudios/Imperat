@@ -6,6 +6,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -18,6 +19,8 @@ import java.util.concurrent.CompletableFuture;
  * handle: lines without an argument, commands of others, and commands the player may not use.</p>
  */
 public final class AsyncTabListener<S extends BukkitCommandSource> implements Listener {
+
+    private static final boolean SUPPORTS_TOOLTIPS = supportsTooltips();
 
     private final BukkitImperat<S> imperat;
 
@@ -41,10 +44,23 @@ public final class AsyncTabListener<S extends BukkitCommandSource> implements Li
         }
 
         // If this throws, for example because a source mapper needs the main thread, the event stays open for it.
-        CompletableFuture<List<String>> completions = imperat.autoComplete(imperat.wrapSender(player), commandLine);
+        CompletableFuture<List<Suggestion>> completions = imperat.autoCompleteWithTooltips(imperat.wrapSender(player), commandLine);
         // From here on the providers are asked. Nobody may ask them again, even if they have nothing to suggest.
         event.setHandled(true);
-        event.setCompletions(completions.join());
+        List<Suggestion> suggestions = completions.join();
+        if (SUPPORTS_TOOLTIPS && suggestions.stream().anyMatch(Suggestion::hasTooltip)) {
+            CompletionTooltips.addTo(event, suggestions);
+        } else {
+            event.setCompletions(Suggestion.toValues(suggestions));
+        }
+    }
+
+    private static boolean supportsTooltips() {
+        try {
+            return CompletionTooltips.areSupported();
+        } catch (LinkageError withoutAdventure) {
+            return false;
+        }
     }
 
     /** Whether {@code label} runs a command of this instance that {@code sender} may use. */

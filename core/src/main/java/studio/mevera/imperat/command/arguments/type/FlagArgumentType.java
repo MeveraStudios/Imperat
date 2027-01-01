@@ -3,6 +3,7 @@ package studio.mevera.imperat.command.arguments.type;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.FlagArgument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandContext;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.FlagData;
@@ -48,12 +49,12 @@ public class FlagArgumentType<S extends CommandSource> extends ArgumentType<S, P
     public SuggestionProvider<S> getSuggestionProvider() {
         return new DelegatingSuggestionProvider<>() {
             @Override
-            public List<String> provide(SuggestionContext<S> context, Argument<S> argument) {
-                return providerFor(context, argument).provide(context, argument);
+            public List<Suggestion> provideSuggestions(SuggestionContext<S> context, Argument<S> argument) {
+                return providerFor(context, argument).provideSuggestions(context, argument);
             }
 
             @Override
-            public @NotNull CompletableFuture<List<String>> provideWith(
+            public @NotNull CompletableFuture<List<Suggestion>> provideWith(
                     Query<S> query, SuggestionContext<S> context, Argument<S> argument
             ) {
                 return query.ask(providerFor(context, argument), context, argument);

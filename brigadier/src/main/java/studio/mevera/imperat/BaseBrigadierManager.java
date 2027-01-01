@@ -25,6 +25,7 @@ import studio.mevera.imperat.command.arguments.FlagArgument;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.suggestions.AutoCompleter;
 import studio.mevera.imperat.command.suggestions.CompletionArg;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.command.tree.HandlerAccess;
 import studio.mevera.imperat.command.tree.Node;
 import studio.mevera.imperat.command.tree.projection.CommandTreeProjection;
@@ -38,6 +39,7 @@ import studio.mevera.imperat.util.Patterns;
 import studio.mevera.imperat.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -584,25 +586,47 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Predicate<String> accepted
     ) {
         return suggestionsOf(
-                () -> command.tree().tabCompleteAsync(context, included), context, "suggestFromTree"
+                () -> command.tree().tabCompleteWithTooltips(context, included), context, "suggestFromTree"
         ).thenApply(suggestions -> {
-            suggestions.stream().filter(accepted).forEach(builder::suggest);
+            suggestions.stream()
+                    .filter(suggestion -> accepted.test(suggestion.value()))
+                    .forEach(suggestion -> suggest(builder, suggestion, null));
             return builder.build();
         });
     }
 
     /**
-     * What {@code query} finds, without entries that are {@code null} or empty. This does not wait for asynchronous
-     * providers: the server may ask on its main thread, and a provider may need that thread to answer. If one of them
-     * fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the failure and never
-     * answer the client, not even with the suggestions of other nodes.
+     * Adds {@code suggestion} with its own tooltip, or else with {@code defaultTooltip}. Brigadier shows a value more than
+     * once if the tooltips are not equal, so every node that suggests it for the same argument has to keep its own tooltip.
      */
-    private CompletableFuture<List<String>> suggestionsOf(
-            Supplier<@Nullable CompletableFuture<List<String>>> query,
+    private static void suggest(SuggestionsBuilder builder, Suggestion suggestion, @Nullable Message defaultTooltip) {
+        builder.suggest(suggestion.value(), suggestion.hasTooltip() ? new Tooltip(suggestion.tooltip()) : defaultTooltip);
+    }
+
+    /**
+     * The tooltip of a suggestion. Unlike a {@link LiteralMessage}, it is equal to another one with the same text, so that
+     * Brigadier recognizes the same suggestion from two nodes.
+     */
+    private record Tooltip(String text) implements Message {
+
+        @Override
+        public String getString() {
+            return text;
+        }
+    }
+
+    /**
+     * What {@code query} finds, with each value once and without entries that are {@code null} or empty. This does not
+     * wait for asynchronous providers: the server may ask on its main thread, and a provider may need that thread to
+     * answer. If one of them fails, the error handlers are told and there is nothing to suggest. Brigadier would drop the
+     * failure and never answer the client, not even with the suggestions of other nodes.
+     */
+    private CompletableFuture<Collection<Suggestion>> suggestionsOf(
+            Supplier<@Nullable CompletableFuture<List<Suggestion>>> query,
             SuggestionContext<S> context,
             String methodName
     ) {
-        CompletableFuture<List<String>> answer;
+        CompletableFuture<List<Suggestion>> answer;
         try {
             answer = query.get();
         } catch (Throwable failure) {
@@ -611,16 +635,21 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         if (answer == null) {
             return CompletableFuture.completedFuture(List.of());
         }
-        return answer.thenApply(BaseBrigadierManager::withoutEmpty).exceptionally(failure -> {
+        return answer.thenApply(BaseBrigadierManager::withoutEmptyOrRepeated).exceptionally(failure -> {
             dispatcher.config().handleExecutionError(failure, context, BaseBrigadierManager.class, methodName);
             return List.of();
         });
     }
 
-    private static List<String> withoutEmpty(@Nullable List<String> suggestions) {
-        return suggestions == null
-                       ? List.of()
-                       : suggestions.stream().filter(suggestion -> suggestion != null && !suggestion.isEmpty()).toList();
+    /** Like in {@link Imperat#autoCompleteWithTooltips}, a repeated value keeps the first tooltip there is for it. */
+    private static Collection<Suggestion> withoutEmptyOrRepeated(@Nullable List<Suggestion> suggestions) {
+        Map<String, Suggestion> byValue = new LinkedHashMap<>();
+        for (Suggestion suggestion : suggestions == null ? List.<Suggestion>of() : suggestions) {
+            if (suggestion != null && !suggestion.value().isEmpty()) {
+                byValue.merge(suggestion.value(), suggestion, (first, second) -> first.hasTooltip() ? first : second);
+            }
+        }
+        return byValue.values();
     }
 
     /**
@@ -694,7 +723,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             String line = input.substring(commandStart);
             S source = wrapCommandSource(context.getSource());
 
-            CompletableFuture<Suggestions> completions = dispatcher.autoComplete(source, line)
+            CompletableFuture<Suggestions> completions = dispatcher.autoCompleteWithTooltips(source, line)
                     .thenApply(words -> suggestionsAt(input, input.lastIndexOf(' ') + 1, words));
             for (int start : startsOfGreedyText(command, line)) {
                 completions = completions.thenCompose(found -> completeText(command, source, line, start)
@@ -704,24 +733,20 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         };
     }
 
-    private static Suggestions suggestionsAt(String input, int start, List<String> completions) {
+    private static Suggestions suggestionsAt(String input, int start, List<Suggestion> completions) {
         SuggestionsBuilder builder = new SuggestionsBuilder(input, start);
-        for (String completion : completions) {
-            if (completion != null && !completion.isEmpty()) {
-                builder.suggest(completion);
-            }
-        }
+        withoutEmptyOrRepeated(completions).forEach(completion -> suggest(builder, completion, null));
         return builder.build();
     }
 
     /** What Imperat suggests when everything from {@code start} on is one value. An error is reported, and nothing suggested. */
-    private CompletableFuture<List<String>> completeText(Command<S> command, S source, String line, int start) {
+    private CompletableFuture<List<Suggestion>> completeText(Command<S> command, S source, String line, int start) {
         int labelEnd = line.indexOf(' ');
         ArgumentInput arguments = ArgumentInput.parse(line.substring(labelEnd + 1, start));
         arguments.add(line.substring(start));
         SuggestionContext<S> context = dispatcher.config().getContextFactory()
                 .createSuggestionContext(dispatcher, source, command, line.substring(0, labelEnd), arguments);
-        return command.autoCompleter().autoComplete(context).exceptionally(error -> {
+        return command.autoCompleter().autoCompleteWithTooltips(context).exceptionally(error -> {
             dispatcher.config().handleExecutionError(error, context, AutoCompleter.class, "autoComplete(context)");
             return List.of();
         });
@@ -1447,7 +1472,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /**
      * Suggestion provider for the node of {@code parameter}: what the argument's own provider answers, as far as it
-     * starts with the typed text.
+     * starts with the typed text. A suggestion without a tooltip of its own shows the format of the argument.
      *
      * <p>If that provider has nothing to suggest, the format of the argument, such as {@code <target>}, takes its place
      * to tell the player what to type. It is gone as soon as anything is typed, because accepting a suggestion
@@ -1481,7 +1506,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             // delegate to Imperat's tree suggester which DOES handle the
             // inline form natively (single-node flag completion).
             if (isInlineFlag(arg.value())) {
-                // No tooltip on purpose: the inline-flag catch-all
+                // No default tooltip on purpose: the inline-flag catch-all
                 // sibling node emits the same texts without one, and
                 // Brigadier's merge only dedups suggestions that are
                 // FULLY equal (text + range + tooltip). A tooltip here
@@ -1492,18 +1517,19 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             boolean nothingTyped = startsNewValue(command, context, builder.getRemaining());
 
             return suggestionsOf(
-                    () -> dispatcher.config().getParameterSuggestionResolver(parameter).provideAsynchronously(ctx, parameter),
+                    () -> dispatcher.config().getParameterSuggestionResolver(parameter).provideSuggestionsAsynchronously(ctx, parameter),
                     ctx,
                     "createSuggestionProvider"
             ).thenApply((results) -> {
                 if (results.isEmpty()) {
-                    return suggestionsAt(context.getInput(), context.getInput().length(), nothingTyped ? List.of(paramFormat) : List.of());
+                    List<Suggestion> placeholder = nothingTyped ? List.of(Suggestion.of(paramFormat)) : List.of();
+                    return suggestionsAt(context.getInput(), context.getInput().length(), placeholder);
                 }
                 results
                         .stream()
                         .filter((candidate) ->
-                                        prefix.isEmpty() || candidate.toLowerCase(Locale.ROOT).startsWith(prefix))
-                        .forEachOrdered((result) -> alignedBuilder.suggest(result, tooltip));
+                                        prefix.isEmpty() || candidate.value().toLowerCase(Locale.ROOT).startsWith(prefix))
+                        .forEachOrdered((result) -> suggest(alignedBuilder, result, tooltip));
                 return alignedBuilder.build();
             });
         };

@@ -33,11 +33,14 @@ import studio.mevera.imperat.annotations.types.Suggest;
 import studio.mevera.imperat.annotations.types.SuggestionProvider;
 import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.providers.TooltipSuggestionProvider;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** Types commands like a player, with the help of his client, and like the console. */
@@ -131,6 +134,16 @@ final class PlayerCommandTest {
         client.whenAsked(() -> SLOW_ANSWER.complete(List.of("late")));
 
         assertThat(client.completions("/slow ")).containsExactly("late");
+    }
+
+    @Test
+    void theClientShowsTheTooltipsOfSuggestions() {
+        imperat.registerCommand(new KitCommand());
+
+        assertThat(client.tooltips("/kit ")).containsExactly(Map.entry("archer", "A bow"));
+        assertThat(client.completions("/kit ")).containsExactly("archer", "miner");
+        assertThat(imperat.autoCompleteWithTooltips(imperat.createDummySender(), "kit a\0").join())
+                .containsExactly(Suggestion.of("archer", "A bow"));
     }
 
     @Test
@@ -345,6 +358,24 @@ final class PlayerCommandTest {
         @SubCommand(value = "clear", attachTo = "<warp>")
         public void clear(MinestomCommandSource source) {
             calls.add("clear");
+        }
+    }
+
+    @RootCommand("kit")
+    public static final class KitCommand {
+
+        @Execute
+        public void give(MinestomCommandSource source, @Named("kit") @SuggestionProvider(KitProvider.class) String kit) {
+        }
+    }
+
+    public static final class KitProvider implements TooltipSuggestionProvider<MinestomCommandSource> {
+
+        @Override
+        public List<Suggestion> provideSuggestions(
+                SuggestionContext<MinestomCommandSource> context, Argument<MinestomCommandSource> argument
+        ) {
+            return List.of(Suggestion.of("archer", "A bow"), Suggestion.of("miner"));
         }
     }
 

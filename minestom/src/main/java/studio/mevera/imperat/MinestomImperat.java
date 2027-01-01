@@ -1,5 +1,6 @@
 package studio.mevera.imperat;
 
+import net.kyori.adventure.text.Component;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.ServerProcess;
 import net.minestom.server.command.CommandSender;
@@ -9,7 +10,9 @@ import net.minestom.server.event.player.PlayerPacketEvent;
 import net.minestom.server.network.packet.client.play.ClientTabCompletePacket;
 import net.minestom.server.network.packet.server.play.TabCompletePacket;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.command.Command;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.providers.CommandSourceMapper;
 
 import java.util.List;
@@ -72,8 +75,16 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
     /** Until late 2026, Minestom ended the input with a NUL character when nothing of the next argument was typed yet. */
     @Override
     public CompletableFuture<List<String>> autoComplete(@NotNull S source, @NotNull String fullCommandLine) {
-        String typed = fullCommandLine.endsWith("\0") ? fullCommandLine.substring(0, fullCommandLine.length() - 1) : fullCommandLine;
-        return super.autoComplete(source, typed);
+        return super.autoComplete(source, withoutNul(fullCommandLine));
+    }
+
+    @Override
+    public @NotNull CompletableFuture<List<Suggestion>> autoCompleteWithTooltips(@NotNull S source, @NotNull String fullCommandLine) {
+        return super.autoCompleteWithTooltips(source, withoutNul(fullCommandLine));
+    }
+
+    private static String withoutNul(String line) {
+        return line.endsWith("\0") ? line.substring(0, line.length() - 1) : line;
     }
 
     @Override
@@ -120,8 +131,12 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
         Player player = event.getPlayer();
         complete(player, line).thenAccept(completions -> player.sendPacket(new TabCompletePacket(
                 question.transactionId(), start, line.length() - start,
-                completions.stream().map(completion -> new TabCompletePacket.Match(completion, null)).toList()
+                completions.stream().map(completion -> new TabCompletePacket.Match(completion.value(), tooltipOf(completion))).toList()
         )));
+    }
+
+    static @Nullable Component tooltipOf(Suggestion suggestion) {
+        return suggestion.hasTooltip() ? Component.text(suggestion.tooltip()) : null;
     }
 
     private boolean isPublished(String name) {
@@ -136,12 +151,12 @@ public final class MinestomImperat<S extends MinestomCommandSource> extends Base
         return line.startsWith("/") ? line.substring(1) : line;
     }
 
-    CompletableFuture<List<String>> complete(CommandSender sender, String line) {
+    CompletableFuture<List<Suggestion>> complete(CommandSender sender, String line) {
         S source = wrapSender(sender);
         Command<S> command = getCommand(nameOf(line));
         if (command == null || !config().getPermissionChecker().hasPermission(source, command)) {
             return CompletableFuture.completedFuture(List.of());
         }
-        return autoComplete(source, withoutSlash(line));
+        return autoCompleteWithTooltips(source, withoutSlash(line));
     }
 }

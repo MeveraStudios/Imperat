@@ -3,6 +3,7 @@ package studio.mevera.imperat.providers;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import studio.mevera.imperat.command.arguments.Argument;
+import studio.mevera.imperat.command.suggestions.Suggestion;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.SuggestionContext;
 
@@ -17,18 +18,18 @@ import java.util.concurrent.CompletableFuture;
  * @since 4.5.0
  */
 @ApiStatus.Internal
-public interface DelegatingSuggestionProvider<S extends CommandSource> extends SuggestionProvider<S> {
+public interface DelegatingSuggestionProvider<S extends CommandSource> extends TooltipSuggestionProvider<S> {
 
     /**
      * Provides the suggestions of the other providers.
      *
      * @param query asks one of the other providers
      */
-    @NotNull CompletableFuture<List<String>> provideWith(Query<S> query, SuggestionContext<S> context, Argument<S> argument);
+    @NotNull CompletableFuture<List<Suggestion>> provideWith(Query<S> query, SuggestionContext<S> context, Argument<S> argument);
 
     @Override
-    default CompletableFuture<List<String>> provideAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
-        return provideWith(SuggestionProvider::provideAsynchronously, context, argument);
+    default CompletableFuture<List<Suggestion>> provideSuggestionsAsynchronously(SuggestionContext<S> context, Argument<S> argument) {
+        return provideWith(SuggestionProvider::provideSuggestionsAsynchronously, context, argument);
     }
 
     /**
@@ -40,6 +41,6 @@ public interface DelegatingSuggestionProvider<S extends CommandSource> extends S
     @FunctionalInterface
     interface Query<S extends CommandSource> {
 
-        CompletableFuture<List<String>> ask(SuggestionProvider<S> provider, SuggestionContext<S> context, Argument<S> argument);
+        CompletableFuture<List<Suggestion>> ask(SuggestionProvider<S> provider, SuggestionContext<S> context, Argument<S> argument);
     }
 }
