@@ -51,6 +51,7 @@ final class NodeLinker<S extends CommandSource, BS> {
 
     private final ArgumentType<?> anyWord;
     private final Set<ArgumentType<?>> lenientTypes = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<ArgumentType<?>> typesBesideOthers = Collections.newSetFromMap(new IdentityHashMap<>());
     private final boolean leadOnTogether;
     private final Map<CommandNode<BS>, Set<ScopePosition<S>>> positions = new IdentityHashMap<>();
     /** Joined nodes by their two origins, so that parents keep sharing the result. */
@@ -74,6 +75,11 @@ final class NodeLinker<S extends CommandSource, BS> {
      */
     void takesMoreThanClientsKnow(ArgumentType<?> type) {
         lenientTypes.add(type);
+    }
+
+    /** The types, these very objects, of all nodes that have been linked beside the node of another argument. */
+    Set<ArgumentType<?>> typesBesideOthers() {
+        return typesBesideOthers;
     }
 
     /** Every node after which the arguments, subcommands and flags of some scopes may be typed. */
@@ -109,8 +115,21 @@ final class NodeLinker<S extends CommandSource, BS> {
             CommandNode<BS> sibling = linked.get(name);
             linked.put(name, sibling != null ? join(sibling, child) : renamed(child, name));
         }
+        rememberSiblings(linked.values());
         Iterator<CommandNode<BS>> arguments = leadOnTogether(linked.values().stream().filter(NodeLinker::leadsOn).toList()).iterator();
         linked.values().forEach(child -> parent.then(leadsOn(child) ? arguments.next() : child));
+    }
+
+    private void rememberSiblings(Collection<CommandNode<BS>> nodes) {
+        List<ArgumentType<?>> types = new ArrayList<>();
+        for (CommandNode<BS> node : withoutDeadEnds(nodes)) {
+            if (node instanceof ArgumentCommandNode<BS, ?> argument) {
+                types.add(argument.getType());
+            }
+        }
+        if (types.size() > 1) {
+            typesBesideOthers.addAll(types);
+        }
     }
 
     /** Whether something may follow the value of {@code node}, an argument. A text takes that as well. */
@@ -168,7 +187,7 @@ final class NodeLinker<S extends CommandSource, BS> {
                 }
                 before.add(argument.getRequirement());
             }
-            result.add(withDeadEnd(leading, nameOfNext(argument, first)));
+            result.add(withDeadEnds(leading, argument, first));
         }
         leadingOn.put(key, result);
         return result;
@@ -187,18 +206,36 @@ final class NodeLinker<S extends CommandSource, BS> {
 
     /**
      * Brigadier prefers an argument with nothing behind it to one that leads on to something that does not take the input. A
-     * client does not take a value with a colon, for example. So {@code argument} gets an argument behind it as well, if it
-     * has none. That one takes nothing.
+     * client does not take a value with a colon, for example, or only the first word of a block position. So {@code argument}
+     * gets an argument behind it as well, if it has none, and so does the last one of those that follow it. That one takes
+     * nothing.
      *
-     * @param next the name of the new argument, or {@code null} if nothing follows the siblings of {@code argument} either
+     * @param origin what {@code argument} was made from
+     * @param first  the argument that leads on to what follows all of its siblings
      */
-    private CommandNode<BS> withDeadEnd(CommandNode<BS> argument, @Nullable String next) {
-        if (next == null || argument.getChildren().stream().anyMatch(ArgumentCommandNode.class::isInstance)) {
+    private CommandNode<BS> withDeadEnds(CommandNode<BS> argument, CommandNode<BS> origin, CommandNode<BS> first) {
+        if (argument.getChildren().stream().noneMatch(ArgumentCommandNode.class::isInstance)) {
+            String next = nameOfNext(origin, first);
+            return next == null ? argument : withChild(argument, RequiredArgumentBuilder.<BS, Integer>argument(next, NO_INPUT).build());
+        }
+        CommandNode<BS> firstBehind = withoutDeadEnds(first.getChildren()).stream().filter(NodeLinker::leadsOn).findFirst().orElse(null);
+        if (firstBehind == null) {
             return argument;
         }
-        List<CommandNode<BS>> children = new ArrayList<>(argument.getChildren());
-        children.add(RequiredArgumentBuilder.<BS, Integer>argument(next, NO_INPUT).build());
-        return copy(argument, argument.getRequirement(), children, positionsAfter(argument));
+        List<CommandNode<BS>> children = new ArrayList<>();
+        boolean changed = false;
+        for (CommandNode<BS> child : argument.getChildren()) {
+            CommandNode<BS> result = leadsOn(child) && !isDeadEnd(child) ? withDeadEnds(child, child, firstBehind) : child;
+            changed |= result != child;
+            children.add(result);
+        }
+        return changed ? copy(argument, argument.getRequirement(), children, positionsAfter(argument)) : argument;
+    }
+
+    private CommandNode<BS> withChild(CommandNode<BS> node, CommandNode<BS> child) {
+        List<CommandNode<BS>> children = new ArrayList<>(node.getChildren());
+        children.add(child);
+        return copy(node, node.getRequirement(), children, positionsAfter(node));
     }
 
     /** What a client shows behind {@code argument}: if possible what really follows it, or else what follows {@code first}. */
@@ -211,9 +248,11 @@ final class NodeLinker<S extends CommandSource, BS> {
     }
 
     private static <BS> List<CommandNode<BS>> withoutDeadEnds(Collection<CommandNode<BS>> nodes) {
-        return nodes.stream()
-                       .filter(node -> !(node instanceof ArgumentCommandNode<BS, ?> argument && argument.getType() == NO_INPUT))
-                       .toList();
+        return nodes.stream().filter(node -> !isDeadEnd(node)).toList();
+    }
+
+    private static boolean isDeadEnd(CommandNode<?> node) {
+        return node instanceof ArgumentCommandNode<?, ?> argument && argument.getType() == NO_INPUT;
     }
 
     /** {@code child} for those who may use {@code argument}, since others also get there now. */

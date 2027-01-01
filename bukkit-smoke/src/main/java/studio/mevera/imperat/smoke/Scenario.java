@@ -77,6 +77,10 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("registered-type-refuses-value", "smoketypes percent 150 home", "percent 150 label=home"),
             new Scenario("registered-type-for-several-words", "smoketypes spot 1 ~ -3 home", "spot 1 ~ -3 label=home"),
             new Scenario("registered-type-for-several-words-refuses-value", "smoketypes spot 1 x -3 home", "spot 1 x -3 label=home"),
+            new Scenario("registered-type-for-several-words-beside-argument", "smoketypes send 5 1 ~ -3 home",
+                    "send amount=5 spot=1 ~ -3 label=home"),
+            new Scenario("argument-beside-registered-type-for-several-words", "smoketypes send bob letter 7",
+                    "send receiver=bob mail=letter copies=7"),
             new Scenario("registered-type-with-native-suggestions", "smoketypes targets @e[type=cow]", "targets @e[type=cow]")
     );
 }

@@ -73,11 +73,11 @@ class SmokeCommandTest {
 
     @Test
     void clientsOnlyHaveOneQuestionAtATime() {
-        imperat.registerCommand(new ToggleCommand(answers));
+        imperat.registerCommands(new ToggleCommand(answers), new TypesCommand(answers));
         var brigadier = new ModernPaperBrigadierManager<>(imperat);
 
         for (CommandSender sender : List.of(Bukkit.getConsoleSender(), server.addPlayer("Steve"))) {
-            for (String command : List.of("smoke", "smokefly", ToggleCommand.NAME)) {
+            for (String command : List.of("smoke", "smokefly", ToggleCommand.NAME, TypesCommand.NAME)) {
                 var node = brigadier.<CommandSender>parseCommandIntoNode(Objects.requireNonNull(imperat.getCommand(command)));
 
                 assertEquals(List.of(), BrigadierRoute.positionsWithSeveralQuestions(node, sender), command);

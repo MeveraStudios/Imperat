@@ -21,7 +21,8 @@ import studio.mevera.imperat.context.CommandSource;
  * The type is therefore no check of what the player may enter.</p>
  *
  * <p>The types of Brigadier, such as {@code integer()} or {@code word()}, read one word. If a value has several, each of
- * them gets such a type. A type of Minecraft, such as a block position, has to read the whole value.</p>
+ * them gets such a type. A type of Minecraft, such as a block position, has to read the whole value. Imperat's type has to
+ * tell how many words that are, with {@code getNumberOfParametersToConsume}: without that it counts as one word.</p>
  *
  * @param <S> the command source type
  * @since 4.5.0

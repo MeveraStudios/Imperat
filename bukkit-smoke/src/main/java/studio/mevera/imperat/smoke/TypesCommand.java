@@ -33,6 +33,22 @@ public final class TypesCommand {
         answers.answer(source, "spot " + spot.text() + " label=" + label);
     }
 
+    @SubCommand("send")
+    public void sendThere(
+            BukkitCommandSource source, @Named("amount") int amount, @Named("spot") Spot spot, @Named("label") @Suggest("home") String label
+    ) {
+        answers.answer(source, "send amount=" + amount + " spot=" + spot.text() + " label=" + label);
+    }
+
+    /** Has other arguments where the other usage has the words of its spot. */
+    @SubCommand("send")
+    public void sendMail(
+            BukkitCommandSource source, @Named("receiver") String receiver, @Named("mail") @Suggest("letter") String mail,
+            @Named("copies") @Suggest("7") int copies
+    ) {
+        answers.answer(source, "send receiver=" + receiver + " mail=" + mail + " copies=" + copies);
+    }
+
     @SubCommand("targets")
     public void targets(BukkitCommandSource source, @Named("targets") Targets targets) {
         answers.answer(source, "targets " + targets.selector());

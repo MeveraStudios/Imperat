@@ -238,6 +238,11 @@ final class SelfTest implements Listener {
             requireEquals(List.of("home"), brigadier.suggest("smoketypes spot 1 ~ -3 "));
             requireEquals(List.of("home"), brigadier.suggest("smoketypes percent 150 "));
         });
+        report.check("registered-type-keeps-suggestions-of-other-usage", () -> {
+            requireSuggestions(brigadier, "smoketypes send bob letter ", List.of("7"), List.of("letter"));
+            requireSuggestions(brigadier, "smoketypes send 5 1 ~ ", List.of("0", "64"), List.of());
+            requireSuggestions(brigadier, "smoketypes send 5 1 ~ -3 ", List.of("home"), List.of());
+        });
         report.check("registered-type-with-native-suggestions-suggests",
                 () -> requireSuggestions(brigadier, "smoketypes targets @", List.of("@a", "@e"), List.of()));
         checkOneQuestion(TypesCommand.NAME);

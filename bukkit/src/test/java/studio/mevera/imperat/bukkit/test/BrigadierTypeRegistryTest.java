@@ -39,6 +39,7 @@ import studio.mevera.imperat.BrigadierTypeFactory;
 import studio.mevera.imperat.BukkitCommandSource;
 import studio.mevera.imperat.BukkitConfigBuilder;
 import studio.mevera.imperat.BukkitImperat;
+import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Greedy;
@@ -60,6 +61,8 @@ import studio.mevera.imperat.responses.ResponseKey;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.UnaryOperator;
 
@@ -79,6 +82,12 @@ class BrigadierTypeRegistryTest {
     }
 
     record Area(String text) {
+    }
+
+    record Arena(String name) {
+    }
+
+    record Place(String text) {
     }
 
     /** Accepts more than the client does, so that it shows who judges a value. */
@@ -134,6 +143,43 @@ class BrigadierTypeRegistryTest {
                 @NotNull Cursor<BukkitCommandSource> cursor
         ) throws CommandException {
             return new Area(cursor.peek().equals("here") ? cursor.next() : cursor.collect(3));
+        }
+    }
+
+    /** Reads one word, but does not say so: it may read as many as it likes. */
+    private static final class ArenaType extends studio.mevera.imperat.command.arguments.type.ArgumentType<BukkitCommandSource, Arena> {
+
+        @Override
+        public Arena parse(
+                studio.mevera.imperat.context.@NotNull CommandContext<BukkitCommandSource> context,
+                @NotNull Argument<BukkitCommandSource> argument,
+                @NotNull Cursor<BukkitCommandSource> cursor
+        ) throws CommandException {
+            return new Arena(cursor.next());
+        }
+    }
+
+    /** Reads {@code here} or three words, and says so. */
+    private static final class PlaceType extends studio.mevera.imperat.command.arguments.type.ArgumentType<BukkitCommandSource, Place> {
+
+        PlaceType() {
+            addStaticSuggestions("0", "here");
+        }
+
+        @Override
+        public Place parse(
+                studio.mevera.imperat.context.@NotNull CommandContext<BukkitCommandSource> context,
+                @NotNull Argument<BukkitCommandSource> argument,
+                @NotNull Cursor<BukkitCommandSource> cursor
+        ) throws CommandException {
+            return new Place(cursor.peek().equals("here") ? cursor.next() : cursor.collect(3));
+        }
+
+        @Override
+        public @NotNull SortedSet<Integer> getTokenCounts(
+                @NotNull Argument<BukkitCommandSource> argument, @NotNull ImperatConfig<BukkitCommandSource> config
+        ) {
+            return new TreeSet<>(List.of(1, 3));
         }
     }
 
@@ -332,6 +378,134 @@ class BrigadierTypeRegistryTest {
         }
     }
 
+    /** The arguments of these usages only get beside each other because their first ones take the same words. */
+    @RootCommand("build")
+    public static final class BuildCommand {
+
+        @Execute
+        public void corner(
+                BukkitCommandSource source, @Named("a") int a, @Named("corner") Corner corner, @Named("item") @Suggest("apple") String item
+        ) {
+            RECEIVED.add(corner);
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source, @Named("b") String b, @Named("name") @Suggest("Steve") String name,
+                @Named("amount") @Suggest("7") int amount, @Named("when") @Suggest("now") String when
+        ) {
+            RECEIVED.add(name);
+        }
+    }
+
+    /** As {@link BuildCommand}, for subcommands that are declared twice. The second corner is only beside words of the first. */
+    @RootCommand("fill")
+    public static final class FillCommand {
+
+        @SubCommand("x")
+        public void corners(
+                BukkitCommandSource source, @Named("from") Corner from, @Named("to") Corner to, @Named("item") @Suggest("apple") String item
+        ) {
+            RECEIVED.add(from);
+            RECEIVED.add(to);
+        }
+
+        @SubCommand("x")
+        public void name(
+                BukkitCommandSource source, @Named("name") @Suggest("Steve") String name, @Named("amount") @Suggest("7") int amount,
+                @Named("when") @Suggest("now") String when, @Named("where") @Suggest("there") String where,
+                @Named("why") @Suggest("fun") String why
+        ) {
+            RECEIVED.add(name);
+        }
+
+        @SubCommand("alone")
+        public void alone(BukkitCommandSource source, @Named("corner") Corner corner, @Named("item") @Suggest("apple") String item) {
+            RECEIVED.add(corner);
+        }
+    }
+
+    /** The second word of the first usage's corner is beside the other corner. */
+    @RootCommand("send")
+    public static final class SendCommand {
+
+        @Execute
+        public void name(BukkitCommandSource source, @Named("name") String name, @Named("corner") Corner corner) {
+        }
+
+        @Execute
+        public void mode(
+                BukkitCommandSource source, @Named("mode") GameMode mode, @Named("item") @Suggest("apple") String item, @Named("to") Corner to
+        ) {
+        }
+    }
+
+    /** The first usage takes a part of what the second one does. */
+    @RootCommand("move")
+    public static final class MoveCommand {
+
+        @Execute
+        public void mode(BukkitCommandSource source, @Named("mode") GameMode mode, @Named("corner") Corner corner) {
+        }
+
+        @Execute
+        public void name(BukkitCommandSource source, @Named("name") String name, @Named("from") Corner from, @Named("to") Corner to) {
+        }
+    }
+
+    @RootCommand("visit")
+    public static final class VisitCommand {
+
+        @Execute
+        public void arena(BukkitCommandSource source, @Named("arena") Arena arena, @Named("item") @Suggest("apple") String item) {
+            RECEIVED.add(arena);
+            RECEIVED.add(item);
+        }
+
+        @Execute
+        public void name(
+                BukkitCommandSource source, @Named("name") String name, @Named("amount") @Suggest("7") int amount,
+                @Named("when") @Suggest("now") String when
+        ) {
+            RECEIVED.add(name);
+            RECEIVED.add(amount);
+        }
+    }
+
+    @RootCommand("play")
+    public static final class PlayCommand {
+
+        @SubCommand("join")
+        public void join(
+                BukkitCommandSource source, @Named("arena") Arena arena, @Named("item") @Suggest("apple") String item,
+                @Switch("silent") boolean silent
+        ) {
+            RECEIVED.add(arena);
+            RECEIVED.add(item);
+        }
+
+        @SubCommand("watch")
+        public void watch(BukkitCommandSource source, @Named("arena") Arena arena, @Named("item") @Suggest("apple") String item) {
+            RECEIVED.add(arena);
+            RECEIVED.add(item);
+        }
+
+        @SubCommand("watch")
+        public void watch(
+                BukkitCommandSource source, @Named("name") String name, @Named("amount") @Suggest("7") int amount,
+                @Named("when") @Suggest("now") String when
+        ) {
+            RECEIVED.add(name);
+            RECEIVED.add(amount);
+        }
+
+        @SubCommand("at")
+        public void at(BukkitCommandSource source, @Named("place") Place place, @Named("item") @Suggest("apple") String item) {
+            RECEIVED.add(place);
+            RECEIVED.add(item);
+        }
+    }
+
     @RootCommand("broken")
     public static final class BrokenCommand {
 
@@ -381,7 +555,9 @@ class BrigadierTypeRegistryTest {
                                       .argType(Discount.class, discount)
                                       .argType(Coupon.class, discount.map(Coupon.class, Coupon::new))
                                       .argType(Corner.class, new CornerType())
-                                      .argType(Area.class, new AreaType())).build();
+                                      .argType(Area.class, new AreaType())
+                                      .argType(Arena.class, new ArenaType())
+                                      .argType(Place.class, new PlaceType())).build();
     }
 
     private BrigadierHarness tree(Object command, String name, UnaryOperator<BukkitConfigBuilder<BukkitCommandSource>> settings) {
@@ -409,6 +585,12 @@ class BrigadierTypeRegistryTest {
             assertNotNull(node, name);
         }
         return BrigadierHarness.clientType(((ArgumentCommandNode<PlayerMock, ?>) node).getType());
+    }
+
+    private static boolean hasPosition(CommandNode<PlayerMock> node) {
+        return (node instanceof ArgumentCommandNode<PlayerMock, ?> argument
+                        && ArgumentTypes.blockPosition().getClass().isInstance(BrigadierHarness.clientType(argument.getType())))
+                       || node.getChildren().stream().anyMatch(BrigadierTypeRegistryTest::hasPosition);
     }
 
     private List<Object> run(BrigadierHarness tree, String line) {
@@ -793,6 +975,85 @@ class BrigadierTypeRegistryTest {
         assertEquals(List.of("Steve"), run(tree, "go Steve"));
         assertInstanceOf(ArgumentTypes.blockPosition().getClass(), clientType(tree, "optional", "corner"));
         assertEquals(List.of("apple"), AskingClient.of(player, tree.root()).complete("go optional 1 2 3 ").completions());
+    }
+
+    /** The server follows the same words as without the type, whatever scopes the two arguments come from. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "build ", "build foo ", "build foo Steve ", "build foo Steve 7 ", "build 1 ", "build 1 2 ", "build 1 2 3 ", "build 1 2 3 4 ",
+            "fill x ", "fill x Steve ", "fill x Steve 7 ", "fill x Steve 7 now ", "fill x Steve 7 now there ",
+            "fill x 1 ", "fill x 1 2 ", "fill x 1 2 3 ", "fill x 1 2 3 4 ", "fill x 1 2 3 4 5 ", "fill x 1 2 3 4 5 6 ",
+            "fill alone ", "fill alone 1 ", "fill alone 1 2 ", "fill alone 1 2 3 ", "fill alone a b c ",
+            "play join ", "play join FOO ", "play join foo ", "play join FOO -silent ", "play join -silent FOO ",
+            "play watch ", "play watch FOO ", "play watch foo ", "play watch FOO 7 ", "play watch foo 7 ",
+            "move survival 1 2 3 ", "move survival 1 2 3 4 ", "move survival 1 2 3 4 5 ",
+            "send Steve 1 ", "send Steve 1 2 ", "send survival 1 2 ", "send survival 1 2 3 ", "send survival 1 2 3 4 ",
+            "visit ", "visit FOO ", "visit foo ", "visit foo 7 ",
+            "play at ", "play at here ", "play at 1 ", "play at 1 2 ", "play at 1 2 3 ", "play at a b c "
+    })
+    void aTypeOfMinecraftTakesNoCompletionsAway(String line) {
+        for (Object command : List.of(new BuildCommand(), new FillCommand(), new MoveCommand(), new SendCommand(), new VisitCommand(), new PlayCommand())) {
+            String name = command.getClass().getAnnotation(RootCommand.class).value()[0];
+            if (!line.startsWith(name + " ")) {
+                continue;
+            }
+            var without = tree(command, name, builder -> builder);
+            var with = tree(command, name, builder -> cornerIsPosition().apply(builder)
+                                                              .brigadierType(Arena.class, argument -> ArgumentTypes.namespacedKey())
+                                                              .brigadierType(Place.class, argument -> ArgumentTypes.blockPosition()));
+            assertEquals(sorted(AskingClient.of(player, without.root()).complete(line)), sorted(AskingClient.of(player, with.root()).complete(line)));
+            assertEquals(sorted(AskingClient.since26_4(player, without.root()).complete(line)),
+                    sorted(AskingClient.since26_4(player, with.root()).complete(line)), "since 26.4");
+        }
+    }
+
+    private static List<String> sorted(AskingClient.Window window) {
+        return window.completions().stream().sorted().toList();
+    }
+
+    @Test
+    void aValueOfSeveralWordsStaysTextWhereverAnotherArgumentGetsBesideIt() {
+        var build = tree(new BuildCommand(), "build", cornerIsPosition());
+
+        assertInstanceOf(StringArgumentType.class, clientType(build, "a", "corner"));
+        assertEquals(List.of(new Corner(1, 2, 3)), run(build, "build 5 1 2 3 apple"));
+        assertEquals(List.of("Steve"), run(build, "build foo Steve 7 now"));
+
+        var fill = tree(new FillCommand(), "fill", cornerIsPosition());
+
+        assertFalse(hasPosition(fill.command().getChild("x")));
+        assertFalse(hasPosition(tree(new SendCommand(), "send", cornerIsPosition()).command()));
+        assertInstanceOf(ArgumentTypes.blockPosition().getClass(), clientType(fill, "alone", "corner"));
+        assertEquals(List.of(new Corner(1, 2, 3), new Corner(4, 5, 6)), run(fill, "fill x 1 2 3 4 5 6 apple"));
+        assertEquals(List.of("Steve"), run(fill, "fill x Steve 7 now there fun"));
+    }
+
+    /** Most types that read one word with a cursor do not declare that. */
+    @Test
+    void aValueThatMayReadMoreWordsThanItDeclaresCountsAsOneWord() {
+        var tree = tree(new PlayCommand(), "play", builder -> builder.brigadierType(Arena.class, argument -> ArgumentTypes.namespacedKey()));
+
+        for (String subcommand : List.of("join", "watch")) {
+            assertInstanceOf(ArgumentTypes.namespacedKey().getClass(), clientType(tree, subcommand, "arena"), subcommand);
+            assertEquals(List.of(new Arena("FOO"), "apple"), run(tree, "play " + subcommand + " FOO apple"));
+            assertEquals(List.of(new Arena("foo"), "apple"), run(tree, "play " + subcommand + " foo apple"));
+        }
+        assertEquals(List.of("foo", 7), run(tree, "play watch foo 7 now"));
+
+        var visit = tree(new VisitCommand(), "visit", builder -> builder.brigadierType(Arena.class, argument -> ArgumentTypes.namespacedKey()));
+
+        assertInstanceOf(ArgumentTypes.namespacedKey().getClass(), clientType(visit, "arena"));
+        assertEquals(List.of("FOO", 7), run(visit, "visit FOO 7 now"));
+    }
+
+    /** One node cannot lead on behind the first word of a value and complete the second one as well. */
+    @Test
+    void aValueWithSeveralPossibleLengthsStaysText() {
+        var tree = tree(new PlayCommand(), "play", builder -> builder.brigadierType(Place.class, argument -> ArgumentTypes.blockPosition()));
+
+        assertInstanceOf(StringArgumentType.class, clientType(tree, "at", "place"));
+        assertEquals(List.of(new Place("here"), "apple"), run(tree, "play at here apple"));
+        assertEquals(List.of(new Place("1 2 3"), "apple"), run(tree, "play at 1 2 3 apple"));
     }
 
     private void assertRaiseRuns(BrigadierHarness tree) {

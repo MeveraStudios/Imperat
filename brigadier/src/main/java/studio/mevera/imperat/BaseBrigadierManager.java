@@ -113,16 +113,17 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
      * @param type        what the factory has created
      * @param clientType  what the clients get for it
      * @param suggestions whether {@code type} suggests the values
+     * @param wholeValue  whether one node with it stands for the whole value, and not for one word of it
      */
     private record RegisteredType(
             com.mojang.brigadier.arguments.ArgumentType<?> type,
             com.mojang.brigadier.arguments.ArgumentType<?> clientType,
-            boolean suggestions
+            boolean suggestions,
+            boolean wholeValue
     ) {
 
-        /** A type of Minecraft stands for the whole value, and one of Brigadier for each word of it. */
-        boolean readsWholeValue() {
-            return !isOfBrigadier(clientType);
+        RegisteredType forOneWord() {
+            return new RegisteredType(type, clientType, suggestions, false);
         }
     }
 
@@ -145,10 +146,31 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         final java.util.Map<Object, java.util.List<CommandNode<BS>>> childNodes = new java.util.IdentityHashMap<>();
         final NodeLinker<S, BS> linker;
         /** Every factory is asked once per argument, because nodes with the same instance may become one. */
-        final Map<Argument<S>, Optional<RegisteredType>> registeredTypes = new IdentityHashMap<>();
+        final Map<Argument<S>, Optional<RegisteredType>> registeredTypes;
+        /** The arguments of which no node may stand for the whole value, see {@link #registeredTypeAt}. */
+        final Set<Argument<S>> readWordByWord;
+        /** The arguments of the nodes that stand for a whole value. */
+        final Map<com.mojang.brigadier.arguments.ArgumentType<?>, Argument<S>> wholeValues = new IdentityHashMap<>();
 
-        BuildCache(NodeLinker<S, BS> linker) {
+        BuildCache(
+                NodeLinker<S, BS> linker,
+                Map<Argument<S>, Optional<RegisteredType>> registeredTypes,
+                Set<Argument<S>> readWordByWord
+        ) {
             this.linker = linker;
+            this.registeredTypes = registeredTypes;
+            this.readWordByWord = readWordByWord;
+        }
+
+        /** The arguments of which a node stands for the whole value, but has another argument beside it. */
+        Set<Argument<S>> wholeValuesBesideOthers() {
+            Set<Argument<S>> arguments = Collections.newSetFromMap(new IdentityHashMap<>());
+            linker.typesBesideOthers().forEach(type -> {
+                if (wholeValues.containsKey(type)) {
+                    arguments.add(wholeValues.get(type));
+                }
+            });
+            return arguments;
         }
     }
 
@@ -196,8 +218,18 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             UnaryOperator<List<CommandNode<BS>>> finisher
     ) {
         CommandTreeProjection<S> projection = CommandTreeProjection.of(command);
-        BuildCache<S, BS> cache = new BuildCache<>(new NodeLinker<>(flagValueArgumentType(), overloadsLeadOnTogether));
-        LiteralCommandNode<BS> rootNode = this.buildRoot(command, label, projection.root(), cache);
+        Map<Argument<S>, Optional<RegisteredType>> registeredTypes = new IdentityHashMap<>();
+        Set<Argument<S>> readWordByWord = Collections.newSetFromMap(new IdentityHashMap<>());
+        BuildCache<S, BS> cache;
+        LiteralCommandNode<BS> rootNode;
+        do {
+            // Which arguments get beside each other is only known once all overloads are linked. The words of a value may
+            // then get beside another whole value, so this ends when there is nothing new. Mostly it does at once.
+            cache = new BuildCache<>(
+                    new NodeLinker<>(flagValueArgumentType(), overloadsLeadOnTogether), registeredTypes, readWordByWord
+            );
+            rootNode = this.buildRoot(command, label, projection.root(), cache);
+        } while (readWordByWord.addAll(cache.wholeValuesBesideOthers()));
         return (LiteralCommandNode<BS>) new FlagNodeWeaver<>(createFlagNodes(command, cache), finisher).weave(rootNode);
     }
 
@@ -260,7 +292,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         // filler nodes after the head; the deepest node owns the executor
         // and continuations so children/optionals/flags only surface after
         // the user has typed all N tokens.
-        RegisteredType registered = registeredTypeAt(rootCommand, parentScope, optionalIndex, main, cache);
+        RegisteredType registered = registeredTypeAt(rootCommand, main, cache);
         SortedSet<Integer> tokenCounts = nodeCountsOf(main, registered);
         if (tokenCounts.last() > 1) {
             return chainMultiTokenNode(rootCommand, parentScope, projected, registered, tokenCounts, cache);
@@ -332,7 +364,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /** How many nodes a value of {@code argument} can have: one for each token, unless its type reads all of them. */
     private SortedSet<Integer> nodeCountsOf(Argument<S> argument, @Nullable RegisteredType registered) {
-        return registered != null && registered.readsWholeValue() ? new TreeSet<>(Set.of(1)) : tokenCountsOf(argument);
+        return registered != null && registered.wholeValue() ? new TreeSet<>(Set.of(1)) : tokenCountsOf(argument);
     }
 
     /**
@@ -994,7 +1026,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             BuildCache<S, BS> cache
     ) {
         Argument<S> optional = scope.optionalArguments().get(optionalIndex);
-        RegisteredType registered = registeredTypeAt(rootCommand, scope, optionalIndex, optional, cache);
+        RegisteredType registered = registeredTypeAt(rootCommand, optional, cache);
         SortedSet<Integer> tokenCounts = nodeCountsOf(optional, registered);
         int tokenCount = tokenCounts.last();
         String[] partNames = tokenCount > 1
@@ -1457,24 +1489,22 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     /**
-     * The registered type for one of the {@linkplain #createContinuations continuations} of {@code scope}. None that reads
-     * several words if there is another argument beside it: the server only follows one of them, so it could not complete the
-     * next word of this value or what follows the other one.
+     * The registered type for the nodes of {@code argument}, or {@code null} if they get the same as without it.
+     *
+     * <p>A node that stands for a whole value of several words must be the only one that the server can follow there.
+     * Otherwise there would be no completions for the next word of the value, or for what follows its first word: that is
+     * another argument beside it, or what comes behind a shorter value.</p>
      */
-    private @Nullable RegisteredType registeredTypeAt(
-            Command<S> command,
-            ProjectedNode<S> scope,
-            int optionalIndex,
-            Argument<S> argument,
-            BuildCache<S, ?> cache
-    ) {
+    private @Nullable RegisteredType registeredTypeAt(Command<S> command, Argument<S> argument, BuildCache<S, ?> cache) {
         RegisteredType registered = registeredTypeOf(command, argument, cache);
-        if (registered == null || !registered.readsWholeValue() || mostWordsOf(argument) == 1) {
+        if (registered == null || !registered.wholeValue()) {
             return registered;
         }
-        long arguments = scope.children().stream().filter(child -> !child.mainArgument().isCommand()).count()
-                                 + (optionalIndex < scope.optionalArguments().size() ? 1 : 0);
-        return arguments > 1 ? null : registered;
+        SortedSet<Integer> wordCounts = tokenCountsOf(argument);
+        if (!cache.readWordByWord.contains(argument)) {
+            return wordCounts.size() == 1 ? registered : null;
+        }
+        return wordCounts.last() == 1 ? registered.forOneWord() : null;
     }
 
     /**
@@ -1500,7 +1530,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             if (takesRestOfLine(clientType)) {
                 throw new IllegalArgumentException("It takes the rest of the line, but the argument is not greedy.");
             }
-            return new RegisteredType(type, clientType, entry.nativeSuggestions());
+            return new RegisteredType(type, clientType, entry.nativeSuggestions(), !isOfBrigadier(clientType));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Cannot use the Brigadier type " + (type == null ? "null" : type.getClass().getName())
                                                        + " for the argument '" + argument.getName()
@@ -1531,28 +1561,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             Predicate<String> reserved,
             BuildCache<S, ?> cache
     ) {
-        com.mojang.brigadier.arguments.ArgumentType<String> reader;
-        if (registered.readsWholeValue()) {
-            int fewestWords = tokenCountsOf(argument).first();
-            reader = new WholeValueArgumentType(registered.clientType(), fewestWords, mostWordsOf(argument), reserved);
-        } else {
-            reader = new PermissiveStringArgumentType(reserved);
-        }
+        com.mojang.brigadier.arguments.ArgumentType<String> reader = registered.wholeValue()
+                ? new WholeValueArgumentType(registered.clientType(), tokenCountsOf(argument).first(), reserved)
+                : new PermissiveStringArgumentType(reserved);
         var type = describedAs(registered.clientType(), reader);
         cache.linker.takesMoreThanClientsKnow(type);
-        return type;
-    }
-
-    /** How many words a value may have, or {@link Integer#MAX_VALUE} if that is not known. */
-    private int mostWordsOf(Argument<S> argument) {
-        boolean varies;
-        try {
-            varies = argument.type().hasVariableTokenCount(argument, dispatcher.config());
-        } catch (RuntimeException ignored) {
-            // As in tokenCountsOf.
-            varies = false;
+        if (registered.wholeValue()) {
+            cache.wholeValues.put(type, argument);
         }
-        return varies ? Integer.MAX_VALUE : tokenCountsOf(argument).last();
+        return type;
     }
 
     /**

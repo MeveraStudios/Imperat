@@ -231,7 +231,11 @@ public final class BukkitImperat<S extends BukkitCommandSource> extends BaseImpe
         return backend.kind();
     }
 
-    /** What {@link BukkitConfigBuilder#brigadierType} has registered, for the backend. */
+    /**
+     * What {@link BukkitConfigBuilder#brigadierType} has registered, for the backend.
+     *
+     * @since 4.5.0
+     */
     @ApiStatus.Internal
     public @NotNull BrigadierTypeRegistry<S> brigadierTypes() {
         return brigadierTypes;

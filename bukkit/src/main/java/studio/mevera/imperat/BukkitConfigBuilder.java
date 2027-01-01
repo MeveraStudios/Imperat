@@ -195,18 +195,26 @@ public class BukkitConfigBuilder<S extends BukkitCommandSource>
      *   <li><b>Which arguments:</b> those with a value of {@code type}, also inside an {@code Optional} or a
      *   {@code CompletableFuture}, and those with a type derived from it with {@code map}. This comes before the types that
      *   Imperat has for Bukkit's classes. Greedy arguments, the values of flags and the alternatives of an
-     *   {@code Either} stay text.</li>
+     *   {@code Either} stay text. {@code Location} is a greedy type of Imperat, so this does nothing for it.</li>
      *   <li><b>Values of several words:</b> a type of Brigadier itself describes each of the words, and one of Minecraft,
-     *   such as {@code ArgumentTypes.blockPosition()}, all of them together. Where another usage of the command has an
-     *   argument at the same place, a value of several words stays text instead of getting a type of Minecraft.</li>
+     *   such as {@code ArgumentTypes.blockPosition()}, all of them together. The latter needs a value that always has the
+     *   same number of words, and no argument of another usage at the same place. Otherwise a value of several words
+     *   stays text, as if there was no Brigadier type for it.</li>
+     *   <li><b>How many words:</b> as many as {@code getNumberOfParametersToConsume} of the Imperat type says, which is one
+     *   by default. A type that reads more should say so, for example with the constructor of {@code SimpleArgumentType}.
+     *   If not, completions go on behind the first word of a value that the type of Minecraft refuses or that is
+     *   incomplete.</li>
      *   <li><b>Flags beside the argument:</b> the server never takes them for its value. A client may, if the type fits,
      *   as with {@code word()}, and then colors the flag like a value. It also takes any word for a flag, so it does not
-     *   mark a wrong value where a flag may be typed.</li>
+     *   mark a wrong value where a flag may be typed. Behind the first words of a value with a type of Minecraft, players
+     *   may see the flags among the suggestions.</li>
      *   <li><b>Possible types:</b> those of Brigadier and of Paper's {@code ArgumentTypes}, and a
      *   {@code CustomArgumentType} whose native type is one of them. Registering a command with any other type, or with
-     *   {@code greedyString()}, throws an {@link IllegalArgumentException}.</li>
+     *   {@code greedyString()}, throws an {@link IllegalArgumentException}. {@code ArgumentTypes.signedMessage()} takes the
+     *   rest of the line as well, so do not use it.</li>
      *   <li><b>Older servers and Spigot:</b> nothing changes, and {@code factory} is not called. Clients only get text
-     *   arguments there. Servers before Minecraft 1.13 do not have the classes of Brigadier, and Java needs them for the
+     *   arguments there. The same goes for newer servers if Imperat is not built in {@code onEnable()}, see
+     *   {@link #build()}. Servers before Minecraft 1.13 do not have the classes of Brigadier, and Java needs them for the
      *   {@code factory} itself. A plugin that supports those servers must not call this method on them.</li>
      * </ul>
      *
