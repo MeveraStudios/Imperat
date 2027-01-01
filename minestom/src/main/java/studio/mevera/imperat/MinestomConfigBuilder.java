@@ -75,6 +75,7 @@ public class MinestomConfigBuilder<S extends MinestomCommandSource>
 
     private void registerMinestomResponses() {
         this.visit(ImperatConfig::getResponseRegistry, responseRegistry -> {
+            SyntaxDataLoader.registerDefaultResponses(responseRegistry);
             responseRegistry.registerResponse(
                     MinestomResponseKey.ONLY_PLAYER,
                     () -> "Only players can do this!"
