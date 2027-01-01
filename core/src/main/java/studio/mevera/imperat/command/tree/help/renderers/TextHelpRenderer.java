@@ -5,10 +5,14 @@ import studio.mevera.imperat.command.tree.help.HelpEntry;
 import studio.mevera.imperat.command.tree.help.HelpResult;
 import studio.mevera.imperat.context.CommandSource;
 import studio.mevera.imperat.context.ExecutionContext;
+import studio.mevera.imperat.placeholders.PlaceholderDataProvider;
+import studio.mevera.imperat.responses.ResponseKey;
+import studio.mevera.imperat.responses.ResponseRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
 
+/** The text above and below the entries comes from {@link ResponseKey#HELP_HEADER} and {@link ResponseKey#HELP_FOOTER}. */
 public final class TextHelpRenderer<S extends CommandSource> implements HelpRenderer<S, String> {
 
     private final boolean showHeader;
@@ -31,10 +35,12 @@ public final class TextHelpRenderer<S extends CommandSource> implements HelpRend
             @NotNull HelpResult<S> help
     ) {
         List<String> lines = new ArrayList<>(help.size() + 2);
+        ResponseRegistry responses = context.imperatConfig().getResponseRegistry();
         String label = context.imperatConfig().commandPrefix() + context.getRootCommandLabelUsed();
 
         if (showHeader) {
-            lines.add("Help for " + label);
+            lines.add(responses.getResponse(ResponseKey.HELP_HEADER)
+                              .getText(context, PlaceholderDataProvider.createDefault().with("label", label)));
         }
 
         for (HelpEntry<S> entry : help) {
@@ -50,7 +56,10 @@ public final class TextHelpRenderer<S extends CommandSource> implements HelpRend
         }
 
         if (showFooter) {
-            lines.add("Displayed " + help.size() + " help entr" + (help.size() == 1 ? "y" : "ies"));
+            lines.add(responses.getResponse(ResponseKey.HELP_FOOTER)
+                              .getText(context, PlaceholderDataProvider.createDefault()
+                                                        .with("count", String.valueOf(help.size()))
+                                                        .with("entries", help.size() == 1 ? "entry" : "entries")));
         }
 
         return List.copyOf(lines);
