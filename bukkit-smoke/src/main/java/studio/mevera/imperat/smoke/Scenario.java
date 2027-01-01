@@ -50,6 +50,9 @@ record Scenario(@NotNull String name, @NotNull String line, @Nullable String ans
             new Scenario("execute-run", "execute run smoke ping", "ping"),
             new Scenario("execute-run-namespaced-alias", "execute run imperatsmoke:smk ping", "ping"),
             new Scenario("execute-run-flag-value", "execute run smoke give -amount 5 apple bob",
+                    "give item=apple receiver=bob amount=5 silent=false"),
+            new Scenario("return-run", "return run smoke ping", "ping"),
+            new Scenario("return-run-execute-run-flag-value", "return run execute run smk give -amount 5 apple bob",
                     "give item=apple receiver=bob amount=5 silent=false")
     );
 

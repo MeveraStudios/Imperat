@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,6 +46,8 @@ final class JdaTextCommandsTest {
     void setup() {
         jda = mock(JDA.class, RETURNS_DEEP_STUBS);
         when(jda.getSelfUser().getId()).thenReturn("42");
+        // Slash commands are synchronized on another thread, and a deep stub creates its answer on the first call.
+        when(jda.updateCommands().addCommands(anyCollection()).submit()).thenReturn(CompletableFuture.completedFuture(List.of()));
     }
 
     private JdaImperat<JdaCommandSource> imperat(JdaTextCommands.Builder text) {
