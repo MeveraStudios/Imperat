@@ -3,14 +3,17 @@ package studio.mevera.imperat;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.OptionData;
 import org.jetbrains.annotations.Nullable;
+import studio.mevera.imperat.annotations.parameters.NumericArgumentDecorator;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.NumericRange;
 import studio.mevera.imperat.command.arguments.type.ArgumentType;
 import studio.mevera.imperat.command.arguments.type.CompletableFutureArgument;
 import studio.mevera.imperat.command.arguments.type.EnumArgument;
+import studio.mevera.imperat.command.arguments.type.MappedArgument;
 import studio.mevera.imperat.command.arguments.type.NumberArgument;
 import studio.mevera.imperat.command.arguments.type.OptionalArgument;
 import studio.mevera.imperat.command.arguments.validator.ConstrainedValueValidator;
+import studio.mevera.imperat.providers.SuggestionProvider;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -23,15 +26,17 @@ import java.util.stream.Stream;
 /**
  * What an argument accepts, as far as Discord can help with it: the values of an enum or of {@code @Values}, and
  * the bounds of {@code @Range}. Everything in here only excludes what the command would refuse anyway, so limits
- * that Discord cannot show are left out and the command checks the value as usual.
+ * that Discord cannot show are left out and the command checks the value as usual. Suggestions exclude nothing: a
+ * member may enter any other value.
  *
- * @param values the only texts it accepts, as they are declared, or {@code null} if they are not known
- * @param min    the lowest number it accepts, {@link Double#NEGATIVE_INFINITY} if there is none
- * @param max    the highest number it accepts, {@link Double#POSITIVE_INFINITY} if there is none
+ * @param values      the only texts it accepts, as they are declared, or {@code null} if they are not known
+ * @param min         the lowest number it accepts, {@link Double#NEGATIVE_INFINITY} if there is none
+ * @param max         the highest number it accepts, {@link Double#POSITIVE_INFINITY} if there is none
+ * @param suggestions whether there is a provider to ask for suggestions while the member fills in the option
  */
-record OptionLimits(@Nullable Set<String> values, double min, double max) {
+record OptionLimits(@Nullable Set<String> values, double min, double max, boolean suggestions) {
 
-    static final OptionLimits NONE = new OptionLimits(null, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+    static final OptionLimits NONE = new OptionLimits(null, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, false);
 
     /** @param type reads the value of the argument, which for a flag is not {@link Argument#type()} */
     static OptionLimits of(Argument<JdaCommandSource> argument, ArgumentType<JdaCommandSource, ?> type) {
@@ -46,7 +51,32 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
                 max = highest;
             }
         }
-        return new OptionLimits(acceptedValues(argument, type, NumericRange.of(min, max)), min, max);
+        return new OptionLimits(
+                acceptedValues(argument, type, NumericRange.of(min, max)), min, max, hasSuggestions(argument, type));
+    }
+
+    private static boolean hasSuggestions(Argument<JdaCommandSource> argument, ArgumentType<JdaCommandSource, ?> type) {
+        SuggestionProvider<JdaCommandSource> declared = argument.isFlag()
+                                                                ? argument.asFlagParameter().inputSuggestionResolver()
+                                                                : argument.getSuggestionResolver();
+        // Discord shows the bounds of a range anyway. If it offered three numbers of it, the others would look refused.
+        boolean onlyFromRange = argument instanceof NumericArgumentDecorator<?> numeric && numeric.hasSuggestionsFromRange();
+        return declared != null && !onlyFromRange || hasSuggestions(type);
+    }
+
+    private static boolean hasSuggestions(ArgumentType<?, ?> type) {
+        if (type instanceof OptionalArgument<?, ?> optional) {
+            return hasSuggestions(optional.getValueType());
+        }
+        if (type instanceof CompletableFutureArgument<?, ?> future) {
+            return hasSuggestions(future.getValueType());
+        }
+        if (type instanceof MappedArgument<?, ?, ?> mapped) {
+            return mapped.hasOwnSuggestions() || hasSuggestions(mapped.unmapped());
+        }
+        // The provider of the built-in type for int never suggests anything.
+        boolean isBuiltInInt = isBuiltInNumber(type) && type.wrappedType().getRawType() == Integer.class;
+        return !isBuiltInInt && type.getSuggestionProvider() != null;
     }
 
     /** The type that gets the entered text in the end, without what wraps or maps its value. */
@@ -114,7 +144,8 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
             either = new LinkedHashSet<>(values);
             either.addAll(other.values);
         }
-        return new OptionLimits(either, Math.min(min, other.min), Math.max(max, other.max));
+        return new OptionLimits(either, Math.min(min, other.min), Math.max(max, other.max),
+                suggestions || other.suggestions);
     }
 
     /**
@@ -149,6 +180,9 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
                     && values.stream().mapToInt(String::length).sum() <= maxLength
                     && addChoices(option)) {
             return;
+        }
+        if (suggestions && option.getType().canSupportChoices()) {
+            option.setAutoComplete(true);
         }
         if (option.getType() == OptionType.INTEGER) {
             double lowest = Math.ceil(min);
@@ -204,7 +238,7 @@ record OptionLimits(@Nullable Set<String> values, double min, double max) {
     }
 
     /** @return the number that the option has to carry for this value, or {@code null} if it cannot */
-    private static @Nullable Number toNumber(String value, OptionType type) {
+    static @Nullable Number toNumber(String value, OptionType type) {
         try {
             Number number = type == OptionType.INTEGER ? (Number) Long.parseLong(value) : (Number) Double.parseDouble(value);
             double size = number.doubleValue();

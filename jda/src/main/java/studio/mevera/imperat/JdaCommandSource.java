@@ -8,6 +8,7 @@ import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.unions.MessageChannelUnion;
 import net.dv8tion.jda.api.events.GenericEvent;
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
@@ -42,7 +43,8 @@ import java.util.function.Supplier;
  *
  * <p>Commands that answer through {@link #send}, {@link #sendPrivately} and {@link #reply} work the
  * same way for both. Slash-only features (modals on the command itself) are reached through
- * {@link #slashEvent()}, which is {@code null} for a text command.</p>
+ * {@link #slashEvent()}, which is {@code null} for a text command and {@linkplain #isAutoComplete() before a slash
+ * command runs}.</p>
  *
  * <p>Ephemeral messages only exist as an answer to an interaction, and a text message is not one.
  * {@link #sendPrivately} therefore hands text commands to the configured {@link JdaPrivateReplier}
@@ -50,11 +52,15 @@ import java.util.function.Supplier;
  *
  * <p>In a command with {@linkplain PrivateReply private replies}, {@link #send} and {@link #reply} are private as well,
  * see {@link #repliesPrivately()}.</p>
+ *
+ * <p>While a member still fills in the options of a slash command, suggestion providers and permission checks get a
+ * source as well ({@link #isAutoComplete()}). It cannot answer, as Discord only takes suggestions then.</p>
  */
 public final class JdaCommandSource implements CommandSource {
 
     private final @Nullable SlashCommandInteractionEvent slash;
     private final @Nullable MessageReceivedEvent message;
+    private final @Nullable CommandAutoCompleteInteractionEvent autoComplete;
     private final @Nullable JdaPrivateReplier privateReplier;
     private final String label;
     private final String commandPath;
@@ -76,6 +82,7 @@ public final class JdaCommandSource implements CommandSource {
     private JdaCommandSource(
             @Nullable SlashCommandInteractionEvent slash,
             @Nullable MessageReceivedEvent message,
+            @Nullable CommandAutoCompleteInteractionEvent autoComplete,
             @Nullable JdaPrivateReplier privateReplier,
             String label,
             String commandPath,
@@ -85,6 +92,7 @@ public final class JdaCommandSource implements CommandSource {
     ) {
         this.slash = slash;
         this.message = message;
+        this.autoComplete = autoComplete;
         this.privateReplier = privateReplier;
         this.label = label;
         this.commandPath = commandPath;
@@ -102,7 +110,7 @@ public final class JdaCommandSource implements CommandSource {
             String commandPath,
             boolean repliesPrivately
     ) {
-        this(slash, message, privateReplier, label, commandPath, new ConcurrentHashMap<>(), null, repliesPrivately);
+        this(slash, message, null, privateReplier, label, commandPath, new ConcurrentHashMap<>(), null, repliesPrivately);
     }
 
     /** A slash command source. */
@@ -134,13 +142,25 @@ public final class JdaCommandSource implements CommandSource {
         return new JdaCommandSource(null, event, privateReplier, label, commandPath, false);
     }
 
+    /**
+     * The source of a member who still fills in the options of a slash command.
+     *
+     * @since 4.5.0
+     */
+    public static @NotNull JdaCommandSource ofAutoComplete(@NotNull CommandAutoCompleteInteractionEvent event) {
+        Objects.requireNonNull(event, "event");
+        return new JdaCommandSource(
+                null, null, event, null, event.getName(), event.getFullCommandName(), new ConcurrentHashMap<>(), null,
+                false);
+    }
+
     static JdaCommandSource dummy() {
         return new JdaCommandSource(null, null, null, "", "", false);
     }
 
     /** The same source for a trial parse: it notes the users that have to be fetched, and has none of them. */
     JdaCommandSource noting(MissingUsers missing) {
-        return new JdaCommandSource(slash, message, privateReplier, label, commandPath, lookedUpUsers, missing,
+        return new JdaCommandSource(slash, message, autoComplete, privateReplier, label, commandPath, lookedUpUsers, missing,
                 repliesPrivately);
     }
 
@@ -156,25 +176,50 @@ public final class JdaCommandSource implements CommandSource {
         return message != null;
     }
 
-    /** @return the slash command event, or {@code null} for a text command */
+    /**
+     * @return whether nothing runs yet, and a member who fills in a slash command gets suggestions. Answers are not
+     * possible then: {@link #reply}, {@link #warn} and {@link #error} do nothing, and the futures of {@link #send} and
+     * {@link #sendPrivately} fail.
+     * @since 4.5.0
+     */
+    public boolean isAutoComplete() {
+        return autoComplete != null;
+    }
+
+    /**
+     * @return the event that asks for suggestions, or {@code null} if a command runs. Imperat answers it, with what
+     * the suggestion providers return.
+     * @since 4.5.0
+     */
+    public @Nullable CommandAutoCompleteInteractionEvent autoCompleteEvent() {
+        return autoComplete;
+    }
+
+    /** @return the slash command event, or {@code null} for a text command and during {@linkplain #isAutoComplete() autocomplete} */
     public @Nullable SlashCommandInteractionEvent slashEvent() {
         return slash;
     }
 
-    /** @return the message event, or {@code null} for a slash command */
+    /** @return the message event, or {@code null} for a slash command, also during {@linkplain #isAutoComplete() autocomplete} */
     public @Nullable MessageReceivedEvent messageEvent() {
         return message;
     }
 
-    /** @return the message that ran a text command, or {@code null} for a slash command */
+    /**
+     * @return the message that ran a text command, or {@code null} for a slash command, also during
+     * {@linkplain #isAutoComplete() autocomplete}
+     */
     public @Nullable Message message() {
         return message == null ? null : message.getMessage();
     }
 
-    /** @return the event that ran the command: a {@link SlashCommandInteractionEvent} or a {@link MessageReceivedEvent} */
+    /**
+     * @return the event that ran the command: a {@link SlashCommandInteractionEvent} or a {@link MessageReceivedEvent}.
+     * While the command is only filled in, it is the {@link CommandAutoCompleteInteractionEvent}.
+     */
     @Override
     public GenericEvent origin() {
-        return slash != null ? slash : message;
+        return slash != null ? slash : message != null ? message : autoComplete;
     }
 
     /** @return the word used to run the command: the slash command's name, or what the member typed */
@@ -206,23 +251,28 @@ public final class JdaCommandSource implements CommandSource {
     }
 
     public @NotNull User user() {
+        if (autoComplete != null) return autoComplete.getUser();
         return slash != null ? slash.getUser() : requireMessage().getAuthor();
     }
 
     public @Nullable Member member() {
+        if (autoComplete != null) return autoComplete.getMember();
         return slash != null ? slash.getMember() : requireMessage().getMember();
     }
 
     public @Nullable Guild guild() {
+        if (autoComplete != null) return autoComplete.getGuild();
         if (slash != null) return slash.getGuild();
         return requireMessage().isFromGuild() ? message.getGuild() : null;
     }
 
     public @NotNull MessageChannelUnion channel() {
+        if (autoComplete != null) return autoComplete.getChannel();
         return slash != null ? slash.getChannel() : requireMessage().getChannel();
     }
 
     public @NotNull JDA jda() {
+        if (autoComplete != null) return autoComplete.getJDA();
         return slash != null ? slash.getJDA() : requireMessage().getJDA();
     }
 
@@ -348,6 +398,9 @@ public final class JdaCommandSource implements CommandSource {
      * through the {@link JdaPrivateReplier}.
      */
     public @NotNull CompletableFuture<Message> send(@NotNull MessageCreateData data) {
+        if (autoComplete != null) {
+            return cannotAnswer();
+        }
         if (slash != null) {
             return answerInTurn(() -> submitForMessage(data));
         }
@@ -370,6 +423,9 @@ public final class JdaCommandSource implements CommandSource {
      * the command gave through the hook before stays, provided it has reached Discord by then.</p>
      */
     public @NotNull CompletableFuture<Void> sendPrivately(@NotNull MessageCreateData data) {
+        if (autoComplete != null) {
+            return cannotAnswer();
+        }
         if (slash != null) {
             return answerPrivately(data);
         }
@@ -386,6 +442,9 @@ public final class JdaCommandSource implements CommandSource {
      */
     @Override
     public void reply(String message) {
+        if (autoComplete != null) {
+            return;
+        }
         MessageCreateData data = MessageCreateData.fromContent(message);
         if (slash != null) {
             logFailure(answerInTurn(() -> Submitted.of(submit(data, repliesPrivately))));
@@ -416,12 +475,20 @@ public final class JdaCommandSource implements CommandSource {
     }
 
     private void alert(String message) {
+        if (autoComplete != null) {
+            return;
+        }
         MessageCreateData data = MessageCreateData.fromContent(message);
         if (slash != null) {
             logFailure(answerPrivately(data));
         } else {
             replyToMessage(data);
         }
+    }
+
+    private static <T> CompletableFuture<T> cannotAnswer() {
+        return CompletableFuture.failedFuture(
+                new IllegalStateException("The command does not run yet. Discord only takes suggestions for its options now."));
     }
 
     private CompletableFuture<Message> replyToMessage(MessageCreateData data) {
