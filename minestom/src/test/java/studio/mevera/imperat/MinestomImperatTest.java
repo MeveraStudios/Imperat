@@ -260,6 +260,23 @@ final class MinestomImperatTest {
         assertThat(suggest(console, "/native suggested diamond ")).containsExactly("1 2 3");
     }
 
+    /** As long as the next argument is missing or incomplete, older versions ask the last one that was read. */
+    @Test
+    void theServerCompletesWhatFollowsAMinecraftType() throws ReflectiveOperationException {
+        imperat.registerCommand(new FollowedCommand());
+
+        assertThat(suggestionTypes()).containsAllEntriesOf(Map.of(
+                "item", "", "point", "", "block", "", "entity", "", "amount", "minecraft:ask_server", "with", "minecraft:ask_server"));
+        for (String first : List.of("give diamond", "give-optional diamond", "at 1 2 3", "at ~ ~1 ~", "place stone", "heal @s")) {
+            assertThat(suggest(console, "/followed " + first + " ")).as(first).containsExactly("1", "64");
+            assertThat(suggest(console, "/followed " + first + " 6")).as(first).containsExactly("64");
+        }
+        for (String first : List.of("combine diamond", "drop 1 2 3")) {
+            assertThat(suggest(console, "/followed " + first + " ")).as(first).containsExactly("dirt", "stone");
+            assertThat(suggest(console, "/followed " + first + " d")).as(first).contains("dirt").doesNotContain("1");
+        }
+    }
+
     /** A client that cannot read the command tree is disconnected as soon as it joins. */
     @Test
     void theClientCanReadTheCommandTree() {
@@ -473,6 +490,45 @@ final class MinestomImperatTest {
         @SubCommand("suggested")
         public void suggested(
                 MinestomCommandSource source, @Named("kit") @Suggest({"diamond", "dirt"}) ItemStack kit, @Named("warp") @Suggest("1 2 3") Point warp
+        ) {
+        }
+    }
+
+    /** Arguments with suggestions behind arguments that the client completes. Only its completions are of interest. */
+    @RootCommand("followed")
+    public static final class FollowedCommand {
+
+        @SubCommand("give")
+        public void give(MinestomCommandSource source, @Named("item") ItemStack item, @Named("amount") @Suggest({"1", "64"}) int amount) {
+        }
+
+        @SubCommand("give-optional")
+        public void giveOptional(
+                MinestomCommandSource source, @Named("item") ItemStack item, @Named("amount") @Suggest({"1", "64"}) @Optional Integer amount
+        ) {
+        }
+
+        @SubCommand("at")
+        public void at(MinestomCommandSource source, @Named("point") Point point, @Named("amount") @Suggest({"1", "64"}) int amount) {
+        }
+
+        @SubCommand("place")
+        public void place(MinestomCommandSource source, @Named("block") Block block, @Named("amount") @Suggest({"1", "64"}) int amount) {
+        }
+
+        @SubCommand("heal")
+        public void heal(MinestomCommandSource source, @Named("entity") EntityFinder entity, @Named("amount") @Suggest({"1", "64"}) int amount) {
+        }
+
+        @SubCommand("combine")
+        public void combine(
+                MinestomCommandSource source, @Named("item") ItemStack item, @Named("with") @Suggest({"dirt", "stone"}) ItemStack with
+        ) {
+        }
+
+        @SubCommand("drop")
+        public void drop(
+                MinestomCommandSource source, @Named("point") Point point, @Named("with") @Suggest({"dirt", "stone"}) ItemStack with
         ) {
         }
     }

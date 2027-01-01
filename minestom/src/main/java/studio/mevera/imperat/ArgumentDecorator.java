@@ -29,12 +29,15 @@ final class ArgumentDecorator<T> extends Argument<T> {
         super(minestomArg.getId(), minestomArg.allowSpace(), minestomArg.useRemaining());
         this.imperatArg = imperatArg;
         this.argument = minestomArg;
-        if (isCompletedByTheServer()) {
-            setSuggestionCallback(minestomArg.getSuggestionCallback());
+        // Older Minestom versions complete a missing or incomplete argument with the callback of the one before it,
+        // so every argument needs one. Only the suggestion type is sent to the client.
+        setSuggestionCallback(minestomArg.getSuggestionCallback());
+        if (!isCompletedByTheServer()) {
+            suggestionType = null;
         }
     }
 
-    /** An argument with a suggestion callback makes the client ask the server and ignore its own completions. */
+    /** An argument with a suggestion type makes the client ask the server and ignore its own completions. */
     private boolean isCompletedByTheServer() {
         if (imperatArg.getSuggestionResolver() != null || imperatArg.type().getSuggestionProvider() != null) {
             return true;
