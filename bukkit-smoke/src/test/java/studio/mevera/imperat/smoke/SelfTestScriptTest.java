@@ -15,6 +15,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 /** Runs {@code ci/run-self-test.sh} with a {@code java} that only prints a server log. The script needs the GNU tools. */
@@ -104,6 +105,12 @@ class SelfTestScriptTest {
     }
 
     @Test
+    void failsWhenTheBootstrapperFails() throws Exception {
+        assertFails("The plugin caused an exception while the server started",
+                runServer(stackTrace("ImperatSmokeBootstrap.jar//studio.mevera.imperat.ImperatBootstrap", 20) + STARTUP + CHECKS + RESULT));
+    }
+
+    @Test
     void failsWhenTheServerCrashes() throws Exception {
         assertFails("The server exited with status 3.", runServer(STARTUP + CHECKS + RESULT, "exit 3", 60));
     }
@@ -111,6 +118,21 @@ class SelfTestScriptTest {
     @Test
     void failsWhenTheServerDoesNotStop() throws Exception {
         assertFails("The server was still running after 1 seconds.", runServer(STARTUP + CHECKS + RESULT, "exec sleep 60", 1));
+    }
+
+    /** The server loads the data packs before the self test can do anything. */
+    @Test
+    void addsTheFunctionThatTheSelfTestRuns() throws Exception {
+        String afterwards = "find world/datapacks -type f | sort > files.txt\nexit 0";
+
+        assertPasses(runServer(STARTUP + CHECKS + RESULT, afterwards, 60));
+
+        Path pack = Path.of("world", "datapacks", "imperatsmoke");
+        assertEquals(List.of(
+                pack.resolve("data/imperatsmoke/function/boot.mcfunction").toString(),
+                pack.resolve("data/imperatsmoke/functions/boot.mcfunction").toString(),
+                pack.resolve("pack.mcmeta").toString()), Files.readAllLines(server.resolve("files.txt")));
+        assertEquals("smokeboot ping\n", Files.readString(server.resolve(pack).resolve("data/imperatsmoke/function/boot.mcfunction")));
     }
 
     private static String stackTrace(String type, int frames) {

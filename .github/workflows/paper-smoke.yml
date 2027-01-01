@@ -16,7 +16,7 @@ defaults:
 
 jobs:
   plugin:
-    name: Build the test plugin
+    name: Build the test plugins
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -33,16 +33,18 @@ jobs:
       - name: 📐 Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 👷 Build Plugin
+      - name: 👷 Build Plugins
         run: |
           chmod +x ./gradlew
-          ./gradlew :bukkit-smoke:shadowJar
+          ./gradlew :bukkit-smoke:shadowJar :bukkit-smoke:bootstrapShadowJar
 
-      - name: 📦 Share Plugin
+      - name: 📦 Share Plugins
         uses: actions/upload-artifact@v4
         with:
           name: ImperatSmoke
-          path: bukkit-smoke/build/libs/ImperatSmoke.jar
+          path: |
+            bukkit-smoke/build/libs/ImperatSmoke.jar
+            bukkit-smoke/build/libs/ImperatSmokeBootstrap.jar
           if-no-files-found: error
 
   server:
@@ -119,7 +121,7 @@ jobs:
           fi
           echo "$PAPER_SHA256  server/paper.jar" | sha256sum --check
 
-      - name: 📦 Get Plugin
+      - name: 📦 Get Plugins
         uses: actions/download-artifact@v4
         with:
           name: ImperatSmoke
