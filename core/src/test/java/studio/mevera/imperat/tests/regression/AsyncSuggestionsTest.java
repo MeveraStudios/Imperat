@@ -38,8 +38,10 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -398,8 +400,14 @@ class AsyncSuggestionsTest {
     }
 
     private static SuggestionContext<TestCommandSource> contextOf(TestImperat imperat, String command, String arguments) {
+        return contextOf(imperat, command, arguments, arguments.isEmpty());
+    }
+
+    private static SuggestionContext<TestCommandSource> contextOf(
+            TestImperat imperat, String command, String arguments, boolean endsWithSpace
+    ) {
         return imperat.config().getContextFactory().createSuggestionContext(
-                imperat, SOURCE, imperat.getCommand(command), command, ArgumentInput.parseAutoCompletion(arguments, arguments.isEmpty())
+                imperat, SOURCE, imperat.getCommand(command), command, ArgumentInput.parseAutoCompletion(arguments, endsWithSpace)
         );
     }
 
@@ -415,6 +423,39 @@ class AsyncSuggestionsTest {
         assertThat(tree.tabCompleteAsync(contextOf(imperat, "cmd", "a"))).isCompletedWithValue(List.of("Alice"));
         assertThat(tree.tabCompleteRawAsync(contextOf(imperat, "cmd", "a"))).isCompletedWithValue(List.of("Alice", "Bob"));
         assertThat(threads).hasSize(2).containsOnly(Thread.currentThread());
+    }
+
+    /** Everything but the names and values of flags can be left out, and is not asked about then. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "none", value = {
+            "''|number|number1,shared,number2,-to,-t,-silent",
+            "''|say|say,-to,-t,-silent",
+            "''|nothing|-to,-t,-silent",
+            "'1 '|first,second|first1,shared,first2,first1,second1,shared,second2,second1,-to,-t,-silent",
+            "'1 '|second|second1,shared,second2,second1,-to,-t,-silent",
+            "'1 '|nothing|-to,-t,-silent",
+            "'1 -s'|nothing|-silent",
+            "'1 -silent '|nothing|-to,-t",
+            "'1 -to '|nothing|to1,shared,to2,to1",
+            "'1 -to=s'|nothing|-to=shared",
+            "'say '|message|message1,shared,message2",
+            "'say '|nothing|none",
+    })
+    void argumentsCanBeLeftOut(String arguments, String included, String expected) {
+        List<String> names = List.of(included.split(","));
+        Set<String> asked = new HashSet<>();
+        TestImperat imperat = commandWith(provider -> (context, argument) -> {
+            asked.add(argument.getName());
+            return provider.provide(context, argument);
+        });
+        var context = contextOf(imperat, "cmd", arguments.stripTrailing(), arguments.isEmpty() || arguments.endsWith(" "));
+
+        var result = imperat.getCommand("cmd").tree().tabCompleteAsync(context, argument -> names.contains(argument.getName()));
+
+        assertThat(result.join().stream().filter(suggestion -> suggestion != null && !suggestion.isEmpty()))
+                .containsExactlyElementsOf(expected == null ? List.of() : List.of(expected.split(",")));
+        asked.remove("to");
+        assertThat(names).containsAll(asked);
     }
 
     /** The command {@code cmd} with one argument, whose type adds "added" to what {@code original} suggests. */

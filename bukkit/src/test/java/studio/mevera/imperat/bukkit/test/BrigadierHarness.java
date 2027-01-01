@@ -231,6 +231,12 @@ final class BrigadierHarness {
         return suggestAsync(player, line).join();
     }
 
+    /** What {@code line} becomes when the player accepts one of its suggestions, for each of them. */
+    List<String> linesAfterSuggestion(PlayerMock player, String line) {
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).join()
+                       .getList().stream().map(suggestion -> suggestion.apply(line)).toList();
+    }
+
     /** Asks for suggestions on the calling thread, like a server does on its main thread. */
     CompletableFuture<List<String>> suggestAsync(PlayerMock player, String line) {
         return dispatcher.getCompletionSuggestions(dispatcher.parse(line, player)).thenApply(suggestions ->
