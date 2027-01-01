@@ -758,7 +758,7 @@ public final class TreeSuggester<S extends CommandSource> {
     ) {
         Argument<S> currentMain = currentNode.getMainArgument();
         if (isGreedyArgument(currentMain)) {
-            if (isOpenToSource(context, currentNode, null)) {
+            if (isOpenToSource(context, currentNode)) {
                 addArgumentProviderSuggestions(context, currentMain, currentNode.getOriginalPathway(), included, target, true);
             }
             return;
@@ -800,7 +800,7 @@ public final class TreeSuggester<S extends CommandSource> {
             Predicate<? super Argument<S>> included,
             List<CompletableFuture<List<String>>> target
     ) {
-        if (isOpenToSource(context, node, optional)) {
+        if (isOpenToSource(context, HandlerAccess.ofOptional(imperatConfig, node, optional))) {
             addArgumentProviderSuggestions(context, optional, node.getOriginalPathway(), included, target, false);
         }
     }
@@ -821,13 +821,16 @@ public final class TreeSuggester<S extends CommandSource> {
     }
 
     /** Whether a handler at or below {@code node} takes this kind of source, see {@link HandlerAccess}. */
-    private boolean isOpenToSource(SuggestionContext<S> context, Node<S> node, @Nullable Argument<S> optional) {
-        return HandlerAccess.of(imperatConfig, node, optional)
-                       .isOpenTo(context.source(), pathway -> hasSuggestionPermission(context, pathway));
+    private boolean isOpenToSource(SuggestionContext<S> context, Node<S> node) {
+        return isOpenToSource(context, HandlerAccess.of(imperatConfig, node));
+    }
+
+    private boolean isOpenToSource(SuggestionContext<S> context, HandlerAccess<S> handlers) {
+        return handlers.isOpenTo(context.source(), pathway -> hasSuggestionPermission(context, pathway));
     }
 
     private boolean isOpenToSource(SuggestionContext<S> context, Candidate<S> candidate) {
-        return isOpenToSource(context, currentNode(candidate).getDelegate(), null);
+        return isOpenToSource(context, currentNode(candidate).getDelegate());
     }
 
     private boolean isOpenToSource(SuggestionContext<S> context, CommandPathway<S> pathway) {
@@ -835,7 +838,7 @@ public final class TreeSuggester<S extends CommandSource> {
     }
 
     private boolean isChildSuggestionVisible(SuggestionContext<S> context, Node<S> child) {
-        return isChildSuggestionPermitted(context, child) && isOpenToSource(context, child, null);
+        return isChildSuggestionPermitted(context, child) && isOpenToSource(context, child);
     }
 
     private boolean isChildSuggestionPermitted(SuggestionContext<S> context, Node<S> child) {

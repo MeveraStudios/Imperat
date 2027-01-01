@@ -5,7 +5,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import studio.mevera.imperat.ImperatConfig;
 import studio.mevera.imperat.annotations.base.MethodCommandExecutor;
+import studio.mevera.imperat.annotations.base.element.MethodElement;
 import studio.mevera.imperat.annotations.base.element.ParameterElement;
+import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.context.CommandSource;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -41,19 +44,23 @@ import java.util.stream.Stream;
 public final class HandlerAccess<S extends CommandSource> {
 
     private final ImperatConfig<S> config;
-    private final List<CommandPathway<S>> handlers;
+    private final List<Handler<S>> handlers;
     /** The source types that not everyone has. Most commands have none of them. */
     private final Set<Type> selectiveTypes = new LinkedHashSet<>();
 
-    private HandlerAccess(ImperatConfig<S> config, List<CommandPathway<S>> handlers) {
+    private HandlerAccess(ImperatConfig<S> config, List<Handler<S>> handlers) {
         this.config = config;
         this.handlers = handlers;
-        for (CommandPathway<S> handler : handlers) {
-            Type type = selectiveTypeOf(handler, config);
-            if (type != null) {
-                selectiveTypes.add(type);
+        for (Handler<S> handler : handlers) {
+            if (handler.selectiveType() != null) {
+                selectiveTypes.add(handler.selectiveType());
             }
         }
+    }
+
+    /** @param selectiveType what the handler takes as its source, or {@code null} if everyone is that */
+    private record Handler<S extends CommandSource>(CommandPathway<S> pathway, @Nullable Type selectiveType) {
+
     }
 
     /**
@@ -63,30 +70,59 @@ public final class HandlerAccess<S extends CommandSource> {
             @NotNull ImperatConfig<S> config,
             @NotNull Collection<CommandPathway<S>> pathways
     ) {
-        return new HandlerAccess<>(config, pathways.stream().filter(CommandPathway::isExecutable).toList());
+        return new HandlerAccess<>(config, pathways.stream()
+                                                   .filter(CommandPathway::isExecutable)
+                                                   .map(pathway -> new Handler<>(pathway, selectiveTypeOf(pathway, config)))
+                                                   .toList());
     }
 
     /**
      * For all handlers at or below {@code node}.
-     *
-     * @param optional an optional argument of {@code node}, to leave out the handlers that end before it. Another
-     *                 handler may read the same word as an optional argument of its own, so the name does not decide.
      */
     public static <S extends CommandSource> @NotNull HandlerAccess<S> of(
             @NotNull ImperatConfig<S> config,
-            @NotNull Node<S> node,
-            @Nullable Argument<S> optional
+            @NotNull Node<S> node
     ) {
-        int position = optional == null ? -1 : List.copyOf(node.getOptionalArguments()).indexOf(optional);
+        List<CommandPathway<S>> pathways = new ArrayList<>();
+        addPathways(node, pathways);
+        return of(config, pathways);
+    }
+
+    /**
+     * For the handlers that {@code optional}, an optional argument of {@code node}, has a use for: those of the node
+     * itself that do not end before it, and those below that inherit it, or one of the optional arguments after it.
+     * Any other subcommand can be typed without it.
+     *
+     * <p>Another handler of the node may read the same word as an optional argument of its own, so the name does not
+     * decide there.</p>
+     */
+    public static <S extends CommandSource> @NotNull HandlerAccess<S> ofOptional(
+            @NotNull ImperatConfig<S> config,
+            @NotNull Node<S> node,
+            @NotNull Argument<S> optional
+    ) {
+        List<Argument<S>> known = List.copyOf(node.getOptionalArguments());
+        int position = known.indexOf(optional);
         List<CommandPathway<S>> pathways = new ArrayList<>();
         for (CommandPathway<S> pathway : node.getTerminalPathways()) {
             List<Argument<S>> optionals = pathway.getTailOptionalArguments();
-            if (optional == null || optionals.size() > position || optionals.contains(optional)) {
+            if (optionals.size() > position || optionals.contains(optional)) {
                 pathways.add(pathway);
             }
         }
-        node.getChildren().forEach(child -> addPathways(child, pathways));
+
+        Set<String> inheritable = known.stream().skip(position).map(Argument::getName).collect(Collectors.toSet());
+        List<CommandPathway<S>> below = new ArrayList<>();
+        node.getChildren().forEach(child -> addPathways(child, below));
+        below.stream().filter(pathway -> mayInherit(pathway, inheritable)).forEach(pathways::add);
         return of(config, pathways);
+    }
+
+    /** What a handler without a method asks the context for is not known. */
+    private static boolean mayInherit(CommandPathway<?> pathway, Set<String> names) {
+        MethodElement method = pathway.getMethodElement();
+        return method == null || method.getParameters().stream().anyMatch(parameter ->
+                parameter.isAnnotationPresent(InheritedArg.class) && names.contains(parameter.getName()));
     }
 
     private static <S extends CommandSource> void addPathways(Node<S> node, List<CommandPathway<S>> pathways) {
@@ -100,7 +136,7 @@ public final class HandlerAccess<S extends CommandSource> {
      */
     public boolean hasSameSendersAs(@NotNull HandlerAccess<S> other) {
         long sources = Stream.concat(handlers.stream(), other.handlers.stream())
-                               .map(handler -> Optional.ofNullable(selectiveTypeOf(handler, config)))
+                               .map(handler -> Optional.ofNullable(handler.selectiveType()))
                                .distinct()
                                .count();
         return sources <= 1 || handlers.equals(other.handlers);
@@ -131,12 +167,11 @@ public final class HandlerAccess<S extends CommandSource> {
             }
         }
         return unavailable.isEmpty() || handlers.stream().anyMatch(handler ->
-                !unavailable.contains(selectiveTypeOf(handler, config)) && permitted.test(handler));
+                !unavailable.contains(handler.selectiveType()) && permitted.test(handler.pathway()));
     }
 
-    /** What a handler takes as its source, or {@code null} if everyone is that. */
-    private static <S extends CommandSource> @Nullable Type selectiveTypeOf(CommandPathway<S> handler, ImperatConfig<S> config) {
-        if (!(handler.getExecution() instanceof MethodCommandExecutor<S> executor)) {
+    private static <S extends CommandSource> @Nullable Type selectiveTypeOf(CommandPathway<S> pathway, ImperatConfig<S> config) {
+        if (!(pathway.getExecution() instanceof MethodCommandExecutor<S> executor)) {
             return null;
         }
         ParameterElement parameter = executor.getMethodElement().getParameterAt(0);

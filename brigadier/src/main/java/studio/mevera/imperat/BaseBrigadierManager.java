@@ -129,7 +129,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             BuildCache<S, BS> cache
     ) {
         Command<S> rootCmdLit = root.mainArgument().asCommand();
-        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), root.sourceNode(), null);
+        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), root.sourceNode());
         LiteralArgumentBuilder<BS> builder = (LiteralArgumentBuilder<BS>)
                                                      literal(label)
                     .requires((obj) -> {
@@ -415,7 +415,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
     /** The server asks this for every node and every player who joins, so the handlers are only collected once. */
     private Predicate<S> nodeVisibility(Command<S> rootCommand, ProjectedNode<S> projected) {
-        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), projected.sourceNode(), null);
+        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), projected.sourceNode());
         boolean ignoresPermissions = ignoresPermissions(rootCommand, projected.mainArgument());
         return source -> isNodePermitted(rootCommand, projected, source) && isOpenTo(source, handlers, ignoresPermissions);
     }
@@ -933,7 +933,7 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
     }
 
     private Predicate<S> optionalVisibility(Command<S> rootCommand, Argument<S> optional, ProjectedNode<S> scope) {
-        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), scope.sourceNode(), optional);
+        HandlerAccess<S> handlers = HandlerAccess.ofOptional(dispatcher.config(), scope.sourceNode(), optional);
         return source -> isArgumentPermitted(rootCommand, optional, scope.sourceNode(), source)
                                  && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
     }
@@ -1063,7 +1063,9 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         /** The flags that {@code <flag>} may stand for, as far as they are known. */
         private final List<ProjectedFlag<S>> valueFlags;
         private final SortedSet<Integer> valueLengths;
-        private final List<HandlerAccess<S>> handlers;
+        private final List<Predicate<S>> flagVisibilities;
+        /** The handlers of all {@link #flags}. */
+        private final HandlerAccess<S> handlers;
         /** Who gets to see the texts of {@link #positions}. */
         private final List<Predicate<S>> textVisibilities;
 
@@ -1081,9 +1083,10 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             valueLengths.remove(0);
             // A flag that nobody knows gets one token.
             valueLengths.add(1);
-            this.handlers = flagScopes.stream()
-                                    .map(scope -> HandlerAccess.of(dispatcher.config(), scope.sourceNode(), null))
-                                    .toList();
+            this.flagVisibilities = flags.stream().map(flag -> flagVisibility(command, flag)).toList();
+            this.handlers = HandlerAccess.of(
+                    dispatcher.config(), flags.stream().flatMap(flag -> flag.declaringPathways().stream()).distinct().toList()
+            );
             this.textVisibilities = positions.stream()
                                             .filter(position -> textAt(position) != null)
                                             .map(position -> optionalVisibility(command, textAt(position), position.scope()))
@@ -1173,13 +1176,11 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
 
         /**
          * Whether {@code rawSource} may use a flag here, and has no text that takes it: a client gets either the node
-         * of the text or these, never both. A flag may only belong to another kind of sender. It is not suggested then,
-         * but Imperat still reads it.
+         * of the text or these, never both.
          */
         private boolean isUsable(Object rawSource) {
             S source = wrapCommandSource(rawSource);
-            return (command.isIgnoringACPerms() || flags.stream().anyMatch(flag -> isFlagVisible(command, flag, source)))
-                           && handlers.stream().anyMatch(scope -> isOpenTo(source, scope, command.isIgnoringACPerms()))
+            return flagVisibilities.stream().anyMatch(visibility -> visibility.test(source))
                            && textVisibilities.stream().noneMatch(visibility -> visibility.test(source));
         }
 
@@ -1188,16 +1189,15 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
             return positions.stream().anyMatch(this::isTextVisibleWithEveryFlag);
         }
 
-        /** Whether the kinds of sender that have {@code text} are all that have a handler here. */
-        private boolean isForEveryHandler(Node<S> scope, Argument<S> text) {
-            HandlerAccess<S> withText = HandlerAccess.of(dispatcher.config(), scope, text);
-            return handlers.stream().allMatch(withText::hasSameSendersAs);
+        /** Whether the kinds of sender that have {@code text} are all that have one of the flags. */
+        private boolean isForEveryFlag(Node<S> scope, Argument<S> text) {
+            return HandlerAccess.ofOptional(dispatcher.config(), scope, text).hasSameSendersAs(handlers);
         }
 
         /** Whether nobody who may use one of the flags lacks the permission for the text, or is a sender without one. */
         private boolean isTextVisibleWithEveryFlag(ScopePosition<S> position) {
             Argument<S> text = textAt(position);
-            if (text == null || !isForEveryHandler(position.scope().sourceNode(), text)) {
+            if (text == null || !isForEveryFlag(position.scope().sourceNode(), text)) {
                 return false;
             }
             if (command.isIgnoringACPerms()) {
@@ -1457,7 +1457,12 @@ public abstract non-sealed class BaseBrigadierManager<S extends CommandSource> i
         return starts.contains(0) || starts.stream().anyMatch(start -> typed.substring(start).stripLeading().indexOf(' ') < 0);
     }
 
-    private boolean isFlagVisible(Command<S> rootCommand, ProjectedFlag<S> flag, S source) {
+    private Predicate<S> flagVisibility(Command<S> rootCommand, ProjectedFlag<S> flag) {
+        HandlerAccess<S> handlers = HandlerAccess.of(dispatcher.config(), flag.declaringPathways());
+        return source -> isFlagPermitted(rootCommand, flag, source) && isOpenTo(source, handlers, rootCommand.isIgnoringACPerms());
+    }
+
+    private boolean isFlagPermitted(Command<S> rootCommand, ProjectedFlag<S> flag, S source) {
         if (rootCommand.isIgnoringACPerms()) {
             return true;
         }

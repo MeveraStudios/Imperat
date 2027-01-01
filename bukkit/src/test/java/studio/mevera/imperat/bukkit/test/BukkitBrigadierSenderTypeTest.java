@@ -22,6 +22,7 @@ import studio.mevera.imperat.BukkitImperat;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.PathwayCommand;
@@ -36,11 +37,14 @@ import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.command.CommandPathway;
 import studio.mevera.imperat.command.arguments.Argument;
 import studio.mevera.imperat.command.arguments.type.ArgumentTypes;
+import studio.mevera.imperat.context.SuggestionContext;
+import studio.mevera.imperat.providers.SuggestionProvider;
 import studio.mevera.imperat.responses.BukkitResponseKey;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -343,6 +347,129 @@ class BukkitBrigadierSenderTypeTest {
         var add = tree(new Memo()).getChild("add");
 
         assertEquals(List.of("text"), add.getChildren().stream().map(CommandNode::getName).toList());
+    }
+
+    public static final class Reasons implements SuggestionProvider<BukkitCommandSource> {
+
+        private static final AtomicInteger ASKED = new AtomicInteger();
+
+        @Override
+        public List<String> provide(SuggestionContext<BukkitCommandSource> context, Argument<BukkitCommandSource> argument) {
+            ASKED.incrementAndGet();
+            return List.of("update");
+        }
+    }
+
+    @RootCommand("repair")
+    public static class Repair {
+
+        @Execute
+        public void start(
+                ConsoleCommandSender console,
+                @Optional @Named("reason") @studio.mevera.imperat.annotations.types.SuggestionProvider(Reasons.class) String reason,
+                @Flag("minutes") @Suggest("10") String minutes,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("status")
+        public void status(BukkitCommandSource source) {
+        }
+
+        @SubCommand("stop")
+        public void stop(ConsoleCommandSender console) {
+        }
+    }
+
+    @Test
+    void argumentsAndFlagsBesideSubcommandsBelongToTheirHandler() {
+        imperat.registerCommand(new Repair());
+        Reasons.ASKED.set(0);
+
+        var tree = tree("repair");
+        assertEquals(List.of("status"), visible(tree, player));
+        assertEquals(List.of("flag", "reason", "status", "stop", "switch"), visible(tree, console));
+        assertEquals(List.of("status"), completions(player, "repair "));
+        assertEquals(List.of(), completions(player, "repair -"));
+        assertEquals(0, Reasons.ASKED.get());
+        assertEquals(List.of("-minutes", "-silent", "status", "stop", "update"), completions(console, "repair "));
+    }
+
+    @RootCommand("broadcast")
+    public static class Broadcast {
+
+        @Execute
+        public void send(ConsoleCommandSender console, @Optional @Named("text") @Greedy String text, @Switch("silent") boolean silent) {
+        }
+
+        @SubCommand("history")
+        public void history(BukkitCommandSource source) {
+        }
+    }
+
+    /** Whoever has the flag has the text too, which takes it along, so the flag needs no nodes. */
+    @Test
+    void textBesideSubcommandsBelongsToItsHandler() {
+        var tree = tree(new Broadcast());
+
+        assertEquals(List.of("history"), visible(tree, player));
+        assertEquals(List.of("history", "text"), visible(tree, console));
+        assertEquals(List.of("history", "text"), tree.getChildren().stream().map(CommandNode::getName).sorted().toList());
+        assertEquals(List.of("history"), completions(player, "broadcast "));
+    }
+
+    @RootCommand("announce")
+    public static class Announce {
+
+        @Execute
+        public void send(ConsoleCommandSender console, @Optional @Named("text") @Greedy String text, @Switch("silent") boolean silent) {
+        }
+
+        @Execute
+        public void preview(Player player, @Switch("silent") boolean silent, @Flag("color") @Suggest("red") String color) {
+        }
+
+        @SubCommand("history")
+        public void history(BukkitCommandSource source) {
+        }
+    }
+
+    @Test
+    void flagsOfSeveralHandlersAreThereForWhoeverHasOneOfThem() {
+        var tree = tree(new Announce());
+
+        assertEquals(List.of("flag", "history", "switch"), visible(tree, player));
+        assertEquals(List.of("history", "text"), visible(tree, console));
+        assertEquals(List.of("-color", "-silent", "history"), completions(player, "announce "));
+    }
+
+    @RootCommand("kit")
+    public static class Kit {
+
+        @Execute
+        public void own(Player player, @Optional @Named("name") @Suggest("starter") String name) {
+        }
+
+        @SubCommand("delete")
+        public void delete(ConsoleCommandSender console, @InheritedArg @Named("name") String name) {
+            deleted = name;
+        }
+
+        private String deleted;
+    }
+
+    @Test
+    void aSubcommandThatInheritsTheArgumentIsAHandlerOfIt() {
+        var kit = new Kit();
+        var tree = tree(kit);
+
+        assertEquals(List.of("delete", "name"), visible(tree, console));
+        assertEquals(List.of("delete"), visible(tree, console, "name"));
+        assertEquals(List.of("name"), visible(tree, player));
+        assertEquals(List.of("delete", "starter"), completions(console, "kit "));
+
+        imperat.execute(imperat.wrapSender(console), "kit starter delete");
+        assertEquals("starter", kit.deleted);
     }
 
     @RootCommand("teleport")

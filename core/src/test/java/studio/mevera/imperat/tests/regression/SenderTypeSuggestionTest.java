@@ -7,12 +7,14 @@ import org.junit.jupiter.api.Test;
 import studio.mevera.imperat.annotations.types.Execute;
 import studio.mevera.imperat.annotations.types.Flag;
 import studio.mevera.imperat.annotations.types.Greedy;
+import studio.mevera.imperat.annotations.types.InheritedArg;
 import studio.mevera.imperat.annotations.types.Named;
 import studio.mevera.imperat.annotations.types.Optional;
 import studio.mevera.imperat.annotations.types.Permission;
 import studio.mevera.imperat.annotations.types.RootCommand;
 import studio.mevera.imperat.annotations.types.SubCommand;
 import studio.mevera.imperat.annotations.types.Suggest;
+import studio.mevera.imperat.annotations.types.Switch;
 import studio.mevera.imperat.command.Command;
 import studio.mevera.imperat.exception.CommandException;
 import studio.mevera.imperat.providers.SourceProvider;
@@ -205,6 +207,92 @@ class SenderTypeSuggestionTest {
         assertThat(complete(console, "gift history ")).containsExactlyInAnyOrder("-page", "-server");
         assertThat(complete(player, "gift history ")).contains("-page", "all of it");
         assertThat(complete(console, "gift history -page ")).containsExactly("7");
+    }
+
+    @RootCommand("fly")
+    public static class Fly {
+
+        @Execute
+        public void fly(
+                Account account,
+                @Optional @Named("speed") @Suggest("fast") String speed,
+                @Optional @Named("duration") @Greedy String duration,
+                @Flag("boost") @Suggest("9") String boost,
+                @Switch("silent") boolean silent
+        ) {
+        }
+
+        @SubCommand("reload")
+        public void reload(TestCommandSource source) {
+        }
+
+        /** Has an argument of the same name, but of its own. */
+        @SubCommand("limit")
+        public void limit(TestCommandSource source, @Optional @Named("speed") @Suggest("slow") String speed) {
+        }
+    }
+
+    /** What belongs to the command itself has nothing to do with its subcommands, whoever those are for. */
+    @Test
+    void argumentsAndFlagsBesideSubcommandsBelongToTheirHandler() {
+        imperat.registerCommand(new Fly());
+
+        assertThat(complete(player, "fly "))
+                .containsExactlyInAnyOrder("fast", "reload", "limit", "-boost", "-silent");
+        assertThat(complete(console, "fly ")).containsExactlyInAnyOrder("reload", "limit");
+        assertThat(complete(console, "fly f")).isEmpty();
+        assertThat(complete(console, "fly -")).isEmpty();
+
+        imperat.execute(console, "fly fast");
+        assertThat(console.messages).containsExactly("only players");
+    }
+
+    @RootCommand("island")
+    public static class Island {
+
+        @Execute
+        public void own(
+                Account account,
+                @Optional @Named("number") @Suggest("2") Integer number,
+                @Optional @Named("name") @Suggest("home") String name
+        ) {
+        }
+
+        @SubCommand("delete")
+        public void delete(TestCommandSource source, @InheritedArg @Named("name") String name) {
+        }
+    }
+
+    @RootCommand("plot")
+    public static class Plot {
+
+        @Execute
+        public void own(Account account, @Optional @Named("name") @Suggest("home") String name) {
+        }
+
+        @SubCommand("delete")
+        public void delete(Account account, @InheritedArg @Named("name") String name) {
+        }
+
+        @SubCommand("list")
+        public void list(TestCommandSource source) {
+            source.sendMsg("listed");
+        }
+    }
+
+    @Test
+    void aSubcommandThatInheritsTheArgumentIsAHandlerOfIt() {
+        imperat.registerCommand(new Island());
+        imperat.registerCommand(new Plot());
+
+        // The number comes first, so nobody gets to the name without it.
+        assertThat(complete(console, "island ")).contains("delete", "2");
+        assertThat(complete(console, "plot ")).containsExactly("list");
+        assertThat(complete(player, "plot ")).containsExactlyInAnyOrder("home", "delete", "list");
+
+        // The console is not told that a name fits in here, but it is read as before.
+        imperat.execute(console, "plot home list");
+        assertThat(console.messages).containsExactly("listed");
     }
 
     @RootCommand("shop")
