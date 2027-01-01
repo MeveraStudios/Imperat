@@ -186,18 +186,7 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             null
         )
 
-        return CommandPathway.builder<S>(method)
-            .arguments(basePathway.parameters)
-            .execute(wrappedExecutor)
-            .permission(basePathway.permission)
-            .description(basePathway.description)
-            .examples(*basePathway.examples.toTypedArray())
-            .apply {
-                basePathway.cooldownHandler?.usageCooldown?.orElse(null)?.let { cd ->
-                    cooldown(cd.value(), cd.unit(), cd.permission())
-                }
-            }
-
+        return basePathway.execute(wrappedExecutor)
     }
 
     protected fun wrapWithCoroutineSupport(
@@ -217,19 +206,8 @@ internal abstract class AbstractKotlinCommandClassParser<S : CommandSource>(
             coroutineScope
         )
 
-        return CommandPathway.builder<S>(method)
-            .arguments(basePathway.parameters)
-            .execute(wrappedExecutor)
-            .permission(basePathway.permission)
-            .description(basePathway.description)
-            .examples(*basePathway.examples.toTypedArray())
-            .withFlags(basePathway.flagArguments)
+        return basePathway.execute(wrappedExecutor)
             .coordinator(CoroutineCommandCoordinator(coroutineScope))
-            .apply {
-                basePathway.cooldownHandler?.usageCooldown?.orElse(null)?.let { cd ->
-                    cooldown(cd.value(), cd.unit(), cd.permission())
-                }
-            }
     }
 
     /**
