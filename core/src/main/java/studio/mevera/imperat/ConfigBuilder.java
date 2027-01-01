@@ -170,8 +170,11 @@ public abstract class ConfigBuilder<S extends CommandSource, I extends Imperat<S
      * the executor rejects a task, for example because it was shut down together with a plugin, there is nothing to
      * suggest, and the exception is handled like one of a provider.</p>
      *
-     * <p>Brigadier platforms complete flags and greedy text on the thread that asks, whatever this setting says.
-     * It applies to every other argument there.</p>
+     * <p>Where Imperat uses Paper's own Brigadier API, which is on 1.20.6 and newer, some completions always run on the
+     * thread that asks, whatever this setting says. Among them are those for flags, for the values of flags, and for a
+     * required greedy argument. A slow provider for one of these has to override
+     * {@link SuggestionProvider#provideAsynchronously}. Older Paper versions and all other platforms use the executor
+     * for them as well.</p>
      *
      * @param suggestionExecutor the executor to use for every command, also for those that already exist
      * @return the current builder instance for chaining
